@@ -613,7 +613,7 @@
     var maxZ = Math.max.apply(null, s.elements.map(function (e) { return e.z; }).concat([0])) + 1;
     PS.pushHistory();
     var el = PS.newElement("chart", {
-      chartType: chartType || "bar", chartTitle: "כותרת הגרף", color: th.ink,
+      chartType: chartType || "bar", chartTitle: "כותרת הגרף", color: th.ink, accent: th.accent,
       chartData: [
         { label: "ראשון", value: 42 }, { label: "שני", value: 68 },
         { label: "שלישי", value: 35 }, { label: "רביעי", value: 84 }

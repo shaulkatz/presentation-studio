@@ -64,7 +64,7 @@
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
       "<title>" + escapeHtml(deck.title) + "</title>\n" +
       "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n" +
-      "<link href=\"https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700;800;900&family=Assistant:wght@300;400;600;700;800&family=Rubik:wght@300;400;500;700;900&family=Frank+Ruhl+Libre:wght@400;700;900&family=Playfair+Display:ital,wght@0,500;0,800;1,600&display=swap\" rel=\"stylesheet\">\n" +
+      "<link href=\"https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700;800;900&family=Assistant:wght@300;400;500;600;700;800&family=Rubik:wght@300;400;500;600;700;800;900&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Playfair+Display:ital,wght@0,500;0,800;1,600&display=swap\" rel=\"stylesheet\">\n" +
       "<style>" + STANDALONE_CSS + "</style>\n</head>\n<body>\n" +
       "<div id=\"stage\"></div>\n" +
       "<div id=\"notes\" class=\"hidden\"></div>\n" +
@@ -91,19 +91,20 @@
     ".el-text{white-space:pre-wrap;word-break:break-word}",
     ".el-image img{width:100%;height:100%;object-fit:cover;display:block;border-radius:inherit}",
     ".el-icon svg,.el-chart svg{width:100%;height:100%;display:block}",
-    ".slide-num{position:absolute;bottom:26px;inset-inline-end:40px;font-size:15px;",
-    "letter-spacing:.04em;color:var(--muted);z-index:999}",
-    ".slide-progress{position:absolute;bottom:0;left:0;height:5px;background:var(--accent);z-index:999}",
-    ".theme-cinematic{--bg:linear-gradient(175deg,#161b26 0%,#10141d 70%);",
-    "--ink:#f4f1e8;--muted:rgba(244,241,232,.62);--accent:#d4a94e;",
-    "--font-display:'Frank Ruhl Libre','Playfair Display',serif;--font-body:'Heebo',sans-serif}",
-    ".theme-editorial{--bg:linear-gradient(160deg,#faf6ee,#f3ecdd);--ink:#1c1a16;",
-    "--muted:rgba(28,26,22,.58);--accent:#c33b2e;",
-    "--font-display:'Frank Ruhl Libre','Playfair Display',serif;--font-body:'Assistant',sans-serif}",
-    ".theme-vibrant{--bg:linear-gradient(150deg,#173f3a 0%,#1d5c50 55%,#b4552d 135%);--ink:#fff;",
-    "--muted:rgba(255,255,255,.75);--accent:#f2c14e;--font-display:'Rubik',sans-serif;--font-body:'Rubik',sans-serif}",
-    ".theme-clinical{--bg:linear-gradient(165deg,#fff 0%,#eef6f7 60%,#e2eff2 100%);--ink:#10333d;",
-    "--muted:rgba(16,51,61,.58);--accent:#0e9594;--font-display:'Heebo',sans-serif;--font-body:'Heebo',sans-serif}",
+    ".el-text[data-role=heading],.el-text[data-role=coverTitle],.el-text[data-role=quote]{text-wrap:balance}",
+    ".slide-num{position:absolute;bottom:30px;right:96px;font-size:15px;font-weight:600;",
+    "letter-spacing:.14em;font-variant-numeric:tabular-nums;color:var(--faint,var(--muted));z-index:999}",
+    ".slide-progress{position:absolute;bottom:0;left:0;height:4px;background:var(--accent);z-index:999}",
+    ".theme-cinematic{--bg:radial-gradient(1100px 640px at 88% -12%,rgba(217,169,79,.13),rgba(217,169,79,0) 58%),radial-gradient(900px 700px at -10% 112%,rgba(74,96,140,.20),rgba(74,96,140,0) 60%),linear-gradient(168deg,#1a1f2b,#12161f 52%,#0c0f16);",
+    "--ink:#f5f0e6;--muted:rgba(245,240,230,.64);--faint:rgba(245,240,230,.40);--accent:#d9a94f;",
+    "--font-display:'Frank Ruhl Libre','Playfair Display','Noto Serif Hebrew',serif;--font-body:'Heebo','Assistant','Noto Sans Hebrew',sans-serif}",
+    ".theme-editorial{--bg:radial-gradient(1000px 600px at 100% 0%,rgba(192,57,43,.06),rgba(192,57,43,0) 55%),linear-gradient(172deg,#fbf7ec,#f6efe0 58%,#efe5d0);--ink:#191612;",
+    "--muted:rgba(25,22,18,.62);--faint:rgba(25,22,18,.42);--accent:#c0392b;",
+    "--font-display:'Frank Ruhl Libre','Playfair Display','Noto Serif Hebrew',serif;--font-body:'Assistant','Heebo','Noto Sans Hebrew',sans-serif}",
+    ".theme-vibrant{--bg:radial-gradient(900px 620px at 105% -8%,rgba(242,193,78,.20),rgba(242,193,78,0) 56%),radial-gradient(1000px 760px at -12% 110%,rgba(226,112,58,.34),rgba(226,112,58,0) 62%),linear-gradient(155deg,#123c36,#17544a 54%,#0f332e);--ink:#fffaf0;",
+    "--muted:rgba(255,250,240,.78);--faint:rgba(255,250,240,.5);--accent:#f2c14e;--font-display:'Rubik','Heebo','Noto Sans Hebrew',sans-serif;--font-body:'Rubik','Heebo','Noto Sans Hebrew',sans-serif}",
+    ".theme-clinical{--bg:radial-gradient(1000px 600px at 92% -10%,rgba(11,138,137,.10),rgba(11,138,137,0) 56%),linear-gradient(168deg,#fff,#f2f8f8 55%,#e6f1f2);--ink:#0e2e3a;",
+    "--muted:rgba(14,46,58,.62);--faint:rgba(14,46,58,.42);--accent:#0b8a89;--font-display:'Heebo','Assistant','Noto Sans Hebrew',sans-serif;--font-body:'Heebo','Assistant','Noto Sans Hebrew',sans-serif}",
     "@keyframes ps-fade{from{opacity:0}to{opacity:1}}",
     "@keyframes ps-rise{from{opacity:0;transform:translateY(46px)}to{opacity:1;transform:translateY(0)}}",
     "@keyframes ps-slide{from{opacity:0;transform:translateX(70px)}to{opacity:1;transform:translateX(0)}}",
@@ -161,7 +162,7 @@
     "  var inner=document.createElement('div');inner.className='el-inner';",
     "  inner.style.transform='rotate('+(el.rotation||0)+'deg)';",
     "  inner.style.opacity=el.opacity==null?1:el.opacity;",
-    "  if(el.type==='text'){inner.classList.add('el-text');inner.textContent=el.text||'';",
+    "  if(el.type==='text'){inner.classList.add('el-text');if(el.role)inner.dataset.role=el.role;inner.textContent=el.text||'';",
     "   inner.setAttribute('dir',dir(el.text));inner.style.fontSize=el.fontSize+'px';",
     "   inner.style.fontWeight=el.fontWeight;inner.style.lineHeight=el.lineHeight;",
     "   inner.style.textAlign=el.align;if(el.color)inner.style.color=el.color;",
@@ -170,7 +171,7 @@
     "   inner.style.borderRadius=el.shape==='circle'?'50%':el.shape==='line'?'999px':(el.radius||0)+'px'}",
     "  else if(el.type==='image'){inner.classList.add('el-image');inner.style.overflow='hidden';",
     "   inner.style.borderRadius=(el.radius||0)+'px';",
-    "   if(el.shadow)inner.style.boxShadow='0 10px 28px rgba(0,0,0,.28)';",
+    "   if(el.shadow)inner.style.boxShadow='0 24px 48px -18px rgba(0,0,0,.42)';",
     "   var img=document.createElement('img');img.src=el.src;",
     "   img.style.objectFit=el.fit==='contain'?'contain':'cover';inner.appendChild(img)}",
     "  else if(el.type==='icon'){inner.classList.add('el-icon');",

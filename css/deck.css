@@ -1,4 +1,7 @@
-/* ===== Deck / slide rendering ===== */
+/* ===== Deck / slide rendering =====
+   Design system: 1280x720 stage, 96px side margins, 8px spacing
+   unit. Layout geometry lives in js/generator.js; this file owns
+   surfaces, theme atmosphere and micro-typography. */
 .slide {
   /* Absolute + left:0 is essential: a 1280px slide inside a smaller
      RTL container would otherwise be pushed left, out of the frame,
@@ -13,6 +16,8 @@
   font-family: var(--font-body);
   color: var(--ink);
   background: var(--bg);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 .slide .el {
   position: absolute;
@@ -24,22 +29,30 @@
   white-space: pre-wrap;
   word-break: break-word;
   overflow: visible;
+  font-kerning: normal;
 }
-.slide .el-text .bullet { display: block; }
-.slide .el-shape { }
+/* Headlines break like headlines, not like paragraphs. */
+.slide .el-text[data-role="heading"],
+.slide .el-text[data-role="coverTitle"],
+.slide .el-text[data-role="quote"] { text-wrap: balance; }
+.slide .el-text[data-role="kicker"] { letter-spacing: .01em; }
+.slide .el-text[data-role="folio"] { font-variant-numeric: tabular-nums; }
 .slide .el-image img {
   width: 100%; height: 100%;
   object-fit: cover;
   display: block;
   border-radius: inherit;
 }
+/* Folio: small, quiet, aligned to the 96px margin, tabular figures. */
 .slide-num {
   position: absolute;
-  bottom: 26px;
-  inset-inline-end: 40px;
+  bottom: 30px;
+  right: 96px;
   font-size: 15px;
-  letter-spacing: .04em;
-  color: var(--muted);
+  font-weight: 600;
+  letter-spacing: .14em;
+  font-variant-numeric: tabular-nums;
+  color: var(--faint, var(--muted));
   font-family: var(--font-body);
   z-index: 999;
   pointer-events: none;
@@ -47,57 +60,75 @@
 .slide-progress {
   position: absolute;
   bottom: 0; left: 0;
-  height: 5px;
+  height: 4px;
   background: var(--accent);
   z-index: 999;
   pointer-events: none;
   transition: width .5s ease;
 }
 
-/* ===== Themes ===== */
+/* ===== Themes: four art directions, not four recolors =====
+   Backgrounds are layered for depth: a soft light source, a deep
+   base gradient, and a whisper of texture. No purple, no glass. */
 .theme-cinematic {
-  --bg: linear-gradient(175deg, #161b26 0%, #10141d 70%);
-  --ink: #f4f1e8;
-  --muted: rgba(244,241,232,.62);
-  --accent: #d4a94e;
-  --accent2: #7ea2ff;
-  --font-display: "Frank Ruhl Libre", "Playfair Display", serif;
-  --font-body: "Heebo", sans-serif;
+  --bg:
+    radial-gradient(1100px 640px at 88% -12%, rgba(217,169,79,.13), rgba(217,169,79,0) 58%),
+    radial-gradient(900px 700px at -10% 112%, rgba(74,96,140,.20), rgba(74,96,140,0) 60%),
+    linear-gradient(168deg, #1a1f2b 0%, #12161f 52%, #0c0f16 100%);
+  --ink: #f5f0e6;
+  --muted: rgba(245,240,230,.64);
+  --faint: rgba(245,240,230,.40);
+  --accent: #d9a94f;
+  --accent2: #8fa8c8;
+  --font-display: "Frank Ruhl Libre", "Playfair Display", "Noto Serif Hebrew", serif;
+  --font-body: "Heebo", "Assistant", "Noto Sans Hebrew", sans-serif;
 }
 .theme-editorial {
-  --bg: linear-gradient(160deg, #faf6ee 0%, #f3ecdd 100%);
-  --ink: #1c1a16;
-  --muted: rgba(28,26,22,.58);
-  --accent: #c33b2e;
-  --accent2: #1c1a16;
-  --font-display: "Frank Ruhl Libre", "Playfair Display", serif;
-  --font-body: "Assistant", sans-serif;
+  --bg:
+    radial-gradient(1000px 600px at 100% 0%, rgba(192,57,43,.06), rgba(192,57,43,0) 55%),
+    linear-gradient(172deg, #fbf7ec 0%, #f6efe0 58%, #efe5d0 100%);
+  --ink: #191612;
+  --muted: rgba(25,22,18,.62);
+  --faint: rgba(25,22,18,.42);
+  --accent: #c0392b;
+  --accent2: #191612;
+  --font-display: "Frank Ruhl Libre", "Playfair Display", "Noto Serif Hebrew", serif;
+  --font-body: "Assistant", "Heebo", "Noto Sans Hebrew", sans-serif;
 }
 .theme-vibrant {
-  --bg: linear-gradient(150deg, #173f3a 0%, #1d5c50 55%, #b4552d 135%);
-  --ink: #ffffff;
-  --muted: rgba(255,255,255,.75);
+  --bg:
+    radial-gradient(900px 620px at 105% -8%, rgba(242,193,78,.20), rgba(242,193,78,0) 56%),
+    radial-gradient(1000px 760px at -12% 110%, rgba(226,112,58,.34), rgba(226,112,58,0) 62%),
+    linear-gradient(155deg, #123c36 0%, #17544a 54%, #0f332e 100%);
+  --ink: #fffaf0;
+  --muted: rgba(255,250,240,.78);
+  --faint: rgba(255,250,240,.5);
   --accent: #f2c14e;
-  --accent2: #7fc8bc;
-  --font-display: "Rubik", sans-serif;
-  --font-body: "Rubik", sans-serif;
+  --accent2: #e2703a;
+  --font-display: "Rubik", "Heebo", "Noto Sans Hebrew", sans-serif;
+  --font-body: "Rubik", "Heebo", "Noto Sans Hebrew", sans-serif;
 }
 .theme-clinical {
-  --bg: linear-gradient(165deg, #ffffff 0%, #eef6f7 60%, #e2eff2 100%);
-  --ink: #10333d;
-  --muted: rgba(16,51,61,.58);
-  --accent: #0e9594;
+  --bg:
+    radial-gradient(1000px 600px at 92% -10%, rgba(11,138,137,.10), rgba(11,138,137,0) 56%),
+    linear-gradient(168deg, #ffffff 0%, #f2f8f8 55%, #e6f1f2 100%);
+  --ink: #0e2e3a;
+  --muted: rgba(14,46,58,.62);
+  --faint: rgba(14,46,58,.42);
+  --accent: #0b8a89;
   --accent2: #1464a0;
-  --font-display: "Heebo", sans-serif;
-  --font-body: "Heebo", sans-serif;
+  --font-display: "Heebo", "Assistant", "Noto Sans Hebrew", sans-serif;
+  --font-body: "Heebo", "Assistant", "Noto Sans Hebrew", sans-serif;
 }
 
-/* ===== Entrance animations ===== */
+/* ===== Entrance animations: stage choreography =====
+   Delays are set per element by the generator: chrome first,
+   headline, rule, then content rows cascading. */
 @keyframes ps-fade   { from { opacity: 0; } to { opacity: 1; } }
-@keyframes ps-rise   { from { opacity: 0; transform: translateY(46px); } to { opacity: 1; transform: translateY(0); } }
-@keyframes ps-slide  { from { opacity: 0; transform: translateX(70px); } to { opacity: 1; transform: translateX(0); } }
-@keyframes ps-zoom   { from { opacity: 0; transform: scale(.82); } to { opacity: 1; transform: scale(1); } }
-@keyframes ps-blur   { from { opacity: 0; filter: blur(14px); } to { opacity: 1; filter: blur(0); } }
+@keyframes ps-rise   { from { opacity: 0; transform: translateY(52px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes ps-slide  { from { opacity: 0; transform: translateX(84px); } to { opacity: 1; transform: translateX(0); } }
+@keyframes ps-zoom   { from { opacity: 0; transform: scale(.84); } to { opacity: 1; transform: scale(1); } }
+@keyframes ps-blur   { from { opacity: 0; filter: blur(16px); } to { opacity: 1; filter: blur(0); } }
 .animating .el[data-anim="fade"]  { animation: ps-fade  both; }
 .animating .el[data-anim="rise"]  { animation: ps-rise  both; }
 .animating .el[data-anim="slide"] { animation: ps-slide both; }

@@ -72,8 +72,8 @@
   };
 
   /* ---------- charts (pure SVG, theme palette) ---------- */
-  PS.CHART_PALETTE = ["#d4a94e", "#7ea2ff", "#7fc8bc", "#c96f4a", "#a3b18a",
-    "#0e9594", "#c33b2e", "#9b8cff", "#7bc47f", "#f2994a"];
+  PS.CHART_PALETTE = ["#d9a94f", "#8fa8c8", "#7fae9d", "#c96f4a", "#a3b18a",
+    "#0b8a89", "#c0392b", "#7d8aa5", "#b08968", "#5b8e7d"];
 
   function esc(s) {
     return String(s == null ? "" : s).replace(/&/g, "&amp;")
@@ -139,7 +139,7 @@
       for (var g = 0; g <= 4; g++) {
         var gy = baseY - plotH * g / 4;
         out.push('<line x1="' + padL + '" y1="' + gy + '" x2="' + (W - padR) + '" y2="' + gy +
-          '" stroke="' + ink + '" stroke-opacity="' + (g === 0 ? 0.55 : 0.16) + '" stroke-width="1.4"/>');
+          '" stroke="' + ink + '" stroke-opacity="' + (g === 0 ? 0.6 : 0.13) + '" stroke-width="1.4"/>');
         out.push('<text x="' + (padL - 9) + '" y="' + (gy + 6) + '" text-anchor="end" font-size="16" fill="' + ink + '" fill-opacity=".65">' +
           esc(Math.round(max * g / 4 * 10) / 10) + "</text>");
       }
@@ -150,7 +150,7 @@
           var y = baseY - plotH * Math.abs(+d.value) / max;
           return [x, y];
         });
-        var lineColor = PS.CHART_PALETTE[1];
+        var lineColor = el.accent || PS.CHART_PALETTE[0];
         out.push('<path d="M' + pts.map(function (p) { return p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" L") +
           " L" + pts[pts.length - 1][0].toFixed(1) + " " + baseY + " L" + pts[0][0].toFixed(1) + " " + baseY +
           ' Z" fill="' + lineColor + '" fill-opacity=".18"/>');
@@ -162,15 +162,17 @@
           out.push('<text x="' + p[0] + '" y="' + (baseY + 30) + '" text-anchor="middle" font-size="19" fill="' + ink + '">' + esc(data[i].label) + "</text>");
         });
       } else { /* bar */
-        var barW = Math.min(86, slot * 0.58);
+        var barW = Math.min(96, slot * 0.56);
+        var accent = el.accent || PS.CHART_PALETTE[0];
         data.forEach(function (d, i) {
           var bh = plotH * Math.abs(+d.value) / max;
           var x = padL + slot * i + (slot - barW) / 2;
-          var color = PS.CHART_PALETTE[i % PS.CHART_PALETTE.length];
+          var isMax = Math.abs(+d.value) === max;
           out.push('<rect x="' + x.toFixed(1) + '" y="' + (baseY - bh).toFixed(1) + '" width="' + barW +
-            '" height="' + Math.max(3, bh).toFixed(1) + '" rx="9" fill="' + color + '"/>');
-          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY - bh - 11) + '" text-anchor="middle" font-size="20" font-weight="800" fill="' + ink + '">' + esc(d.value) + "</text>");
-          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY + 30) + '" text-anchor="middle" font-size="19" fill="' + ink + '">' + esc(d.label) + "</text>");
+            '" height="' + Math.max(3, bh).toFixed(1) + '" rx="4" fill="' +
+            (isMax ? accent : ink) + '" fill-opacity="' + (isMax ? 1 : 0.26) + '"/>');
+          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY - bh - 13) + '" text-anchor="middle" font-size="22" font-weight="800" fill="' + ink + '">' + esc(d.value) + "</text>");
+          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY + 32) + '" text-anchor="middle" font-size="20" font-weight="600" fill="' + ink + '" fill-opacity=".82">' + esc(d.label) + "</text>");
         });
       }
     }

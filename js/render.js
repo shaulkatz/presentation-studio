@@ -29,6 +29,7 @@
 
       if (el.type === "text") {
         inner.classList.add("el-text");
+        if (el.role) inner.dataset.role = el.role;
         inner.textContent = el.text || "";
         inner.setAttribute("dir", PS.textDir(el.text));
         inner.style.fontSize = el.fontSize + "px";
@@ -47,7 +48,7 @@
         inner.classList.add("el-image");
         inner.style.borderRadius = (el.radius || 0) + "px";
         inner.style.overflow = "hidden";
-        if (el.shadow) inner.style.boxShadow = "0 10px 28px rgba(0,0,0,.28)";
+        if (el.shadow) inner.style.boxShadow = "0 24px 48px -18px rgba(0,0,0,.42)";
         var img = document.createElement("img");
         img.src = el.src;
         img.alt = "";

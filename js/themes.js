@@ -1,60 +1,104 @@
-/* Theme palettes — mirror the CSS variables in css/deck.css.
-   The generator uses these concrete colors for decorative elements,
-   so every shape stays editable and exports faithfully. */
+/* Theme palettes and art directions.
+   Each theme is a different studio, not a recolor: typography,
+   composition habits, decoration language and panel treatment all
+   change. The generator reads these concrete values so every shape
+   stays an editable element and exports faithfully.
+   Mirror the CSS variables in css/deck.css when editing. */
 window.PS = window.PS || {};
 
 PS.THEMES = {
+  /* Cinematic: near-black stage, warm ivory serif, brass accent.
+     Huge quiet headlines, hairlines, ghost numerals, full-bleed
+     imagery with a dark scrim. */
   cinematic: {
     name: "קולנועי כהה",
-    ink: "#f4f1e8",
-    muted: "rgba(244,241,232,.66)",
-    accent: "#d4a94e",
-    accent2: "#7ea2ff",
-    deco: "rgba(212,169,78,.16)",
-    deco2: "rgba(126,162,255,.14)",
-    card: "rgba(255,255,255,.045)",
-    displayFont: "'Frank Ruhl Libre','Playfair Display',serif",
-    bodyFont: "'Heebo',sans-serif",
-    kicker: "#d4a94e"
+    ink: "#f5f0e6",
+    muted: "rgba(245,240,230,.64)",
+    faint: "rgba(245,240,230,.40)",
+    accent: "#d9a94f",
+    accent2: "#8fa8c8",
+    deco: "rgba(217,169,79,.13)",
+    deco2: "rgba(143,168,200,.12)",
+    card: "rgba(245,240,230,.05)",
+    panel: "#1b2130",
+    panelInk: "#f5f0e6",
+    hairline: "rgba(245,240,230,.22)",
+    ghost: "rgba(245,240,230,.07)",
+    scrim: "rgba(9,11,17,.62)",
+    displayFont: "'Frank Ruhl Libre','Playfair Display','Noto Serif Hebrew',serif",
+    bodyFont: "'Heebo','Assistant','Noto Sans Hebrew',sans-serif",
+    kicker: "#d9a94f",
+    art: { headScale: 1.06, headWeight: 900, panelStyle: "deep", decoStyle: "ghost",
+           radius: 6, ruleW: 96 }
   },
+  /* Editorial: magazine paper, ink black, one red. Rules and
+     columns do the decorating, numbers are set like folios. */
   editorial: {
     name: "עריכתי בהיר",
-    ink: "#1c1a16",
-    muted: "rgba(28,26,22,.62)",
-    accent: "#c33b2e",
-    accent2: "#1c1a16",
-    deco: "rgba(195,59,46,.10)",
-    deco2: "rgba(28,26,22,.07)",
-    card: "rgba(28,26,22,.045)",
-    displayFont: "'Frank Ruhl Libre','Playfair Display',serif",
-    bodyFont: "'Assistant',sans-serif",
-    kicker: "#c33b2e"
+    ink: "#191612",
+    muted: "rgba(25,22,18,.62)",
+    faint: "rgba(25,22,18,.42)",
+    accent: "#c0392b",
+    accent2: "#191612",
+    deco: "rgba(192,57,43,.10)",
+    deco2: "rgba(25,22,18,.07)",
+    card: "rgba(25,22,18,.045)",
+    panel: "#191612",
+    panelInk: "#f7f2e7",
+    hairline: "rgba(25,22,18,.28)",
+    ghost: "rgba(25,22,18,.07)",
+    scrim: "rgba(20,17,13,.55)",
+    displayFont: "'Frank Ruhl Libre','Playfair Display','Noto Serif Hebrew',serif",
+    bodyFont: "'Assistant','Heebo','Noto Sans Hebrew',sans-serif",
+    kicker: "#c0392b",
+    art: { headScale: 1.0, headWeight: 900, panelStyle: "ink", decoStyle: "rules",
+           radius: 2, ruleW: 72 }
   },
+  /* Vibrant: deep teal stage, burnt orange and warm yellow, heavy
+     grotesque type, big color blocks and circles used boldly. */
   vibrant: {
-    name: "צבעוני חם",
-    ink: "#ffffff",
-    muted: "rgba(255,255,255,.8)",
+    name: "צבעוני נועז",
+    ink: "#fffaf0",
+    muted: "rgba(255,250,240,.78)",
+    faint: "rgba(255,250,240,.5)",
     accent: "#f2c14e",
-    accent2: "#7fc8bc",
-    deco: "rgba(255,255,255,.10)",
-    deco2: "rgba(127,200,188,.14)",
-    card: "rgba(255,255,255,.10)",
-    displayFont: "'Rubik',sans-serif",
-    bodyFont: "'Rubik',sans-serif",
-    kicker: "#f2c14e"
+    accent2: "#e2703a",
+    deco: "rgba(242,193,78,.16)",
+    deco2: "rgba(226,112,58,.20)",
+    card: "rgba(255,250,240,.09)",
+    panel: "#e2703a",
+    panelInk: "#fffaf0",
+    hairline: "rgba(255,250,240,.3)",
+    ghost: "rgba(255,250,240,.09)",
+    scrim: "rgba(10,32,29,.58)",
+    displayFont: "'Rubik','Heebo','Noto Sans Hebrew',sans-serif",
+    bodyFont: "'Rubik','Heebo','Noto Sans Hebrew',sans-serif",
+    kicker: "#f2c14e",
+    art: { headScale: 1.12, headWeight: 900, panelStyle: "block", decoStyle: "shapes",
+           radius: 18, ruleW: 110 }
   },
+  /* Clinical: bright, precise, data-first. Fine grid, teal accent,
+     generous white, numbers treated as the heroes. */
   clinical: {
     name: "קליני נקי",
-    ink: "#10333d",
-    muted: "rgba(16,51,61,.62)",
-    accent: "#0e9594",
+    ink: "#0e2e3a",
+    muted: "rgba(14,46,58,.62)",
+    faint: "rgba(14,46,58,.42)",
+    accent: "#0b8a89",
     accent2: "#1464a0",
-    deco: "rgba(14,149,148,.10)",
+    deco: "rgba(11,138,137,.10)",
     deco2: "rgba(20,100,160,.09)",
-    card: "rgba(14,149,148,.06)",
-    displayFont: "'Heebo',sans-serif",
-    bodyFont: "'Heebo',sans-serif",
-    kicker: "#0e9594"
+    card: "rgba(11,138,137,.06)",
+    panel: "#0e3a47",
+    panelInk: "#eef7f7",
+    hairline: "rgba(14,46,58,.22)",
+    ghost: "rgba(14,46,58,.06)",
+    scrim: "rgba(8,34,43,.5)",
+    displayFont: "'Heebo','Assistant','Noto Sans Hebrew',sans-serif",
+    bodyFont: "'Heebo','Assistant','Noto Sans Hebrew',sans-serif",
+    kicker: "#0b8a89",
+    art: { headScale: 0.96, headWeight: 800, panelStyle: "deep", decoStyle: "grid",
+           radius: 10, ruleW: 72 }
   }
 };
 

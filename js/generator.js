@@ -1,6 +1,20 @@
-/* Deck generator: outline text -> designed slides with varied layouts.
-   Decorative shapes are real editable elements, not baked backgrounds. */
+/* Deck generator: outline text -> designed slides.
+   A real design system, not templates with text poured in:
+   - 1280x720 stage, 96px margins, 8px spacing unit, one grid.
+   - Type scale: cover 116 / section 84 / heading 66 / lead 40 /
+     body 32 / small 24 / folio 15. Headlines are the heroes.
+   - Every layout is a composition: chrome hairlines, ghost
+     numerals, full-bleed panels, hairline rows, asymmetric zones.
+   - Four art directions (see themes.js) change typography,
+     decoration language and panel treatment per theme.
+   Decorative shapes are real editable elements, not baked
+   backgrounds, so the editor keeps working on everything. */
 (function () {
+  var M = 96;              /* side margin */
+  var R = 1280 - M;        /* right content edge: 1184 */
+  var CW = R - M;          /* content width: 1088 */
+  var FOOT = 648;          /* footer hairline baseline */
+
   function T(slide, props) {
     var el = PS.newElement("text", props);
     el.z = slide.elements.length + 1;
@@ -13,214 +27,366 @@
     slide.elements.push(el);
     return el;
   }
+  /* Stage choreography: chrome settles first, headline rises,
+     rule draws, then content cascades row by row. Elements carry
+     explicit delays where it matters; stagger fills the rest. */
   function stagger(slide) {
-    var d = 0;
+    var d = 120;
     slide.elements.forEach(function (el) {
-      if (el.type === "shape" && el.opacity < 0.5) { el.anim = { type: "fade", delay: 0, duration: 900 }; return; }
-      el.anim.delay = d; d += 130;
-      if (!el.anim.duration) el.anim.duration = 700;
+      if (el.anim && el.anim.delay) return;
+      if (el.type === "shape" && (el.opacity < 0.6 || el.h <= 8)) {
+        el.anim = { type: "fade", delay: 0, duration: 900 }; return;
+      }
+      el.anim.delay = d; d += 110;
+      if (!el.anim.duration) el.anim.duration = 720;
     });
   }
-  /* Decoration varies by slide instead of the same two corner blobs
-     on every slide: alternate corner, size, and sometimes nothing
-     but whitespace. One quiet shape at most. */
-  var decoVariant = 0;
-  function decoCorners(slide, th) {
-    var v = decoVariant++ % 4;
-    if (v === 0)
-      S(slide, { shape: "circle", x: -210, y: -260, w: 460, h: 460, fill: th.deco, opacity: 1, anim: { type: "fade" } });
-    else if (v === 1)
-      S(slide, { shape: "circle", x: 1150, y: 540, w: 320, h: 320, fill: th.deco2, opacity: 1, anim: { type: "fade" } });
-    else if (v === 2)
-      S(slide, { shape: "rect", x: 0, y: 706, w: 1280, h: 14, fill: th.deco, opacity: 1, anim: { type: "fade" } });
-    /* v === 3: clean slide, whitespace only */
+
+  /* ---- text measurement estimates (Hebrew-first) ---- */
+  function estLines(text, size, width) {
+    var perLine = Math.max(8, Math.floor(width / (size * 0.53)));
+    var lines = 1, used = 0;
+    String(text || "").split(/\s+/).forEach(function (word) {
+      var wlen = word.length + (used ? 1 : 0);
+      if (used && used + wlen > perLine) { lines++; used = word.length; }
+      else used += wlen;
+    });
+    return lines;
   }
-  function kicker(slide, th, text, x, y, align) {
-    T(slide, { text: text, x: x, y: y, w: 700, h: 34, fontSize: 19, fontWeight: 800,
-      color: th.kicker, align: align || "right", fontFamily: th.bodyFont, lineHeight: 1.2 });
+  function fitHeading(text, base, width, maxLines) {
+    var size = base;
+    while (size > 40 && estLines(text, size, width) > maxLines) size -= 6;
+    return size;
   }
-  function heading(slide, th, text, y, size, withBar) {
-    var sz = size || 58;
-    if (text && text.length > 52) sz = Math.min(sz, 46);
-    T(slide, { text: text, x: 90, y: y, w: 1100, h: 140, fontSize: sz, fontWeight: 800,
-      color: th.ink, align: "right", fontFamily: th.displayFont, lineHeight: 1.12,
-      anim: { type: "rise", duration: 750 } });
-    if (withBar !== false)
-      S(slide, { shape: "rect", x: 1106, y: y + sz + 30, w: 84, h: 6, fill: th.accent, radius: 3,
-        anim: { type: "slide", duration: 600 } });
+
+  /* ---- chrome: the quiet furniture that makes it a system ---- */
+  function chrome(slide, th, opts) {
+    opts = opts || {};
+    var art = th.art || {};
+    /* top hairline with an accent segment anchored to the right margin */
+    S(slide, { shape: "rect", x: M, y: 64, w: CW, h: 2, fill: th.hairline,
+      anim: { type: "fade", delay: 0, duration: 800 } });
+    S(slide, { shape: "rect", x: R - (art.ruleW || 84), y: 62, w: art.ruleW || 84, h: 6,
+      fill: th.accent, radius: 3, anim: { type: "slide", delay: 60, duration: 650 } });
+    if (art.decoStyle === "rules")
+      S(slide, { shape: "rect", x: M, y: 72, w: CW, h: 1, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 800 } });
+    if (art.decoStyle === "shapes")
+      S(slide, { shape: "circle", x: M, y: 84, w: 22, h: 22, fill: th.accent2,
+        anim: { type: "zoom", delay: 80, duration: 600 } });
+    if (!opts.noFooter)
+      S(slide, { shape: "rect", x: M, y: FOOT, w: CW, h: 1, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 800 } });
+  }
+  function kicker(slide, th, text, y, x, w, align) {
+    T(slide, { text: text, role: "kicker", x: x == null ? M : x, y: y,
+      w: w || CW, h: 32, fontSize: 20, fontWeight: 800, color: th.kicker,
+      align: align || "right", fontFamily: th.bodyFont, lineHeight: 1.3,
+      anim: { type: "fade", delay: 90, duration: 650 } });
+  }
+  /* Heading block anchored to the right margin. Returns bottom y. */
+  function heading(slide, th, text, y, base, width) {
+    var art = th.art || {};
+    var w = width || CW;
+    var size = fitHeading(text, Math.round((base || 66) * (art.headScale || 1)), w, 2);
+    var lines = estLines(text, size, w);
+    var h = Math.ceil(lines * size * 1.14);
+    T(slide, { text: text, role: "heading", x: R - w, y: y, w: w, h: h + 8,
+      fontSize: size, fontWeight: art.headWeight || 800, color: th.ink,
+      align: "right", fontFamily: th.displayFont, lineHeight: 1.14,
+      anim: { type: "rise", delay: 140, duration: 780 } });
+    return y + h;
+  }
+  function ghostText(slide, th, text, x, y, size, color, opacity) {
+    T(slide, { text: text, role: "ghost", x: x, y: y, w: size * 1.6, h: size * 1.2,
+      fontSize: size, fontWeight: 900, color: color || th.ghost, align: "left",
+      fontFamily: th.displayFont, lineHeight: 1, opacity: opacity == null ? 1 : opacity,
+      anim: { type: "blur", delay: 0, duration: 1100 } });
+  }
+
+  /* Hairline row list: each point is its own row with a marker or
+     number, separated by rules. This is the workhorse composition;
+     it reads designed at any bullet count because rows, not a text
+     block, carry the rhythm. */
+  function rowList(slide, th, items, zone, opts) {
+    opts = opts || {};
+    var x = zone.x, right = zone.right, top = zone.top, bottom = zone.bottom;
+    var numbered = !!opts.numbered;
+    var gutter = numbered ? 116 : 44;
+    var textW = right - x - gutter;
+    var ink = opts.ink || th.ink;
+    var sizes = opts.sizes || (items.length <= 3 ? [38, 36, 34, 32, 30, 28, 26]
+      : items.length === 4 ? [36, 34, 32, 30, 28, 26, 24] : [34, 32, 30, 28, 26, 24, 22]);
+    var size = sizes[sizes.length - 1], rows = null, pad = 24;
+    sizes.some(function (candidate) {
+      var hs = items.map(function (b) {
+        return Math.ceil(estLines(b, candidate, textW) * candidate * 1.38);
+      });
+      var total = hs.reduce(function (a, h) { return a + h + pad; }, 0);
+      size = candidate; rows = hs;
+      return total <= bottom - top;
+    });
+    /* distribute the leftover zone as row padding, so three points
+       fill the stage with the same rhythm as six */
+    var textH = rows.reduce(function (a, h) { return a + h; }, 0);
+    if (items.length)
+      pad = Math.min(76, Math.max(24, Math.floor((bottom - top - textH) / items.length)));
+    var totalH = textH + pad * items.length;
+    var y = top + Math.max(0, Math.floor((bottom - top - totalH) / 2));
+    items.forEach(function (b, i) {
+      var rowY = y + pad / 2;
+      if (numbered) {
+        T(slide, { text: String(i + 1).padStart(2, "0"), role: "listNumber",
+          x: right - 96, y: rowY - 4, w: 96, h: 56, fontSize: 40, fontWeight: 900,
+          color: th.accent, align: "right", fontFamily: th.displayFont, lineHeight: 1,
+          anim: { type: "fade", delay: 320 + i * 110, duration: 650 } });
+      } else {
+        S(slide, { shape: "rect", x: right - 11, y: rowY + size * 0.42, w: 11, h: 11,
+          fill: th.accent, radius: 2,
+          anim: { type: "zoom", delay: 320 + i * 110, duration: 550 } });
+      }
+      T(slide, { text: b, role: numbered ? "listText" : "rowText",
+        x: x, y: rowY, w: textW, h: rows[i] + 6, fontSize: size, fontWeight: 500,
+        color: ink, align: "right", fontFamily: th.bodyFont, lineHeight: 1.38,
+        anim: { type: "rise", delay: 340 + i * 110, duration: 700 } });
+      y += rows[i] + pad;
+      if (i < items.length - 1)
+        S(slide, { shape: "rect", x: x, y: y - 1, w: right - x, h: 1,
+          fill: opts.lineColor || th.hairline,
+          anim: { type: "fade", delay: 380 + i * 110, duration: 700 } });
+    });
+    return y;
   }
 
   var LAYOUTS = {
     cover: function (th, title, subtitle) {
       var s = PS.newSlide("cover");
-      S(s, { shape: "circle", x: -260, y: -300, w: 640, h: 640, fill: th.deco, anim: { type: "fade", duration: 1100 } });
-      S(s, { shape: "rect", x: 90, y: 640, w: 1100, h: 3, fill: th.accent, opacity: .85, anim: { type: "slide" } });
-      T(s, { text: title, x: 110, y: 212, w: 1060, h: 240, fontSize: 86, fontWeight: 900,
-        color: th.ink, align: "right", fontFamily: th.displayFont, lineHeight: 1.12,
-        anim: { type: "rise", duration: 900 } });
-      if (subtitle) T(s, { text: subtitle, x: 210, y: 486, w: 960, h: 90, fontSize: 31, fontWeight: 400,
-        color: th.muted, align: "right", fontFamily: th.bodyFont, lineHeight: 1.5,
-        anim: { type: "fade", duration: 900 } });
+      var art = th.art || {};
+      /* Layered depth: an oversized ghost initial clipped by the
+         left edge, behind everything. */
+      var initial = (title || "מ").trim().charAt(0);
+      ghostText(s, th, initial, -70, 150, 560);
+      if (art.decoStyle === "shapes") {
+        S(s, { shape: "circle", x: -150, y: 470, w: 380, h: 380, fill: th.deco2,
+          anim: { type: "fade", delay: 0, duration: 1100 } });
+        S(s, { shape: "circle", x: 1080, y: -90, w: 300, h: 300, fill: th.deco,
+          anim: { type: "fade", delay: 0, duration: 1100 } });
+      }
+      chrome(s, th, { noFooter: true });
+      if (subtitle) kicker(s, th, subtitle, 96);
+      var base = title.length <= 12 ? 172 : title.length <= 24 ? 140 : 116;
+      var size = fitHeading(title, Math.round(base * (art.headScale || 1)), 1020, 3);
+      /* the title block must clear the kicker zone above it */
+      while (size > 56 && estLines(title, size, 1020) * size * 1.1 > 372) size -= 6;
+      var lines = estLines(title, size, 1020);
+      var titleH = Math.ceil(lines * size * 1.1);
+      var titleY = 548 - titleH;
+      S(s, { shape: "rect", x: R - (art.ruleW || 84), y: titleY - 44,
+        w: art.ruleW || 84, h: 7, fill: th.accent, radius: 3,
+        anim: { type: "slide", delay: 160, duration: 650 } });
+      T(s, { text: title, role: "coverTitle", x: R - 1020, y: titleY, w: 1020,
+        h: titleH + 10, fontSize: size, fontWeight: 900, color: th.ink,
+        align: "right", fontFamily: th.displayFont, lineHeight: 1.1,
+        anim: { type: "rise", delay: 220, duration: 900 } });
+      S(s, { shape: "rect", x: M, y: FOOT, w: CW, h: 1, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 800 } });
       stagger(s); return s;
     },
 
     section: function (th, text, index) {
       var s = PS.newSlide("section");
-      decoCorners(s, th);
-      T(s, { text: String(index).padStart(2, "0"), x: 60, y: 120, w: 520, h: 300, fontSize: 240,
-        fontWeight: 900, color: th.deco, align: "left", fontFamily: th.displayFont, lineHeight: 1,
-        anim: { type: "blur", duration: 1000 } });
-      S(s, { shape: "rect", x: 1106, y: 330, w: 84, h: 6, fill: th.accent, radius: 3 });
-      T(s, { text: text, x: 140, y: 356, w: 1050, h: 170, fontSize: 68, fontWeight: 800,
-        color: th.ink, align: "right", fontFamily: th.displayFont, lineHeight: 1.18,
-        anim: { type: "rise", duration: 800 } });
+      var art = th.art || {};
+      ghostText(s, th, String(index).padStart(2, "0"), 30, 96, 360);
+      if (art.decoStyle === "shapes")
+        S(s, { shape: "circle", x: 1120, y: 500, w: 280, h: 280, fill: th.deco,
+          anim: { type: "fade", delay: 0, duration: 1100 } });
+      chrome(s, th);
+      kicker(s, th, "חלק " + String(index).padStart(2, "0"), 252);
+      var bottom = heading(s, th, text, 296, 84, 980);
+      S(s, { shape: "rect", x: R - (art.ruleW || 84), y: bottom + 34,
+        w: art.ruleW || 84, h: 7, fill: th.accent, radius: 3,
+        anim: { type: "slide", delay: 420, duration: 650 } });
       stagger(s); return s;
     },
 
-    /* Four genuinely different compositions, rotated so adjacent
-       slides never share a template: open editorial, side panel,
-       numbered list, quiet card. variant comes from the caller. */
+    /* Four compositions, rotated so adjacent slides never share a
+       template: hairline rows, full-bleed panel, numbered rows,
+       lead statement with a grid. */
     bullets: function (th, head, bullets, variant) {
       var s = PS.newSlide("bullets");
       var v = ((variant || 0) % 4 + 4) % 4;
-      var fs = bullets.length > 5 ? 27 : bullets.length <= 2 ? 36 : 31;
-      var lh = bullets.length > 5 ? 1.7 : 1.9;
-      if (v === 0) {
-        /* open: no card, big heading high, text low-right, whitespace */
-        heading(s, th, head, 84, 62, false);
-        T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
-          x: 240, y: 300, w: 950, h: 340, fontSize: fs, fontWeight: 500,
-          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
-          anim: { type: "rise" } });
-      } else if (v === 1) {
-        /* asymmetric accent panel on the left, heading + text right */
-        S(s, { shape: "rect", x: 0, y: 0, w: 300, h: 720, fill: th.deco, anim: { type: "fade" } });
-        T(s, { text: head, x: 360, y: 110, w: 830, h: 170, fontSize: head.length > 40 ? 46 : 58,
-          fontWeight: 800, color: th.ink, align: "right", fontFamily: th.displayFont,
-          lineHeight: 1.14, anim: { type: "rise", duration: 750 } });
-        T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
-          x: 360, y: 330, w: 830, h: 320, fontSize: fs, fontWeight: 500,
-          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
-          anim: { type: "rise" } });
+      s.variant = v;
+      bullets = (bullets || []).filter(Boolean);
+      if (v === 1) {
+        /* Full-bleed panel on the left; a photo, when one arrives,
+           takes the panel's place edge to edge. Text lives in the
+           right zone on the same grid. */
+        S(s, { shape: "rect", x: 0, y: 0, w: 400, h: 720, fill: th.panel,
+          anim: { type: "fade", delay: 0, duration: 900 } });
+        ghostText(s, th, (head || "מ").trim().charAt(0), 36, 430, 300, th.panelInk, 0.14);
+        S(s, { shape: "rect", x: 64, y: 96, w: 64, h: 7, fill: th.accent, radius: 3,
+          anim: { type: "slide", delay: 120, duration: 650 } });
+        var zoneX = 496;
+        var hBottom = heading(s, th, head, 104, 60, R - zoneX);
+        rowList(s, th, bullets,
+          { x: zoneX, right: R, top: Math.max(300, hBottom + 56), bottom: 624 });
       } else if (v === 2) {
-        /* Numbered editorial list. The number owns a fixed column on
-           the right (1112-1190) and the text box always ends 40px
-           before it, so wrapped lines can never run under the number
-           in RTL or LTR. Row heights follow the estimated wrap, and
-           the estimate assumes the narrower text width left after a
-           photo panel is added beside the list. */
-        heading(s, th, head, 76, 56, true);
-        var NUM_X = 1112, NUM_W = 78, TEXT_X = 150, TEXT_RIGHT = NUM_X - 40;
-        var TOP = 258, AVAILABLE = 402, GAP = bullets.length <= 3 ? 26 : 18;
-        function estLines(text, size) {
-          var perLine = Math.max(12, Math.floor(600 / (size * 0.52)));
-          var lines = 1, used = 0;
-          String(text).split(/\s+/).forEach(function (word) {
-            var wlen = word.length + (used ? 1 : 0);
-            if (used && used + wlen > perLine) { lines++; used = word.length; }
-            else used += wlen;
-          });
-          return lines;
-        }
-        var size = 18, rows = null;
-        [30, 28, 26, 24, 22, 20, 18].some(function (candidate) {
-          var hs = bullets.map(function (b) {
-            return estLines(b, candidate) * candidate * 1.45;
-          });
-          var total = hs.reduce(function (a, h) { return a + h; }, 0) +
-            GAP * Math.max(0, bullets.length - 1);
-          size = candidate; rows = hs;
-          return total <= AVAILABLE;
-        });
-        var y = TOP;
-        bullets.forEach(function (b, i) {
-          T(s, { text: String(i + 1), role: "listNumber",
-            x: NUM_X, y: y - 2, w: NUM_W, h: 54, fontSize: 42,
-            fontWeight: 900, color: th.accent, align: "center",
-            fontFamily: th.displayFont, lineHeight: 1, anim: { type: "fade" } });
-          T(s, { text: b, role: "listText",
-            x: TEXT_X, y: y + 3, w: TEXT_RIGHT - TEXT_X, h: rows[i],
-            fontSize: size, fontWeight: 500, color: th.ink, align: "right",
-            fontFamily: th.bodyFont, lineHeight: 1.45, anim: { type: "rise" } });
-          y += rows[i] + GAP;
+        chrome(s, th);
+        var b2 = heading(s, th, head, 104, 64);
+        rowList(s, th, bullets,
+          { x: M, right: R, top: Math.max(292, b2 + 52), bottom: 624 },
+          { numbered: true });
+      } else if (v === 3 && bullets.length >= 2) {
+        /* Lead statement, then supporting points in a ruled grid. */
+        chrome(s, th);
+        var b3 = heading(s, th, head, 104, 60);
+        var lead = bullets[0], rest = bullets.slice(1, 5);
+        var leadSize = fitHeading(lead, 42, 980, 2);
+        var leadH = Math.ceil(estLines(lead, leadSize, 980) * leadSize * 1.3);
+        var leadY = Math.max(284, b3 + 48);
+        T(s, { text: lead, role: "lead", x: R - 980, y: leadY, w: 980, h: leadH + 8,
+          fontSize: leadSize, fontWeight: 700, color: th.ink, align: "right",
+          fontFamily: th.displayFont, lineHeight: 1.3,
+          anim: { type: "rise", delay: 300, duration: 750 } });
+        var gridTop = leadY + leadH + 56;
+        var gridX = 496, colW = (R - gridX - 48) / 2;
+        rest.forEach(function (b, i) {
+          var col = i % 2, row = Math.floor(i / 2);
+          var cx = col === 0 ? R - colW : gridX;
+          var cy = gridTop + row * 144;
+          S(s, { shape: "rect", x: cx, y: cy, w: colW, h: 2, fill: th.accent,
+            anim: { type: "slide", delay: 420 + i * 110, duration: 600 } });
+          T(s, { text: b, role: "rowText", x: cx, y: cy + 20, w: colW, h: 96,
+            fontSize: 28, fontWeight: 500, color: th.ink, align: "right",
+            fontFamily: th.bodyFont, lineHeight: 1.42,
+            anim: { type: "rise", delay: 460 + i * 110, duration: 700 } });
         });
       } else {
-        /* quiet card, heading without accent bar */
-        decoCorners(s, th);
-        heading(s, th, head, 88, 54, false);
-        S(s, { shape: "rect", x: 140, y: 262, w: 1000, h: 372, fill: th.card, radius: 18, anim: { type: "fade" } });
-        T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
-          x: 200, y: 296, w: 880, h: 310, fontSize: fs, fontWeight: 500,
-          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
-          anim: { type: "rise" } });
+        chrome(s, th);
+        var b0 = heading(s, th, head, 104, 66);
+        rowList(s, th, bullets,
+          { x: M, right: R, top: Math.max(292, b0 + 52), bottom: 624 });
       }
       stagger(s); return s;
     },
 
     stat: function (th, big, caption, head) {
       var s = PS.newSlide("stat");
-      decoCorners(s, th);
-      if (head) kicker(s, th, head, 290, 96, "center");
-      T(s, { text: big, x: 140, y: 168, w: 1000, h: 280, fontSize: 196, fontWeight: 900,
-        color: th.accent, align: "center", fontFamily: th.displayFont, lineHeight: 1.05,
-        anim: { type: "zoom", duration: 900 } });
-      S(s, { shape: "rect", x: 598, y: 470, w: 84, h: 6, fill: th.accent, radius: 3 });
-      if (caption) T(s, { text: caption, x: 240, y: 502, w: 800, h: 130, fontSize: 33, fontWeight: 500,
-        color: th.ink, align: "center", fontFamily: th.bodyFont, lineHeight: 1.5,
-        anim: { type: "fade", duration: 850 } });
+      chrome(s, th);
+      if (head) kicker(s, th, head, 104);
+      var size = fitHeading(big, 252, 860, 1);
+      T(s, { text: big, role: "stat", x: R - 900, y: 196, w: 900, h: 300,
+        fontSize: size, fontWeight: 900, color: th.accent, align: "right",
+        fontFamily: th.displayFont, lineHeight: 1.02,
+        anim: { type: "zoom", delay: 200, duration: 900 } });
+      S(s, { shape: "rect", x: M, y: 528, w: CW, h: 1, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 800 } });
+      if (caption) T(s, { text: caption, role: "caption", x: R - 760, y: 556, w: 760,
+        h: 84, fontSize: 30, fontWeight: 500, color: th.ink, align: "right",
+        fontFamily: th.bodyFont, lineHeight: 1.42,
+        anim: { type: "rise", delay: 480, duration: 750 } });
       stagger(s); return s;
     },
 
     quote: function (th, text, attribution) {
       var s = PS.newSlide("quote");
-      decoCorners(s, th);
-      T(s, { text: "״", x: 1010, y: 40, w: 200, h: 200, fontSize: 190, fontWeight: 900,
-        color: th.accent, align: "center", fontFamily: th.displayFont, lineHeight: 1,
-        anim: { type: "blur", duration: 900 } });
-      T(s, { text: text, x: 170, y: 238, w: 940, h: 240, fontSize: 47, fontWeight: 700,
-        color: th.ink, align: "center", fontFamily: th.displayFont, lineHeight: 1.45,
-        anim: { type: "rise", duration: 850 } });
-      if (attribution) T(s, { text: attribution, x: 340, y: 520, w: 600, h: 50, fontSize: 24,
-        fontWeight: 600, color: th.muted, align: "center", fontFamily: th.bodyFont,
-        anim: { type: "fade" } });
+      ghostText(s, th, "״", 880, -40, 420);
+      chrome(s, th);
+      var size = fitHeading(text, 56, 940, 4);
+      var h = Math.ceil(estLines(text, size, 940) * size * 1.36);
+      var y = Math.max(236, 436 - h);
+      T(s, { text: text, role: "quote", x: R - 940, y: y, w: 940, h: h + 10,
+        fontSize: size, fontWeight: 700, color: th.ink, align: "right",
+        fontFamily: th.displayFont, lineHeight: 1.36,
+        anim: { type: "rise", delay: 220, duration: 850 } });
+      if (attribution) {
+        S(s, { shape: "rect", x: R - 64, y: y + h + 44, w: 64, h: 5,
+          fill: th.accent, radius: 2, anim: { type: "slide", delay: 520, duration: 600 } });
+        T(s, { text: attribution, role: "caption", x: R - 640, y: y + h + 66, w: 640,
+          h: 44, fontSize: 24, fontWeight: 600, color: th.muted, align: "right",
+          fontFamily: th.bodyFont, lineHeight: 1.4,
+          anim: { type: "fade", delay: 580, duration: 700 } });
+      }
       stagger(s); return s;
     },
 
     twoCol: function (th, head, left, right, variant) {
       var s = PS.newSlide("twoCol");
-      heading(s, th, head, 80, 54, variant % 2 === 0);
-      /* asymmetric columns; the wide side alternates by variant */
-      var wideRight = (variant || 0) % 2 === 0;
+      s.variant = ((variant || 0) % 2 + 2) % 2;
+      chrome(s, th);
+      var b = heading(s, th, head, 104, 60);
+      var top = Math.max(292, b + 52);
+      /* Asymmetric columns; the dominant side sits on a full panel
+         that bleeds to the footer, the other stays open. The wide
+         side alternates so comparisons do not repeat a template. */
+      var wideRight = s.variant === 0;
       var cols = wideRight
-        ? [[right, 520, 670, true], [left, 90, 390, false]]
-        : [[right, 820, 370, false], [left, 90, 690, true]];
+        ? [{ items: right, x: 560, w: R - 560, dominant: true },
+           { items: left, x: M, w: 400, dominant: false }]
+        : [{ items: right, x: 880, w: R - 880, dominant: false },
+           { items: left, x: M, w: 720, dominant: true }];
       cols.forEach(function (col) {
-        var items = col[0], x = col[1], w = col[2], dominant = col[3];
-        if (dominant)
-          S(s, { shape: "rect", x: x, y: 246, w: w, h: 398, fill: th.card, radius: 18, anim: { type: "fade" } });
-        T(s, { text: items.map(function (b) { return "•  " + b; }).join("\n"),
-          x: x + 34, y: dominant ? 282 : 300, w: w - 68, h: 330, fontSize: 27, fontWeight: 500,
-          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: 1.85,
-          anim: { type: "rise" } });
+        if (col.dominant) {
+          S(s, { shape: "rect", x: col.x - 40, y: top - 36, w: col.w + 80,
+            h: 720 - (top - 36), fill: th.panel,
+            anim: { type: "fade", delay: 60, duration: 850 } });
+          S(s, { shape: "rect", x: col.x + col.w - 64, y: top - 36, w: 64, h: 7,
+            fill: th.accent, anim: { type: "slide", delay: 200, duration: 600 } });
+        }
+        rowList(s, th, col.items,
+          { x: col.x, right: col.x + col.w, top: top, bottom: 624 },
+          { sizes: [29, 27, 25, 23, 21],
+            ink: col.dominant ? th.panelInk : th.ink,
+            lineColor: col.dominant ? "rgba(255,255,255,.22)" : th.hairline });
       });
+      stagger(s); return s;
+    },
+
+    chart: function (th, head, chartData, chartType) {
+      var s = PS.newSlide("chart");
+      chrome(s, th);
+      var b = heading(s, th, head, 104, 60);
+      var top = Math.max(268, b + 40);
+      s.elements.push(PS.newElement("chart", {
+        chartType: chartType || "bar", chartTitle: "", chartData: chartData || [],
+        color: th.ink, accent: th.accent,
+        x: 176, y: top, w: 928, h: 640 - top, z: s.elements.length + 1,
+        anim: { type: "rise", delay: 320, duration: 850 }
+      }));
       stagger(s); return s;
     },
 
     closing: function (th, title, headingText, subText) {
       var s = PS.newSlide("closing");
-      S(s, { shape: "circle", x: -220, y: 460, w: 420, h: 420, fill: th.deco, anim: { type: "fade", duration: 1100 } });
+      var art = th.art || {};
+      ghostText(s, th, (headingText || title || "מ").trim().charAt(0), -60, 240, 520);
+      if (art.decoStyle === "shapes")
+        S(s, { shape: "circle", x: 1060, y: -120, w: 340, h: 340, fill: th.deco,
+          anim: { type: "fade", delay: 0, duration: 1100 } });
+      chrome(s, th, { noFooter: true });
       var head = headingText || title || "דיון";
-      T(s, { text: head, x: 110, y: 240, w: 1020, h: 200, fontSize: head.length > 34 ? 58 : 84,
-        fontWeight: 900, color: th.ink, align: "right", fontFamily: th.displayFont,
-        lineHeight: 1.15, anim: { type: "rise", duration: 900 } });
-      S(s, { shape: "rect", x: 1106, y: 466, w: 84, h: 6, fill: th.accent, radius: 3 });
-      if (subText) T(s, { text: subText, x: 210, y: 500, w: 920, h: 90,
-        fontSize: 30, fontWeight: 500, color: th.muted, align: "right",
-        fontFamily: th.bodyFont, lineHeight: 1.5, anim: { type: "fade" } });
+      var base = head.length <= 12 ? 140 : head.length <= 24 ? 116 : 96;
+      var size = fitHeading(head, Math.round(base * (art.headScale || 1)), 1000, 3);
+      var h = Math.ceil(estLines(head, size, 1000) * size * 1.12);
+      var y = 500 - h;
+      S(s, { shape: "rect", x: R - (art.ruleW || 84), y: y - 42,
+        w: art.ruleW || 84, h: 7, fill: th.accent, radius: 3,
+        anim: { type: "slide", delay: 160, duration: 650 } });
+      T(s, { text: head, role: "coverTitle", x: R - 1000, y: y, w: 1000, h: h + 10,
+        fontSize: size, fontWeight: 900, color: th.ink, align: "right",
+        fontFamily: th.displayFont, lineHeight: 1.12,
+        anim: { type: "rise", delay: 220, duration: 900 } });
+      if (subText) T(s, { text: subText, role: "caption", x: R - 820, y: 532, w: 820,
+        h: 80, fontSize: 30, fontWeight: 500, color: th.muted, align: "right",
+        fontFamily: th.bodyFont, lineHeight: 1.45,
+        anim: { type: "fade", delay: 520, duration: 800 } });
+      S(s, { shape: "rect", x: M, y: FOOT, w: CW, h: 1, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 800 } });
       stagger(s); return s;
     }
   };
   PS.LAYOUTS = LAYOUTS;
+  PS.GRID = { M: M, R: R, CW: CW, FOOT: FOOT };
 
   function isStatLine(line) {
     return /^[\d][\d,\.]*\s*(%|אחוז|x|×|₪|\$|מיליון|מיליארד|אלף)?$/.test(line.trim()) ||

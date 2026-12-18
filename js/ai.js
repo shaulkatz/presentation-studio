@@ -248,75 +248,123 @@
   function validIcon(name) {
     return name && PS.ICONS[name] ? name : null;
   }
+  /* Icon as a designed object: aligned to the 96px margin, sized
+     like a piece of the composition, never a sticker in a corner. */
   function addIconBadge(slide, th, iconName, kind) {
     var name = validIcon(iconName);
     if (!name) return false;
     var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
     if (kind === "section" || kind === "cover") {
       slide.elements.push(PS.newElement("icon", {
-        icon: name, color: th.accent, x: 96, y: 84, w: 150, h: 150, z: maxZ,
-        opacity: 0.92, anim: { type: "zoom", delay: 150, duration: 800 }
+        icon: name, color: th.accent, x: 96, y: 120, w: 168, h: 168, z: maxZ,
+        opacity: 0.95, anim: { type: "zoom", delay: 150, duration: 800 }
       }));
     } else if (kind === "stat" || kind === "quote" || kind === "chart") {
       slide.elements.push(PS.newElement("icon", {
-        icon: name, color: th.accent, x: 1046, y: 56, w: 92, h: 92, z: maxZ,
+        icon: name, color: th.accent, x: 96, y: 104, w: 104, h: 104, z: maxZ,
         anim: { type: "zoom", delay: 150, duration: 750 }
       }));
     } else {
-      /* bullets / twoCol: badge circle at top-left of the heading zone */
+      /* bullets / twoCol: ring badge on the left margin, level with
+         the headline baseline zone. */
       slide.elements.push(PS.newElement("shape", {
-        shape: "circle", x: 92, y: 74, w: 96, h: 96, fill: th.deco, z: maxZ,
+        shape: "circle", x: 96, y: 96, w: 104, h: 104, fill: th.deco, z: maxZ,
         anim: { type: "fade", delay: 100, duration: 700 }
       }));
       slide.elements.push(PS.newElement("icon", {
-        icon: name, color: th.accent, x: 112, y: 94, w: 56, h: 56, z: maxZ + 1,
+        icon: name, color: th.accent, x: 120, y: 120, w: 56, h: 56, z: maxZ + 1,
         anim: { type: "zoom", delay: 200, duration: 700 }
       }));
     }
     return true;
   }
+
+  /* Reflow content right of a full-bleed image panel. Every element
+     whose left edge falls inside the panel zone moves to the new
+     text margin, preserving its right edge, so rows, rules and the
+     headline stay on one alignment line. Number columns and row
+     markers sit at the right edge and are untouched. */
+  function reflowRightOf(slide, panelRight) {
+    var textMargin = panelRight + 64;
+    slide.elements.forEach(function (el) {
+      if (el.role === "ghost") return;
+      var rightEdge = el.x + el.w;
+      if (el.x < textMargin && rightEdge > textMargin + 120) {
+        var oldW = el.w;
+        el.x = textMargin;
+        el.w = rightEdge - textMargin;
+        /* narrower measure means more wrapped lines in the same row
+           pitch: scale type down so rows never collide */
+        var ratio = Math.max(0.66, Math.sqrt(el.w / oldW));
+        if (el.type === "text" && (el.role === "heading" || el.role === "coverTitle"))
+          el.fontSize = Math.max(40, Math.round(el.fontSize * 0.8));
+        else if (el.type === "text" && el.role === "stat")
+          el.fontSize = Math.round(el.fontSize * 0.72);
+        else if (el.type === "text" && el.role !== "kicker" && el.role !== "listNumber")
+          el.fontSize = Math.max(20, Math.round(el.fontSize * ratio));
+      }
+    });
+  }
+  /* Photography as architecture: a full-height bleed panel on the
+     left, text composed against it on the grid. On the panel
+     variant of bullets the image simply takes the panel's place.
+     Credit sits on a scrim strip over the image, top-left. */
   function addPhotoToSlide(slide, th, img, kind) {
     var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
-    if (kind === "bullets") {
-      /* Photo panel on the left; text shifts right. On a numbered
-         list the shift must stop before the number column, or the
-         right-aligned text runs underneath the numbers. */
-      var numCol = slide.elements.filter(function (el) {
-        return el.type === "text" && (el.role === "listNumber" ||
-          (/^\d+$/.test(String(el.text || "").trim()) && el.x > 1000));
-      });
-      var textRight = numCol.length
-        ? Math.min.apply(null, numCol.map(function (el) { return el.x; })) - 40
-        : 1150;
+    var panelW = kind === "cover" || kind === "section" ? 520
+      : kind === "twoCol" ? 360 : 448;
+    if (kind === "bullets" && slide.variant === 1) panelW = 400;
+    if (kind === "twoCol") {
+      /* The photograph becomes the dominant column's panel, under a
+         scrim, with its text composed over it. Compressing both
+         columns beside a panel would strangle the narrow side. */
+      var panel = null;
       slide.elements.forEach(function (el) {
-        if (el.type === "text" && el.y > 240 && el.x < 300) {
-          el.x = 486; el.w = textRight - 486;
-        }
+        if (el.type === "shape" && el.fill === th.panel && el.h > 300) panel = el;
       });
-      slide.elements.push(PS.newElement("image", {
-        src: img.url, credit: img.credit, x: 118, y: 280, w: 330, h: 336,
-        radius: 20, shadow: true, z: maxZ,
-        anim: { type: "fade", delay: 250, duration: 850 }
-      }));
-    } else if (kind === "section" || kind === "cover") {
-      slide.elements.push(PS.newElement("image", {
-        src: img.url, credit: img.credit, x: 90, y: 392, w: 400, h: 252,
-        radius: 20, shadow: true, z: maxZ,
-        anim: { type: "rise", delay: 250, duration: 850 }
-      }));
-    } else {
-      /* stat / quote / twoCol / chart: compact panel, top-left */
-      slide.elements.push(PS.newElement("image", {
-        src: img.url, credit: img.credit, x: 70, y: 56, w: 270, h: 180,
-        radius: 16, shadow: true, z: maxZ,
-        anim: { type: "fade", delay: 250, duration: 850 }
-      }));
+      if (panel) {
+        slide.elements.push(PS.newElement("image", {
+          src: img.url, credit: img.credit, x: panel.x, y: panel.y,
+          w: panel.w, h: panel.h, radius: 0, shadow: false, z: panel.z + 0.4,
+          anim: { type: "fade", delay: 180, duration: 950 }
+        }));
+        slide.elements.push(PS.newElement("shape", {
+          shape: "rect", x: panel.x, y: panel.y, w: panel.w, h: panel.h,
+          fill: th.scrim, z: panel.z + 0.5,
+          anim: { type: "fade", delay: 240, duration: 850 }
+        }));
+        if (img.credit) slide.elements.push(PS.newElement("text", {
+          text: img.credit, role: "credit", x: panel.x + 24, y: panel.y + panel.h - 38,
+          w: panel.w - 48, h: 24, fontSize: 13, fontWeight: 500,
+          color: "rgba(255,255,255,.85)", align: "left", fontFamily: th.bodyFont,
+          z: maxZ + 3, anim: { type: "fade", delay: 520, duration: 700 }
+        }));
+        return;
+      }
+      reflowRightOf(slide, panelW);
+    } else if (!(kind === "bullets" && slide.variant === 1)) {
+      reflowRightOf(slide, panelW);
     }
+    slide.elements.push(PS.newElement("image", {
+      src: img.url, credit: img.credit, x: 0, y: 0, w: panelW, h: 720,
+      radius: 0, shadow: false, z: maxZ,
+      anim: { type: "fade", delay: 180, duration: 950 }
+    }));
+    /* accent seam where image meets text zone */
+    slide.elements.push(PS.newElement("shape", {
+      shape: "rect", x: panelW, y: 0, w: 6, h: 720, fill: th.accent, z: maxZ + 1,
+      anim: { type: "fade", delay: 260, duration: 800 }
+    }));
     if (img.credit) {
+      slide.elements.push(PS.newElement("shape", {
+        shape: "rect", x: 0, y: 0, w: panelW, h: 46, fill: "rgba(0,0,0,.42)",
+        z: maxZ + 2, anim: { type: "fade", delay: 500, duration: 700 }
+      }));
       slide.elements.push(PS.newElement("text", {
-        text: img.credit, x: 118, y: 622, w: 330, h: 24, fontSize: 13,
-        fontWeight: 400, color: th.muted, align: "left", fontFamily: th.bodyFont,
-        z: maxZ + 1, anim: { type: "fade", delay: 500, duration: 700 }
+        text: img.credit, role: "credit", x: 24, y: 13, w: panelW - 48, h: 24,
+        fontSize: 13, fontWeight: 500, color: "rgba(255,255,255,.88)",
+        align: "left", fontFamily: th.bodyFont, z: maxZ + 3,
+        anim: { type: "fade", delay: 520, duration: 700 }
       }));
     }
   }
@@ -344,16 +392,7 @@
     return PS.cleanAiText ? PS.cleanAiText(v) : String(v == null ? "" : v);
   }
   function addIllustrationToSlide(slide, th, src, kind) {
-    if (kind === "bullets" || kind === "section" || kind === "cover") {
-      addPhotoToSlide(slide, th, { url: src, credit: "" }, kind);
-      return;
-    }
-    var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
-    slide.elements.push(PS.newElement("image", {
-      src: src, credit: "איור שנוצר ב-AI", x: 70, y: 56, w: 270, h: 180,
-      radius: 16, shadow: true, z: maxZ,
-      anim: { type: "fade", delay: 250, duration: 850 }
-    }));
+    addPhotoToSlide(slide, th, { url: src, credit: "" }, kind);
   }
   var FALLBACK_ICONS = ["target", "bulb", "chart", "people", "gear", "book", "arrow", "check"];
   function hasVisual(slide) {
@@ -581,7 +620,7 @@
     var deck = PS.newDeck(title, themeKey);
     var contentCount = Math.max(1, slideCount - 2);
     var items = PS.completeStructuredSlides(data, contentCount);
-    var sectionIdx = 0, variant = 0, lastKind = "";
+    var sectionIdx = 0, variant = 0, colVariant = 0, lastKind = "";
 
     var cover = L.cover(th, title, clean(data.subtitle || ""));
     cover.notes = "פתיחה: להציג את נושא המצגת ואת מבנה ההרצאה.";
@@ -600,30 +639,22 @@
       } else if (kind === "quote") {
         slide = L.quote(th, clean(item.quote || item.heading || ""), clean(item.attribution || ""));
       } else if (kind === "chart") {
-        slide = L.bullets(th, clean(item.heading || "נתונים"), [], variant++);
-        /* drop the empty bullet text, keep card + heading, add the chart */
-        slide.elements = slide.elements.filter(function (el) {
-          return !(el.type === "text" && el.y > 240);
-        });
         var chartData = (item.chartData || []).map(function (d) {
           return { label: clean(d.label || "-"), value: +d.value };
         }).filter(function (d) { return isFinite(d.value); }).slice(0, 8);
         if (!chartData.length) chartData = [{ label: "ערך", value: 1 }];
-        slide.elements.push(PS.newElement("chart", {
-          chartType: ["bar", "line", "pie"].indexOf(item.chartType) >= 0 ? item.chartType : "bar",
-          chartTitle: "", chartData: chartData, color: th.ink,
-          x: 300, y: 262, w: 680, h: 368,
-          z: Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1,
-          anim: { type: "rise", delay: 200, duration: 850 }
-        }));
+        slide = L.chart(th, clean(item.heading || "נתונים"), chartData,
+          ["bar", "line", "pie"].indexOf(item.chartType) >= 0 ? item.chartType : "bar");
       } else if (kind === "twoCol") {
         slide = L.twoCol(th, clean(item.heading || "השוואה"),
           (item.left || []).map(clean).slice(0, 4),
-          (item.right || []).map(clean).slice(0, 4), variant++);
+          (item.right || []).map(clean).slice(0, 4), colVariant++);
       } else {
         var bullets = (item.bullets || []).map(clean).filter(Boolean).slice(0, 5);
         if (!bullets.length && item.heading) bullets = [clean(item.heading)];
-        if (lastKind === "bullets") variant++; /* never repeat a template back to back */
+        /* rotate through all four compositions; the counter only
+           advances on bullets slides, so panel and lead variants
+           actually appear and never repeat back to back */
         slide = L.bullets(th, clean(item.heading || "נקודות מרכזיות"), bullets, variant++);
       }
       lastKind = kind || "bullets";
