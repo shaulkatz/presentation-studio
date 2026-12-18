@@ -1,0 +1,251 @@
+/* App wiring: top bar, generator modal, export menu, boot. */
+(function () {
+  var $ = function (id) { return document.getElementById(id); };
+
+  PS.toast = function (msg) {
+    var t = $("toast");
+    t.textContent = msg;
+    t.classList.remove("hidden");
+    clearTimeout(PS.toast._timer);
+    PS.toast._timer = setTimeout(function () { t.classList.add("hidden"); }, 2600);
+  };
+
+  function fillThemeSelects() {
+    var opts = Object.keys(PS.THEMES).map(function (key) {
+      return '<option value="' + key + '">' + PS.THEMES[key].name + "</option>";
+    }).join("");
+    $("themeSelect").innerHTML = opts;
+    $("genTheme").innerHTML = opts;
+  }
+
+  /* Re-color generated-style elements when the theme changes:
+     elements whose color matches the old palette move to the new one. */
+  function recolorDeck(oldKey, newKey) {
+    var oldT = PS.THEMES[oldKey], newT = PS.THEMES[newKey];
+    if (!oldT || !newT) return;
+    var map = {};
+    ["ink", "muted", "accent", "accent2", "deco", "deco2", "card", "kicker"].forEach(function (k) {
+      map[oldT[k]] = newT[k];
+    });
+    PS.state.deck.slides.forEach(function (slide) {
+      slide.elements.forEach(function (el) {
+        if (el.color && map[el.color]) el.color = map[el.color];
+        if (el.fill && map[el.fill]) el.fill = map[el.fill];
+        if (el.fontFamily === oldT.displayFont) el.fontFamily = newT.displayFont;
+        if (el.fontFamily === oldT.bodyFont) el.fontFamily = newT.bodyFont;
+      });
+    });
+  }
+
+  function init() {
+    fillThemeSelects();
+    PS.state.deck = PS.loadSaved() || PS.sampleDeck();
+    PS.initEditor();
+    PS.initMedia();
+    PS.initPresenter();
+    PS.renderAll();
+    PS.refreshHistoryButtons();
+    requestAnimationFrame(function () { PS.renderStage(); PS.renderThumbs(); });
+
+    $("deckTitle").addEventListener("input", function (e) {
+      PS.state.deck.title = e.target.value;
+      PS.autosave();
+    });
+    $("themeSelect").addEventListener("change", function (e) {
+      PS.pushHistory();
+      recolorDeck(PS.state.deck.theme, e.target.value);
+      PS.state.deck.theme = e.target.value;
+      PS.renderAll(); PS.autosave();
+      PS.toast("ערכת העיצוב הוחלפה: " + PS.THEMES[e.target.value].name);
+    });
+    $("transitionSelect").addEventListener("change", function (e) {
+      PS.state.deck.transition = e.target.value;
+      PS.autosave();
+    });
+    $("undoBtn").addEventListener("click", PS.undo);
+    $("redoBtn").addEventListener("click", PS.redo);
+    $("presentBtn").addEventListener("click", PS.startPresenter);
+
+    /* Generator modal */
+    $("generatorBtn").addEventListener("click", function () {
+      $("genTheme").value = PS.state.deck.theme;
+      $("generatorModal").classList.remove("hidden");
+      $("genTitle").focus();
+    });
+    document.querySelectorAll("[data-close]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        $(btn.dataset.close).classList.add("hidden");
+      });
+    });
+    $("generatorModal").addEventListener("click", function (e) {
+      if (e.target === this) this.classList.add("hidden");
+    });
+    /* Generator modes: outline vs smart build (AI) */
+    var genMode = "outline";
+    function setGenMode(mode) {
+      genMode = mode;
+      $("modeOutlineBtn").classList.toggle("on", mode === "outline");
+      $("modeAiBtn").classList.toggle("on", mode === "ai");
+      $("outlineMode").classList.toggle("hidden", mode !== "outline");
+      $("aiMode").classList.toggle("hidden", mode !== "ai");
+      $("genCreateBtn").textContent = mode === "ai" ? "✨ בנה מצגת עם AI" : "צור מצגת מעוצבת";
+      if (mode === "ai") refreshAiKeyHelp();
+    }
+    function refreshAiKeyHelp() {
+      var provider = $("aiProvider").value;
+      var info = PS.AI_PROVIDERS[provider];
+      $("aiApiKey").value = PS.aiLoadKey(provider);
+      $("aiModel").value = PS.aiLoadModel(provider);
+      $("aiKeyHelp").innerHTML = PS.aiLoadKey(provider)
+        ? "המפתח שמור בדפדפן הזה. אפשר להחליף אותו בכל רגע."
+        : info.keyHelp + ' <a href="' + info.keyUrl + '" target="_blank" rel="noopener">להוצאת מפתח</a>';
+    }
+    $("modeOutlineBtn").addEventListener("click", function () { setGenMode("outline"); });
+    $("modeAiBtn").addEventListener("click", function () { setGenMode("ai"); });
+    $("aiProvider").addEventListener("change", refreshAiKeyHelp);
+    $("aiModel").addEventListener("change", function () {
+      PS.aiSaveModel($("aiProvider").value, $("aiModel").value.trim());
+    });
+    try {
+      var savedMode = localStorage.getItem("presentation-studio-visual-mode");
+      if (savedMode && $("aiVisualMode")) $("aiVisualMode").value = savedMode;
+      var savedImgModel = localStorage.getItem("presentation-studio-illustration-model");
+      if (savedImgModel && $("aiIllustrationModel")) $("aiIllustrationModel").value = savedImgModel;
+    } catch (e) { /* storage unavailable */ }
+    if ($("aiVisualMode")) $("aiVisualMode").addEventListener("change", function () {
+      try { localStorage.setItem("presentation-studio-visual-mode", $("aiVisualMode").value); } catch (e) {}
+    });
+    if ($("aiIllustrationModel")) $("aiIllustrationModel").addEventListener("change", function () {
+      try { localStorage.setItem("presentation-studio-illustration-model", $("aiIllustrationModel").value.trim()); } catch (e) {}
+    });
+    $("aiApiKey").addEventListener("change", function () {
+      PS.aiSaveKey($("aiProvider").value, $("aiApiKey").value.trim());
+      refreshAiKeyHelp();
+    });
+
+    function aiCreate() {
+      var provider = $("aiProvider").value;
+      var key = $("aiApiKey").value.trim();
+      var errBox = $("aiError");
+      errBox.classList.add("hidden");
+      if (!key) {
+        errBox.textContent = "כדי שהמערכת תבנה לבד צריך מפתח API חד־פעמי. " +
+          PS.AI_PROVIDERS[provider].keyHelp;
+        errBox.classList.remove("hidden");
+        $("aiApiKey").focus();
+        return;
+      }
+      PS.aiSaveKey(provider, key);
+      PS.aiSaveModel(provider, $("aiModel").value.trim());
+      var btn = $("genCreateBtn");
+      btn.disabled = true;
+      btn.textContent = "⏳ בונה את המצגת…";
+      var visualMode = $("aiVisualMode") ? $("aiVisualMode").value : "ai";
+      var progress = $("aiProgress");
+      var chosenCount = Math.max(4, Math.min(40, parseInt($("aiSlideCount").value, 10) || 12));
+      if (progress) {
+        progress.textContent = "בונה מצגת של " + chosenCount + " שקופיות…";
+        progress.classList.remove("hidden");
+      }
+      btn.textContent = "⏳ בונה " + chosenCount + " שקופיות…";
+      PS.aiBuildDeck({
+        provider: provider,
+        apiKey: key,
+        request: $("aiRequest").value,
+        slideCount: $("aiSlideCount").value,
+        model: $("aiModel").value,
+        themeKey: $("genTheme").value,
+        visualMode: visualMode,
+        imageModel: $("aiIllustrationModel") ? $("aiIllustrationModel").value : "",
+        imageApiKey: provider === "gemini" ? key : PS.aiLoadKey("gemini"),
+        onStatus: function (text) {
+          btn.textContent = "⏳ " + text;
+          if (progress) {
+            progress.textContent = text;
+            progress.classList.remove("hidden");
+          }
+        },
+        onProgress: function (done, total) {
+          btn.textContent = "⏳ יוצר איור " + done + " מתוך " + total + "…";
+          if (progress) {
+            progress.textContent = "איור " + done + " מתוך " + total;
+            progress.classList.remove("hidden");
+          }
+        }
+      }).then(function (deck) {
+        PS.pushHistory();
+        PS.state.deck = deck;
+        PS.state.slideIndex = 0;
+        PS.state.selectedId = null;
+        $("generatorModal").classList.add("hidden");
+        PS.renderAll(); PS.autosave();
+        PS.toast("המצגת נבנתה — " + deck.slides.length + " שקופיות, אפשר לערוך הכול");
+      }).catch(function (err) {
+        errBox.textContent = err && err.message ? err.message : "משהו השתבש בבנייה. נסו שוב.";
+        errBox.classList.remove("hidden");
+      }).then(function () {
+        btn.disabled = false;
+        btn.textContent = "✨ בנה מצגת עם AI";
+      });
+    }
+
+    $("genCreateBtn").addEventListener("click", function () {
+      if (genMode === "ai") { aiCreate(); return; }
+      var title = $("genTitle").value.trim();
+      var outline = $("genOutline").value.trim();
+      if (!title && !outline) { PS.toast("כתבו כותרת או מתווה כדי ליצור מצגת"); return; }
+      PS.pushHistory();
+      PS.state.deck = PS.generateDeck(
+        title || "מצגת חדשה",
+        $("genSubtitle").value.trim(),
+        outline,
+        $("genTheme").value
+      );
+      PS.state.slideIndex = 0;
+      PS.state.selectedId = null;
+      $("generatorModal").classList.add("hidden");
+      PS.renderAll(); PS.autosave();
+      PS.toast("המצגת נוצרה — אפשר לערוך כל אובייקט בלחיצה");
+    });
+
+    /* Export menu */
+    $("exportBtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      $("exportMenu").classList.toggle("hidden");
+    });
+    document.addEventListener("click", function () {
+      $("exportMenu").classList.add("hidden");
+    });
+    $("exportMenu").addEventListener("click", function (e) {
+      var action = e.target.dataset && e.target.dataset.export;
+      if (!action) return;
+      $("exportMenu").classList.add("hidden");
+      if (action === "html") PS.exportStandalone();
+      else if (action === "json") PS.exportJSON();
+      else if (action === "import") $("importFile").click();
+      else if (action === "print") PS.printDeck();
+      else if (action === "new") {
+        PS.pushHistory();
+        var deck = PS.newDeck("מצגת חדשה", PS.state.deck.theme);
+        deck.slides.push(PS.LAYOUTS.cover(PS.THEMES[deck.theme], "כותרת המצגת", "כותרת משנה"));
+        deck.slides.push(PS.LAYOUTS.closing(PS.THEMES[deck.theme], ""));
+        PS.state.deck = deck;
+        PS.state.slideIndex = 0; PS.state.selectedId = null;
+        PS.renderAll(); PS.autosave();
+      } else if (action === "sample") {
+        PS.pushHistory();
+        PS.state.deck = PS.sampleDeck();
+        PS.state.slideIndex = 0; PS.state.selectedId = null;
+        PS.renderAll(); PS.autosave();
+        PS.toast("מצגת הדוגמה נטענה");
+      }
+    });
+    $("importFile").addEventListener("change", function (e) {
+      if (e.target.files[0]) PS.importJSON(e.target.files[0]);
+      e.target.value = "";
+    });
+  }
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
+})();

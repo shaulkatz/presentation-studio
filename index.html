@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>סטודיו מצגות — Presentation Studio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;700;800;900&family=Assistant:wght@300;400;600;700;800&family=Rubik:wght@300;400;500;700;900&family=Frank+Ruhl+Libre:wght@400;700;900&family=Playfair+Display:ital,wght@0,500;0,800;1,600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/deck.css">
+</head>
+<body>
+
+<header id="topbar">
+  <div class="brand">
+    <div class="brand-mark">◈</div>
+    <div class="brand-text">
+      <div class="brand-name">סטודיו מצגות</div>
+      <div class="brand-sub">PRESENTATION STUDIO</div>
+    </div>
+  </div>
+
+  <input id="deckTitle" type="text" placeholder="שם המצגת" aria-label="שם המצגת">
+
+  <div class="top-group">
+    <label class="top-label">ערכת עיצוב
+      <select id="themeSelect"></select>
+    </label>
+    <label class="top-label">מעבר שקף
+      <select id="transitionSelect">
+        <option value="fade">עמעום</option>
+        <option value="slide">החלקה</option>
+        <option value="zoom">זום</option>
+        <option value="none">ללא</option>
+      </select>
+    </label>
+  </div>
+
+  <div class="top-actions">
+    <button id="undoBtn" class="icon-btn" title="ביטול (Ctrl+Z)">↶</button>
+    <button id="redoBtn" class="icon-btn" title="שחזור (Ctrl+Y)">↷</button>
+    <button id="generatorBtn" class="btn btn-ghost">✦ מחולל מצגת</button>
+    <div class="menu-wrap">
+      <button id="exportBtn" class="btn btn-ghost">ייצוא ▾</button>
+      <div id="exportMenu" class="menu hidden">
+        <button data-export="html">מצגת HTML עצמאית</button>
+        <button data-export="json">גיבוי JSON</button>
+        <button data-export="import">ייבוא JSON…</button>
+        <button data-export="print">הדפסה / PDF</button>
+        <button data-export="new">מצגת חדשה ריקה</button>
+        <button data-export="sample">טעינת מצגת הדוגמה</button>
+      </div>
+    </div>
+    <button id="presentBtn" class="btn btn-primary">▶ הצגה</button>
+  </div>
+  <input type="file" id="importFile" accept="application/json" class="hidden">
+  <input type="file" id="imageFile" accept="image/*" class="hidden">
+</header>
+
+<main id="workspace">
+  <!-- Thumbnails rail (right in RTL) -->
+  <aside id="rail">
+    <div class="rail-head">
+      <span>שקפים</span>
+      <button id="addSlideBtn" class="mini-btn" title="הוספת שקף">＋</button>
+    </div>
+    <div id="thumbs"></div>
+  </aside>
+
+  <!-- Canvas column -->
+  <section id="stageCol">
+    <div id="toolbar">
+      <span class="tb-label">הוספה:</span>
+      <button class="tool-btn" data-add="text">T טקסט</button>
+      <button class="tool-btn" data-add="rect">▭ מלבן</button>
+      <button class="tool-btn" data-add="circle">◯ עיגול</button>
+      <button class="tool-btn" data-add="line">— קו</button>
+      <button class="tool-btn" data-add="image">🖼 תמונה</button>
+      <button class="tool-btn" id="iconBtn">✦ אייקונים</button>
+      <button class="tool-btn" id="chartBtn">📊 גרף</button>
+      <button class="tool-btn" id="imageSearchBtn">🔎 תמונות חינם</button>
+      <button class="tool-btn" id="aiImageBtn">🎨 תמונת AI</button>
+      <span class="tb-sep"></span>
+      <button class="tool-btn" id="previewAnimBtn" title="הפעלת אנימציות השקף">✨ תצוגת אנימציה</button>
+      <span class="tb-hint">לחיצה כפולה על טקסט לעריכה · גרירה להזזה · חצים לכוונון</span>
+    </div>
+
+    <div id="stageWrap">
+      <div id="stageScaler">
+        <div id="stage"></div>
+        <div id="selectionLayer"></div>
+        <div id="snapV" class="snap-guide hidden"></div>
+        <div id="snapH" class="snap-guide hidden"></div>
+      </div>
+    </div>
+
+    <div id="notesBar">
+      <label for="notesInput">📝 הערות דובר</label>
+      <textarea id="notesInput" rows="2" placeholder="הערות לשקף הזה — יוצגו במצב הצגה עם מקש N"></textarea>
+    </div>
+  </section>
+
+  <!-- Properties panel (left in RTL) -->
+  <aside id="props">
+    <div class="props-head">מאפיינים</div>
+    <div id="propsBody"></div>
+  </aside>
+</main>
+
+<!-- Generator modal -->
+<div id="generatorModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>✦ מחולל מצגת</h2>
+      <button class="icon-btn" data-close="generatorModal">✕</button>
+    </div>
+    <div class="modal-body">
+    <div class="mode-toggle" role="tablist">
+      <button type="button" id="modeOutlineBtn" class="mode-btn on">מתווה מוכן</button>
+      <button type="button" id="modeAiBtn" class="mode-btn">✨ בנייה חכמה (AI)</button>
+    </div>
+    <div id="outlineMode">
+    <p class="modal-hint">
+      <b>איך כותבים מתווה?</b> כל שקף הוא בלוק אחד: שורה ראשונה = כותרת השקף,
+      שורות שמתחילות ב־<b>-</b> הן נקודות, ושורה ריקה מפרידה בין שקף לשקף.
+      אפשר גם להדביק פסקה חופשית — המערכת תפצל אותה למשפטים ותבנה מהם שקפי תוכן.
+    </p>
+    <pre class="modal-example" dir="rtl">מהו חשמל?
+- תנועה של מטענים חשמליים
+- האלקטרון נושא מטען שלילי
+
+חוק אוהם
+- המתח שווה לזרם כפול ההתנגדות</pre>
+    <label class="field">נושא / כותרת המצגת
+      <input id="genTitle" type="text" placeholder="למשל: מבוא לחשמל">
+    </label>
+    <label class="field">כותרת משנה (אופציונלי)
+      <input id="genSubtitle" type="text" placeholder="מצגת ראשונה בסדרה">
+    </label>
+    <label class="field">מתווה
+      <textarea id="genOutline" rows="7" dir="auto" placeholder="כותרת שקף
+- נקודה ראשונה
+- נקודה שנייה
+
+כותרת שקף נוסף
+- עוד נקודה"></textarea>
+    </label>
+    </div>
+    <div id="aiMode" class="hidden">
+    <p class="modal-hint">
+      כתבו בקשה חופשית — המערכת תבנה לבד מצגת מלאה עם כותרות, נקודות והערות דובר.
+      למשל: "20 שקופיות שמסבירות לעומק את בסיס החשמל".
+    </p>
+    <label class="field">מה לבנות?
+      <textarea id="aiRequest" rows="3" dir="auto" placeholder="למשל: מצגת שמסבירה לעומק את בסיס החשמל, עם דוגמאות מהחיים"></textarea>
+    </label>
+    <label class="field">מספר שקופיות
+      <input id="aiSlideCount" type="number" min="4" max="40" value="12">
+    </label>
+    <label class="field">ויזואליה במצגת
+      <select id="aiVisualMode">
+        <option value="ai" selected>איורים שנוצרים ב-AI, חדשים לכל שקף</option>
+        <option value="free">אייקונים ותמונות חינמיות</option>
+        <option value="none">בלי ויזואליה</option>
+      </select>
+    </label>
+    <p class="modal-hint" id="aiVisualHelp">
+      במצב איורי AI המערכת יוצרת איור חדש לכל שקף תוכן, לפי התוכן הספציפי שלו ובסגנון עקבי.
+      יצירת איורים עשויה לעלות מכסה או כסף בנפרד מהטקסט, ודורשת מפתח Gemini.
+      אם איור נכשל, המערכת תשים במקומו תמונה חינמית או אייקון ותמשיך.
+    </p>
+    <label class="field">מודל איורים (אפשר לשנות אם השמות ישתנו)
+      <input id="aiIllustrationModel" type="text" dir="ltr" value="gemini-2.5-flash-image" autocomplete="off">
+    </label>
+    <p class="modal-hint hidden" id="aiProgress"></p>
+    <label class="field">ספק AI
+      <select id="aiProvider">
+        <option value="gemini">Google Gemini (מפתח חינמי)</option>
+        <option value="openai">OpenAI</option>
+      </select>
+    </label>
+    <label class="field">מפתח API
+      <input id="aiApiKey" type="password" dir="ltr" placeholder="הדביקו כאן את המפתח" autocomplete="off">
+    </label>
+    <label class="field">שם מודל (אפשר לשנות אם שמות המודלים ישתנו)
+      <input id="aiModel" type="text" dir="ltr" placeholder="gemini-4-hydrogen" autocomplete="off">
+    </label>
+    <p class="modal-hint" id="aiKeyHelp"></p>
+    <p class="modal-hint">
+      🔒 המפתח נשמר רק בדפדפן שלכם (localStorage) ונשלח רק לספק שבחרתם — לא לשום שרת אחר.
+    </p>
+    <p class="modal-error hidden" id="aiError"></p>
+    </div>
+    <label class="field">ערכת עיצוב
+      <select id="genTheme"></select>
+    </label>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" data-close="generatorModal">ביטול</button>
+      <button id="genCreateBtn" class="btn btn-primary">צור מצגת מעוצבת</button>
+    </div>
+  </div>
+</div>
+
+
+<!-- Icon picker -->
+<div id="iconModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>✦ אייקונים ואיורים</h2>
+      <button class="icon-btn" data-close="iconModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">לחיצה מוסיפה את האייקון לשקף. אחר כך אפשר לגרור, לשנות גודל וצבע כמו כל אובייקט.</p>
+      <div id="iconGrid" class="icon-grid"></div>
+    </div>
+  </div>
+</div>
+
+<!-- Chart picker -->
+<div id="chartModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>📊 הוספת גרף</h2>
+      <button class="icon-btn" data-close="chartModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">בחרו סוג גרף. הנתונים ניתנים לעריכה בפאנל המאפיינים — שורה לכל ערך: תווית: מספר.</p>
+      <div class="chart-choices">
+        <button class="chart-choice" data-chart="bar">📊<span>עמודות</span></button>
+        <button class="chart-choice" data-chart="line">📈<span>קו</span></button>
+        <button class="chart-choice" data-chart="pie">🥧<span>עוגה</span></button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Free image search -->
+<div id="imageSearchModal" class="modal hidden">
+  <div class="modal-card modal-wide">
+    <div class="modal-head">
+      <h2>🔎 תמונות חינמיות</h2>
+      <button class="icon-btn" data-close="imageSearchModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">חיפוש ב־Wikimedia Commons — תמונות חופשיות לשימוש, בלי מפתח ובלי תשלום.
+      החיפוש עובד הכי טוב באנגלית, למשל: electricity, human heart, jerusalem.</p>
+      <div class="search-row">
+        <input id="imageQuery" type="text" dir="auto" placeholder="מה לחפש? למשל: electricity pylon">
+        <button id="imageSearchGo" class="btn btn-primary">חיפוש</button>
+      </div>
+      <p class="modal-error hidden" id="imageSearchError"></p>
+      <div id="imageResults" class="image-results"></div>
+    </div>
+  </div>
+</div>
+
+<!-- AI image -->
+<div id="aiImageModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>🎨 יצירת תמונה ב־AI</h2>
+      <button class="icon-btn" data-close="aiImageModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">התמונה תיווצר עם מפתח ה־Gemini שלכם ותתווסף לשקף הנוכחי.
+      <b>שימו לב:</b> יצירת תמונות בדרך כלל אינה חלק מהמכסה החינמית של Gemini API —
+      היא עשויה לדרוש הפעלת חיוב ב־Google AI Studio ולעלות כסף לפי השימוש.
+      האייקונים המובנים והתמונות החינמיות נשארים חינם תמיד.</p>
+      <label class="field">תיאור התמונה
+        <textarea id="aiImagePrompt" rows="3" dir="auto" placeholder="למשל: איור מדעי נקי של לב אנושי, רקע כהה, סגנון מודרני"></textarea>
+      </label>
+      <label class="field">מודל תמונה (אפשר לשנות אם השמות ישתנו)
+        <input id="aiImageModel" type="text" dir="ltr" value="gemini-2.5-flash-image" autocomplete="off">
+      </label>
+      <p class="modal-error hidden" id="aiImageError"></p>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" data-close="aiImageModal">ביטול</button>
+      <button id="aiImageGo" class="btn btn-primary">צור תמונה</button>
+    </div>
+  </div>
+</div>
+
+<!-- Presenter -->
+<div id="presenter" class="hidden">
+  <div id="presenterStage"></div>
+  <div id="presenterNotes" class="hidden"></div>
+  <div id="presenterHud">
+    <span id="presenterCounter"></span>
+    <div id="presenterProgress"><div id="presenterProgressFill"></div></div>
+    <span class="hud-hint">← → ניווט · N הערות · Esc יציאה</span>
+  </div>
+</div>
+
+<div id="printArea"></div>
+<div id="toast" class="hidden"></div>
+
+<script src="js/themes.js"></script>
+<script src="js/model.js"></script>
+<script src="js/generator.js"></script>
+<script src="js/style-guide.js"></script>
+<script src="js/ai.js"></script>
+<script src="js/media.js"></script>
+<script src="js/render.js"></script>
+<script src="js/editor.js"></script>
+<script src="js/presenter.js"></script>
+<script src="js/exporter.js"></script>
+<script src="js/sample.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
