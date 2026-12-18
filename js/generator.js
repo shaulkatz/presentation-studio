@@ -79,8 +79,9 @@
         anim: { type: "fade", delay: 0, duration: 800 } });
   }
   function kicker(slide, th, text, y, x, w, align) {
+    var color = PS.contrastInk ? PS.contrastInk(th.bgBase, [th.kicker], 4.5) : th.kicker;
     T(slide, { text: text, role: "kicker", x: x == null ? M : x, y: y,
-      w: w || CW, h: 32, fontSize: 20, fontWeight: 800, color: th.kicker,
+      w: w || CW, h: 32, fontSize: 20, fontWeight: 800, color: color,
       align: align || "right", fontFamily: th.bodyFont, lineHeight: 1.3,
       anim: { type: "fade", delay: 90, duration: 650 } });
   }
@@ -336,8 +337,13 @@
         rowList(s, th, col.items,
           { x: col.x, right: col.x + col.w, top: top, bottom: 624 },
           { sizes: [29, 27, 25, 23, 21],
-            ink: col.dominant ? th.panelInk : th.ink,
-            lineColor: col.dominant ? "rgba(255,255,255,.22)" : th.hairline });
+            ink: col.dominant
+              ? (PS.contrastInk ? PS.contrastInk(th.panel, [th.panelInk], 4.5) : th.panelInk)
+              : th.ink,
+            lineColor: col.dominant
+              ? (PS.contrastRatio && PS.contrastRatio("#ffffff", th.panel) >= 3
+                  ? "rgba(255,255,255,.25)" : "rgba(23,19,16,.28)")
+              : th.hairline });
       });
       stagger(s); return s;
     },

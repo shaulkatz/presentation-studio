@@ -51,7 +51,16 @@
       "גוון את סוגי השקפים: רובם \"bullets\", אחד או שניים \"section\" לפתיחת פרק,",
       "אפשר \"stat\" למספר/נוסחה בולטים, \"quote\" לציטוט, \"twoCol\" להשוואה בין שני צדדים,",
       "ו\"chart\" כשיש נתונים מספריים להשוואה (עם chartType: bar/line/pie ונתונים אמיתיים מהתוכן).",
-      "לכל שקף תוכן כתוב illustrationPrompt באנגלית: תיאור סצנה ספציפית אחת לאיור חדש שייווצר במיוחד לשקף הזה, קשור ישירות לתוכן שלו. לא אייקון גנרי ולא צורה מופשטת. תאר נושא, פעולה וסביבה קונקרטיים.",
+      "תכנון ויזואלי חובה לכל שקף תוכן: החזר visualPlan שמסביר את הרעיון בעצמו, לא תמונה יפה ליד טקסט. בחר type לפי ההקשר:",
+      "layered-build כשיש מבנה שנבנה מחלקים (מנוע, תא, בניין, מערכת): 3-4 שלבים, כל שלב מוסיף רכיב אחד על הקודמים, כמו בנייה שכבה על שכבה.",
+      "annotated-diagram כשצריך להכיר חלקים של דבר אחד: איור אחד, ותוויות לחלקים שנחשפות אחת אחת.",
+      "exploded-view כשפירוק החלקים והסדר ביניהם הוא הסיפור.",
+      "process-flow כשיש תהליך או מחזור עם שלבים בזמן. comparison להשוואה לפני/אחרי או שני מצבים. data-story כשמספרים הם הסיפור. hero-image רק כשרגש או אווירה הם הנקודה, לא כברירת מחדל.",
+      "לפחות שליש מהשקפים יהיו layered-build, exploded-view או process-flow כשהנושא מאפשר. אל תבחר hero-image לשני שקפים סמוכים.",
+      "מבנה visualPlan: {\"type\":\"...\",\"baseScene\":\"תיאור באנגלית של הקומפוזיציה המשותפת: אותו נושא, אותה זווית, אותו רקע בכל השכבות\",\"steps\":[{\"title\":\"כותרת שלב קצרה בשפת המצגת\",\"caption\":\"משפט אחד שמסביר את השלב\",\"scene\":\"באנגלית: מה בדיוק נוסף או משתנה בשלב הזה\",\"labels\":[{\"text\":\"שם החלק בשפת המצגת\",\"x\":0.5,\"y\":0.4,\"side\":\"right\"}]}]}",
+      "בכל שלב 0 עד 2 תוויות. x ו-y הם מיקום החלק בתוך האיור, בין 0 ל-1. התוויות יוצגו כטקסט אמיתי עם קו הצבעה, לכן באיור עצמו אין טקסט.",
+      "דוגמה למנוע בעירה: baseScene הוא חתך צד של צילינדר מנוע על רקע נקי. שלב 1 גוף הצילינדר והבוכנה, שלב 2 שסתומי יניקה ופליטה, שלב 3 מצת וניצוץ, שלב 4 גל ארכובה ומוט חיבור, עם תוויות בוכנה, שסתום יניקה, מצת, גל ארכובה במיקומים מתאימים.",
+      "לכל שקף תוכן כתוב גם illustrationPrompt באנגלית: תיאור סצנה ספציפית אחת לאיור חדש שייווצר במיוחד לשקף הזה, קשור ישירות לתוכן שלו. לא אייקון גנרי ולא צורה מופשטת. תאר נושא, פעולה וסביבה קונקרטיים.",
       "החזר גם visualStyle אחד לכל המצגת: סגנון איור עקבי (למשל flat editorial illustration, muted warm palette, soft consistent shadows). כל האיורים ייווצרו באותו סגנון.",
       "באיור אין טקסט, אותיות, מספרים או לוגו. הימנע מקלוז-אפ של ידיים ואצבעות ומפרטים שקל לעוות.",
       "לכל שקף בלי יוצא מן הכלל החזר גם icon מהרשימה הזו: " + PS.ICON_NAMES.join(", ") + ", וגם imageQuery באנגלית (2-4 מילים, ספציפי לתוכן השקף). אלה גיבוי חובה למקרה שיצירת האיור נכשלת, כדי שאף שקף לא יישאר בלי ויזואליה. הם לא יוצגו אם האיור הצליח.",
@@ -91,7 +100,8 @@
       "כתוב באותה שפה ובאותו טון כמו השקפים הקיימים. תוכן מדויק, עם דוגמאות קונקרטיות.",
       PS.styleGuidePrompt(),
       "גוון סוגים כמו במתווה המקורי: bullets, section, stat, quote, twoCol, chart כשמתאים.",
-      "לכל שקף כתוב illustrationPrompt באנגלית: סצנה ספציפית אחת לאיור חדש, קשורה ישירות לתוכן השקף, בלי טקסט באיור ובלי קלוז-אפ של ידיים.",
+      "לכל שקף החזר visualPlan כמו במתווה המקורי: type לפי ההקשר (layered-build למבנה שנבנה שכבה על שכבה, annotated-diagram לתוויות חלקים, exploded-view לפירוק, process-flow לתהליך, comparison להשוואה, data-story לנתונים, hero-image רק לאווירה), baseScene באנגלית לקומפוזיציה משותפת, ו-steps עם title, caption, scene באנגלית לכל שכבה, ו-labels עם text, x, y בין 0 ל-1 ו-side.",
+      "לכל שקף כתוב גם illustrationPrompt באנגלית: סצנה ספציפית אחת לאיור חדש, קשורה ישירות לתוכן השקף, בלי טקסט באיור ובלי קלוז-אפ של ידיים.",
       "לכל שקף החזר גם icon מהרשימה: " + PS.ICON_NAMES.join(", ") + ", וגם imageQuery ספציפי באנגלית, כגיבוי חובה אם יצירת האיור נכשלת.",
       "אל תיצור שני שקפים סמוכים מאותו kind, וגוון את מספר הנקודות. לפני הפלט בדוק בשקט מול סימני ה-AI ותקן.",
       "לכל שקף הערות דובר של 2-3 משפטים.",
@@ -427,43 +437,105 @@
       return hasVisual(slide);
     });
   }
-
-  /* Visuals per slide.
+  /* Visuals per slide, driven by each slide's visualPlan.
      mode "free-ai" (default): Codex local companion first, then
        Cloudflare Workers AI, then a free photo / icon.
-     mode "ai": paid Gemini illustrations, one by one, with progress.
-     mode "free": icons + free Wikimedia photos only.
+     mode "ai": paid Gemini illustrations.
+     mode "free": one free photo reused across layers (masked
+       reveal still plays), or an icon.
      mode "none": no automatic visuals.
-     A failed illustration never blocks the build or leaves a naked slide. */
+     Layered plans generate one image per layer with a shared base
+     composition; annotated/hero plans generate one image and let
+     labels and zoom carry the story. A failed layer reuses the
+     previous one, so the build-up never breaks mid-slide. */
   PS.enrichDeckVisuals = function (deck, items, themeKey, opts) {
     opts = opts || {};
     var mode = opts.visualMode || "free-ai";
     var th = PS.THEMES[themeKey] || PS.THEMES.cinematic;
     var onProgress = typeof opts.onProgress === "function" ? opts.onProgress : function () {};
-    if (mode === "none") return Promise.resolve(deck);
+    var plans = items.map(function (item, i) {
+      return item && item._visualPlan ? item._visualPlan
+        : PS.normalizeVisualPlan ? PS.normalizeVisualPlan(item, i)
+        : { type: "hero-image", baseScene: "", steps: [{ title: "", caption: "", scene: "", labels: [] }] };
+    });
+    var totalLayers = plans.reduce(function (sum, plan) {
+      return sum + PS.visualPlanImageCount(plan);
+    }, 0);
+    var doneLayers = 0;
+    function progress() { doneLayers++; onProgress(doneLayers, totalLayers); }
+    function noteStatus(text) {
+      if (typeof opts.onStatus === "function") opts.onStatus(text);
+    }
 
-    if (mode === "free") {
-      var jobs = [];
+    /* Put generated layers where they belong: into the visual-story
+       element when the slide has one, else as the classic panel. */
+    function placeLayers(slide, item, kind, srcs, credit) {
+      var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
+      if (visual) {
+        if (item && item.icon) visual.icon = item.icon;
+        return PS.applyVisualLayers(slide, srcs, credit);
+      }
+      var src = srcs.filter(Boolean)[srcs.filter(Boolean).length - 1];
+      if (!src) return false;
+      addPhotoToSlide(slide, th, { url: src, credit: credit || "" }, kind);
+      return true;
+    }
+    function fallbackLayers(slide, item, kind, i, plan) {
+      var count = Math.max(1, PS.visualPlanImageCount(plan));
+      var query = String((item && item.imageQuery) || "").trim();
+      if (!query && plan.baseScene)
+        query = plan.baseScene.split(/[^A-Za-z ]+/).join(" ")
+          .trim().split(/\s+/).slice(0, 4).join(" ");
+      var photo = query
+        ? PS.findFreeImage(query).catch(function () { return null; })
+        : Promise.resolve(null);
+      return photo.then(function (img) {
+        if (img) {
+          var srcs = [];
+          for (var k = 0; k < count; k++) srcs.push(img.url);
+          if (placeLayers(slide, item, kind, srcs, img.credit)) return true;
+        }
+        var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
+        if (visual) {
+          visual.icon = (item && item.icon) ||
+            FALLBACK_ICONS[Math.abs(i) % FALLBACK_ICONS.length];
+          return true;
+        }
+        return fallbackVisual(slide, th, item, kind, i);
+      });
+    }
+
+    if (mode === "none") {
       items.forEach(function (item, i) {
         var slide = deck.slides[i + 1];
-        if (!slide || !item) return;
-        jobs.push(fallbackVisual(slide, th, item, item.kind || "bullets", i));
+        var visual = slide && PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
+        if (visual) visual.icon = (item && item.icon) || "star";
       });
-      return Promise.all(jobs).then(function () { return deck; });
+      return Promise.resolve(deck);
+    }
+
+    if (mode === "free") {
+      var jobs = items.map(function (item, i) {
+        var slide = deck.slides[i + 1];
+        if (!slide || !item) return Promise.resolve();
+        return fallbackLayers(slide, item, item.kind || "bullets", i, plans[i])
+          .then(function () {
+            for (var k = 0; k < PS.visualPlanImageCount(plans[i]); k++) progress();
+          });
+      });
+      return Promise.all(jobs).then(function () {
+        deck.visualSummary = "ספק האיורים: תמונות חינמיות ואייקונים, עם חשיפה מדורגת של שלבי הסיפור הויזואלי.";
+        return deck;
+      });
     }
 
     if (mode === "free-ai") {
       var settings = opts.freeIllustration ||
         (PS.loadFreeIllustrationSettings ? PS.loadFreeIllustrationSettings() : {});
-      var freeTotal = items.length;
-      var counts = { codex: 0, cloudflare: 0, fallback: 0 };
+      var counts = { codex: 0, cloudflare: 0, fallbackSlides: 0 };
       var codexReason = "", cloudflareReason = "";
       var codexBroken = false, cloudflareBroken = false;
       var companionAvailable = false;
-
-      function noteStatus(text) {
-        if (typeof opts.onStatus === "function") opts.onStatus(text);
-      }
 
       var probe = PS.checkCompanion
         ? PS.checkCompanion({ companionUrl: opts.companionUrl })
@@ -480,142 +552,165 @@
             "Codex המקומי אינו מוכן ליצירת איורים.";
           noteStatus(codexReason + " מנסים Cloudflare חינמי…");
         } else {
-          noteStatus("Codex מקומי מוכן. יוצרים איורים מהמנוי, בלי עלות נוספת…");
+          noteStatus("Codex מקומי מוכן. בונה את הסיפור הויזואלי שכבה על שכבה מהמנוי, בלי עלות נוספת…");
         }
         if (!PS.cloudflareConfigured || !PS.cloudflareConfigured(settings)) {
           cloudflareBroken = true;
           cloudflareReason = "Cloudflare לא מוגדר בהגדרות.";
         }
 
-        var freeChain = Promise.resolve();
+        function generateOne(prompt) {
+          function tryCloudflare() {
+            if (cloudflareBroken) return Promise.resolve(null);
+            return PS.generateCloudflareIllustration(prompt, settings, {
+              companionAvailable: companionAvailable,
+              companionUrl: opts.companionUrl
+            }).then(function (src) {
+              counts.cloudflare++;
+              return src;
+            }).catch(function (err) {
+              if (!cloudflareReason)
+                cloudflareReason = err && err.message ? err.message : "Cloudflare נכשל.";
+              if (!err || err.code !== "CLOUDFLARE_FAILED") cloudflareBroken = true;
+              return null;
+            });
+          }
+          if (codexBroken) return tryCloudflare();
+          return PS.generateCodexIllustration(prompt, {
+            companionUrl: opts.companionUrl
+          }).then(function (src) {
+            counts.codex++;
+            return src;
+          }).catch(function (err) {
+            codexBroken = true;
+            if (!codexReason)
+              codexReason = err && err.message ? err.message : "Codex המקומי נכשל.";
+            noteStatus("Codex לא הצליח ליצור שכבה, עוברים ל־Cloudflare חינמי.");
+            return tryCloudflare();
+          });
+        }
+
+        var chain = Promise.resolve();
         items.forEach(function (item, i) {
-          freeChain = freeChain.then(function () {
+          chain = chain.then(function () {
             var slide = deck.slides[i + 1];
             if (!slide || !item) return null;
             var kind = item.kind || "bullets";
-            var prompt = illustrationPromptFor(item, opts.data || {}, th);
-            onProgress(i + 1, freeTotal);
-
-            function useFallback() {
-              counts.fallback++;
-              return fallbackVisual(slide, th, item, kind, i);
-            }
-            function tryCloudflare() {
-              if (cloudflareBroken) return useFallback();
-              return PS.generateCloudflareIllustration(prompt, settings, {
-                companionAvailable: companionAvailable,
-                companionUrl: opts.companionUrl
-              }).then(function (src) {
-                counts.cloudflare++;
-                addIllustrationToSlide(slide, th, src, kind);
-              }).catch(function (err) {
-                if (!cloudflareReason)
-                  cloudflareReason = err && err.message ? err.message : "Cloudflare נכשל.";
-                var code = err && err.code;
-                if (code !== "CLOUDFLARE_FAILED") cloudflareBroken = true;
-                noteStatus("Cloudflare לא הצליח ליצור איור " + (i + 1) +
-                  " מתוך " + freeTotal + ", שמים תמונה חינמית או אייקון.");
-                return useFallback();
+            var plan = plans[i];
+            var prompts = PS.visualLayerPrompts(plan, opts.data || {}, th);
+            var srcs = [];
+            var layerChain = Promise.resolve();
+            prompts.forEach(function (prompt) {
+              layerChain = layerChain.then(function () {
+                return generateOne(prompt).then(function (src) {
+                  srcs.push(src);
+                  progress();
+                });
               });
-            }
-
-            if (codexBroken) return tryCloudflare();
-            return PS.generateCodexIllustration(prompt, {
-              companionUrl: opts.companionUrl
-            }).then(function (src) {
-              counts.codex++;
-              addIllustrationToSlide(slide, th, src, kind);
-            }).catch(function (err) {
-              codexBroken = true;
-              if (!codexReason)
-                codexReason = err && err.message ? err.message : "Codex המקומי נכשל.";
-              noteStatus("Codex לא הצליח ליצור איור " + (i + 1) + " מתוך " +
-                freeTotal + ", עוברים ל־Cloudflare חינמי.");
-              return tryCloudflare();
+            });
+            return layerChain.then(function () {
+              if (srcs.some(Boolean)) {
+                placeLayers(slide, item, kind, srcs, "");
+                return null;
+              }
+              counts.fallbackSlides++;
+              return fallbackLayers(slide, item, kind, i, plan);
             });
           });
         });
 
-        return freeChain.then(function () {
+        return chain.then(function () {
           var parts = [];
-          if (counts.codex) parts.push(counts.codex + " איורים נוצרו ב־Codex מקומי מהמנוי");
-          if (counts.cloudflare) parts.push(counts.cloudflare + " איורים נוצרו ב־Cloudflare חינמי");
-          if (counts.fallback) parts.push(counts.fallback + " שקפים קיבלו תמונה חינמית או אייקון");
+          if (counts.codex) parts.push(counts.codex + " שכבות איור נוצרו ב־Codex מקומי מהמנוי");
+          if (counts.cloudflare) parts.push(counts.cloudflare + " שכבות איור נוצרו ב־Cloudflare חינמי");
+          if (counts.fallbackSlides) parts.push(counts.fallbackSlides + " שקפים קיבלו תמונה חינמית או אייקון");
           var summary = "ספק האיורים: " + (parts.join(", ") || "לא נוצרו איורים") + ".";
           var reasons = [];
-          if (codexReason && counts.codex < freeTotal) reasons.push(codexReason);
-          if (cloudflareReason && counts.fallback) reasons.push(cloudflareReason);
+          if (codexReason && counts.codex < totalLayers) reasons.push(codexReason);
+          if (cloudflareReason && counts.fallbackSlides) reasons.push(cloudflareReason);
           if (reasons.length) summary += " " + reasons.join(" ");
           deck.visualSummary = summary;
-          if (counts.fallback || counts.codex < freeTotal) deck.visualWarning = summary;
+          if (counts.fallbackSlides || counts.codex < totalLayers)
+            deck.visualWarning = summary;
           noteStatus(summary);
           return deck;
         });
       });
     }
 
-    /* mode "ai": sequential generation with progress. Any failure
-       falls back to a free photo / icon on that slide, is reported
-       to the user with its reason, and never leaves a naked slide.
-       A configuration failure (no billing, quota, unknown model)
-       stops further AI attempts instead of failing slide by slide. */
-    var total = items.length;
-    var failures = [], aiBroken = null, fallbackCount = 0;
-    var chain = Promise.resolve();
+    /* mode "ai": paid Gemini layers, sequential with progress. */
+    var failures = [], aiBroken = null, fallbackSlides = 0, aiCount = 0;
+    var aiChain = Promise.resolve();
     items.forEach(function (item, i) {
-      chain = chain.then(function () {
+      aiChain = aiChain.then(function () {
         var slide = deck.slides[i + 1];
         if (!slide || !item) return null;
         var kind = item.kind || "bullets";
-        onProgress(i + 1, total);
-        if (aiBroken) { fallbackCount++; return fallbackVisual(slide, th, item, kind, i); }
-        return PS.aiGenerateImage({
-          apiKey: opts.imageApiKey || opts.apiKey,
-          model: opts.imageModel,
-          prompt: illustrationPromptFor(item, opts.data || {}, th),
-          retryDelays: opts.retryDelays,
-          onRetry: function (attempt, delayMs, err) {
-            if (typeof opts.onStatus === "function")
-              opts.onStatus("השרת עמוס כרגע (שגיאה " + (err && err.status) +
-                "), מנסים שוב ליצור איור " + (i + 1) + " מתוך " + total +
-                " בעוד " + Math.round(delayMs / 1000) + " שניות…");
+        var plan = plans[i];
+        var prompts = PS.visualLayerPrompts(plan, opts.data || {}, th);
+        var srcs = [];
+        var layerChain = Promise.resolve();
+        prompts.forEach(function (prompt) {
+          layerChain = layerChain.then(function () {
+            if (aiBroken) { srcs.push(null); progress(); return null; }
+            return PS.aiGenerateImage({
+              apiKey: opts.imageApiKey || opts.apiKey,
+              model: opts.imageModel,
+              prompt: prompt,
+              retryDelays: opts.retryDelays,
+              onRetry: function (attempt, delayMs, err) {
+                noteStatus("השרת עמוס כרגע (שגיאה " + (err && err.status) +
+                  "), מנסים שוב ליצור שכבה בעוד " +
+                  Math.round(delayMs / 1000) + " שניות…");
+              }
+            }).then(function (src) {
+              aiCount++;
+              srcs.push(src);
+              progress();
+            }).catch(function (err) {
+              failures.push(err);
+              var status = err && err.status;
+              if (status === 400 || status === 403 || status === 404 || status === 429 ||
+                  !String(opts.imageApiKey || opts.apiKey || "").trim()) {
+                aiBroken = err;
+                noteStatus("יצירת האיורים נכשלה, ממשיכים עם תמונות חינמיות ואייקונים. " +
+                  (err && err.message ? err.message : ""));
+              }
+              srcs.push(null);
+              progress();
+            });
+          });
+        });
+        return layerChain.then(function () {
+          if (srcs.some(Boolean)) {
+            placeLayers(slide, item, kind, srcs, "");
+            return null;
           }
-        }).then(function (src) {
-          addIllustrationToSlide(slide, th, src, kind);
-        }).catch(function (err) {
-          failures.push(err);
-          var status = err && err.status;
-          if (status === 400 || status === 403 || status === 404 || status === 429 ||
-              !String(opts.imageApiKey || opts.apiKey || "").trim()) {
-            aiBroken = err;
-            if (typeof opts.onStatus === "function")
-              opts.onStatus("יצירת האיורים נכשלה, ממשיכים עם תמונות חינמיות ואייקונים. " +
-                (err && err.message ? err.message : ""));
-          }
-          fallbackCount++;
-          return fallbackVisual(slide, th, item, kind, i);
+          fallbackSlides++;
+          return fallbackLayers(slide, item, kind, i, plan);
         });
       });
     });
-    return chain.then(function () {
-      deck.visualSummary = fallbackCount
-        ? "ספק האיורים: " + (total - fallbackCount) + " איורים נוצרו ב־Gemini, " +
-          fallbackCount + " שקפים קיבלו תמונה חינמית או אייקון."
-        : "ספק האיורים: כל האיורים נוצרו ב־Gemini.";
+    return aiChain.then(function () {
+      deck.visualSummary = fallbackSlides
+        ? "ספק האיורים: " + aiCount + " שכבות איור נוצרו ב־Gemini, " +
+          fallbackSlides + " שקפים קיבלו תמונה חינמית או אייקון."
+        : "ספק האיורים: כל שכבות האיור נוצרו ב־Gemini.";
       if (failures.length) {
         var first = failures[0];
         var reason = first && first.message ? first.message : "שגיאה לא ידועה";
         deck.visualWarning =
-          (fallbackCount >= total
+          (fallbackSlides >= items.length
             ? "האיורים לא נוצרו. " + reason +
               " במקומם שמנו בכל שקף תמונה חינמית או אייקון, כדי שלא יישאר שקף בלי ויזואליה."
-            : "חלק מהאיורים לא נוצרו (" + fallbackCount + " מתוך " + total + "). " + reason +
+            : "חלק מהאיורים לא נוצרו. " + reason +
               " בשקפים האלה שמנו תמונה חינמית או אייקון במקום.");
-        if (typeof opts.onStatus === "function") opts.onStatus(deck.visualWarning);
+        noteStatus(deck.visualWarning);
       }
       return deck;
     });
   };
+
 
   /* Last-resort completion from the existing content itself (used only
      when the continuation call also came up short): split dense slides
@@ -737,6 +832,18 @@
     items.forEach(function (item, itemIndex) {
       var slide;
       var kind = item && item.kind;
+      /* Content slides are visual stories: the plan decides how the
+         idea is built on screen, step by step. Section, quote and
+         stat keep their typographic layouts with a hero visual. */
+      if (visualMode !== "none" && PS.buildVisualSlide &&
+          (kind === "bullets" || kind === "twoCol" || kind === "chart" || !kind)) {
+        var plan = PS.normalizeVisualPlan(item, itemIndex);
+        item._visualPlan = plan;
+        slide = PS.buildVisualSlide(th, item, plan);
+        slide.notes = clean((item && item.notes) || "");
+        deck.slides.push(slide);
+        return;
+      }
       if (kind === "section") {
         sectionIdx++;
         slide = L.section(th, clean(item.heading || "פרק חדש"), sectionIdx);

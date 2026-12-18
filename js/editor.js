@@ -138,7 +138,9 @@
     var node = PS.renderSlide(slide, PS.state.deck, {
       animate: !!animate,
       index: PS.state.slideIndex,
-      total: PS.state.deck.slides.length
+      total: PS.state.deck.slides.length,
+      revealStep: typeof PS.state.previewStep === "number"
+        ? PS.state.previewStep : undefined
     });
     node.style.transform = "scale(" + stageScale + ")";
     node.style.transformOrigin = "top left";
@@ -279,6 +281,13 @@
 
   function onPointerUp() {
     if (!drag) return;
+    if (drag.moved && drag.el.role === "visualLabel" && PS.slideVisualElement) {
+      var frame = PS.slideVisualElement(PS.currentSlide());
+      if (frame) {
+        drag.el.visualRelX = (drag.el.x + drag.el.w / 2 - frame.x) / frame.w;
+        drag.el.visualRelY = (drag.el.y + drag.el.h / 2 - frame.y) / frame.h;
+      }
+    }
     $("snapV").classList.add("hidden");
     $("snapH").classList.add("hidden");
     if (drag.moved) { PS.renderThumbs(); PS.autosave(); }
@@ -387,6 +396,38 @@
         '<label class="prop-label">נתונים — שורה לכל ערך: תווית: מספר' +
         '<textarea id="pChartData" rows="6" dir="auto"></textarea></label>' +
         row("צבע טקסט", '<input type="color" id="pColor" value="' + colorValue(el.color, th.ink) + '">') +
+        "</div>";
+    }
+
+    if (el.type === "visual" && el.plan) {
+      var plan = el.plan;
+      html += '<div class="prop-group"><h4>סיפור ויזואלי: ' +
+        PS._esc((PS.VISUAL_PLAN_LABELS || {})[plan.type] || plan.type) + "</h4>" +
+        '<div class="prop-note">בהצגה, כל לחיצה חושפת את השלב הבא. כאן אפשר לערוך כותרות וכיתובים, לשנות סדר, ולראות כל שלב.</div>' +
+        '<div class="prop-actions" id="pStepPreview">' +
+        plan.steps.map(function (step, i) {
+          return '<button data-step="' + i + '">שלב ' + (i + 1) + "</button>";
+        }).join("") +
+        '<button data-step="all">הכול</button></div>' +
+        plan.steps.map(function (step, i) {
+          return '<div class="visual-step-edit">' +
+            '<label class="prop-label">שלב ' + (i + 1) + " — כותרת" +
+            '<input type="text" class="pStepTitle" data-i="' + i + '" dir="auto"></label>' +
+            '<label class="prop-label">כיתוב' +
+            '<input type="text" class="pStepCaption" data-i="' + i + '" dir="auto"></label>' +
+            '<div class="prop-actions">' +
+            '<button class="pStepUp" data-i="' + i + '">⬆ קדם שלב</button>' +
+            '<button class="pStepDown" data-i="' + i + '">⬇ אחר שלב</button>' +
+            "</div></div>";
+        }).join("") + "</div>";
+    }
+    if (el.role === "visualLabel") {
+      html += '<div class="prop-group"><h4>תווית חלק</h4>' +
+        '<div class="prop-note">גררו את התווית על השקף, וכוונו כאן את נקודת ההצבעה בתוך האיור.</div>' +
+        row("נקודת הצבעה X", '<input type="range" id="pAnchorX" min="2" max="98" value="' +
+          Math.round((el.anchorX || 0.5) * 100) + '">', Math.round((el.anchorX || 0.5) * 100) + "%") +
+        row("נקודת הצבעה Y", '<input type="range" id="pAnchorY" min="2" max="98" value="' +
+          Math.round((el.anchorY || 0.5) * 100) + '">', Math.round((el.anchorY || 0.5) * 100) + "%") +
         "</div>";
     }
 
@@ -521,6 +562,54 @@
       PS.pushHistory(); el.align = v;
       PS.renderStage(); PS.renderProps(); PS.autosave();
     });
+    if (el.type === "visual" && el.plan) {
+      document.querySelectorAll(".pStepTitle").forEach(function (input) {
+        var i = +input.dataset.i;
+        input.value = el.plan.steps[i].title || "";
+        input.addEventListener("input", function () {
+          el.plan.steps[i].title = input.value;
+          var slide = PS.currentSlide();
+          slide.elements.forEach(function (e) {
+            if (e.role === "stepTitle" && e.revealStep === i) e.text = input.value;
+          });
+          PS.renderStage(); PS.autosave();
+        });
+        input.addEventListener("change", function () { PS.renderThumbs(); });
+      });
+      document.querySelectorAll(".pStepCaption").forEach(function (input) {
+        var i = +input.dataset.i;
+        input.value = el.plan.steps[i].caption || "";
+        input.addEventListener("input", function () {
+          el.plan.steps[i].caption = input.value;
+          var slide = PS.currentSlide();
+          slide.elements.forEach(function (e) {
+            if (e.role === "stepCaption" && e.revealStep === i) e.text = input.value;
+          });
+          PS.renderStage(); PS.autosave();
+        });
+        input.addEventListener("change", function () { PS.renderThumbs(); });
+      });
+      document.querySelectorAll(".pStepUp, .pStepDown").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var i = +btn.dataset.i;
+          var to = btn.classList.contains("pStepUp") ? i - 1 : i + 1;
+          PS.pushHistory();
+          if (PS.moveVisualStep(PS.currentSlide(), i, to)) {
+            PS.state.previewStep = to;
+            PS.renderStage(); PS.renderThumbs(); PS.renderProps(); PS.autosave();
+          }
+        });
+      });
+      var preview = $("pStepPreview");
+      if (preview) preview.addEventListener("click", function (e) {
+        var v = e.target.dataset && e.target.dataset.step;
+        if (v == null) return;
+        PS.state.previewStep = v === "all" ? null : +v;
+        PS.renderStage();
+      });
+    }
+    live("pAnchorX", function (i) { el.anchorX = +i.value / 100; i.dataset.suffix = "%"; });
+    live("pAnchorY", function (i) { el.anchorY = +i.value / 100; i.dataset.suffix = "%"; });
     $("pDup").addEventListener("click", function () { PS.duplicateElement(el); });
     $("pDel").addEventListener("click", function () { PS.deleteElement(el); });
     $("pUp").addEventListener("click", function () { PS.moveLayer(el, 1); });
@@ -667,6 +756,7 @@
   PS.gotoSlide = function (i) {
     var n = PS.state.deck.slides.length;
     PS.state.slideIndex = Math.max(0, Math.min(n - 1, i));
+    PS.state.previewStep = null;
     PS.state.selectedId = null;
     PS.renderAll();
   };

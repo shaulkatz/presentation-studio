@@ -1,15 +1,22 @@
 /* Fullscreen presenter: navigation, transitions, notes overlay. */
 (function () {
-  var idx = 0, active = false;
+  var idx = 0, step = 0, active = false;
+  var slideNode = null;
   var $ = function (id) { return document.getElementById(id); };
 
+  function stepCount() {
+    return PS.slideStepCount ? PS.slideStepCount(PS.state.deck.slides[idx]) : 1;
+  }
   function show() {
     var deck = PS.state.deck;
     var stage = $("presenterStage");
     stage.innerHTML = "";
+    step = Math.max(0, Math.min(stepCount() - 1, step));
     var node = PS.renderSlide(deck.slides[idx], deck, {
-      animate: true, index: idx, total: deck.slides.length
+      animate: true, index: idx, total: deck.slides.length,
+      revealStep: step
     });
+    slideNode = node;
     var scale = Math.min(window.innerWidth / PS.W, window.innerHeight / PS.H);
     node.style.transform = "scale(" + scale + ")";
     node.style.transformOrigin = "top left";
@@ -23,21 +30,53 @@
     holder.appendChild(node);
     stage.appendChild(holder);
 
-    $("presenterCounter").textContent = (idx + 1) + " / " + deck.slides.length;
+    $("presenterCounter").textContent = (idx + 1) + " / " + deck.slides.length +
+      (stepCount() > 1 ? " · שלב " + (step + 1) + "/" + stepCount() : "");
     $("presenterProgressFill").style.width = ((idx + 1) / deck.slides.length * 100) + "%";
     var notes = deck.slides[idx].notes || "";
     $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
   }
 
+  /* Forward first reveals the next visual step on this slide;
+     only after the last step does it move to the next slide.
+     Backward mirrors that, landing on the previous slide's
+     final, fully built state. */
   function go(delta) {
     var n = PS.state.deck.slides.length;
-    var next = Math.max(0, Math.min(n - 1, idx + delta));
-    if (next !== idx) { idx = next; show(); }
+    if (delta > 0) {
+      if (step < stepCount() - 1) {
+        step++;
+        if (slideNode && PS.applyRevealStep)
+          PS.applyRevealStep(slideNode, step, PS.state.deck.slides[idx]);
+        showCounterOnly();
+        return;
+      }
+      if (idx < n - 1) { idx++; step = 0; show(); }
+    } else {
+      if (step > 0) {
+        step--;
+        if (slideNode && PS.applyRevealStep)
+          PS.applyRevealStep(slideNode, step, PS.state.deck.slides[idx]);
+        showCounterOnly();
+        return;
+      }
+      if (idx > 0) {
+        idx--;
+        step = stepCount() - 1;
+        show();
+      }
+    }
+  }
+  function showCounterOnly() {
+    var deck = PS.state.deck;
+    $("presenterCounter").textContent = (idx + 1) + " / " + deck.slides.length +
+      (stepCount() > 1 ? " · שלב " + (step + 1) + "/" + stepCount() : "");
   }
 
   PS.startPresenter = function () {
     active = true;
     idx = PS.state.slideIndex;
+    step = 0;
     $("presenter").classList.remove("hidden");
     $("presenterNotes").classList.add("hidden");
     show();
@@ -64,8 +103,8 @@
       if (e.key === "Escape") PS.stopPresenter();
       else if (e.key === "ArrowLeft" || e.key === " " || e.key === "PageDown") { e.preventDefault(); go(1); }
       else if (e.key === "ArrowRight" || e.key === "PageUp") { e.preventDefault(); go(-1); }
-      else if (e.key === "Home") { idx = 0; show(); }
-      else if (e.key === "End") { idx = PS.state.deck.slides.length - 1; show(); }
+      else if (e.key === "Home") { idx = 0; step = 0; show(); }
+      else if (e.key === "End") { idx = PS.state.deck.slides.length - 1; step = stepCount() - 1; show(); }
       else if (e.key.toLowerCase() === "n") $("presenterNotes").classList.toggle("hidden");
     });
     document.addEventListener("fullscreenchange", function () {

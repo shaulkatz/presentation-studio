@@ -236,9 +236,9 @@
           }
         },
         onProgress: function (done, total) {
-          btn.textContent = "⏳ יוצר איור " + done + " מתוך " + total + "…";
+          btn.textContent = "⏳ יוצר שכבת איור " + done + " מתוך " + total + "…";
           if (progress) {
-            progress.textContent = "איור " + done + " מתוך " + total;
+            progress.textContent = "שכבת איור " + done + " מתוך " + total + " (סיפור ויזואלי שכבה על שכבה)";
             progress.classList.remove("hidden");
           }
         }

@@ -24,7 +24,7 @@ context.globalThis = context;
 vm.createContext(context);
 
 for (const file of ["js/themes.js", "js/model.js", "js/style-guide.js",
-                    "js/free-illustrations.js", "js/media.js", "js/ai.js"]) {
+                    "js/visual-story.js", "js/free-illustrations.js", "js/media.js", "js/ai.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
 }
 const PS = context.PS;
@@ -104,7 +104,7 @@ async function scenario(name, fetchMock, settings) {
     throw new Error("unexpected " + url);
   }, cfSettings);
   assert.deepStrictEqual(r.images, [1, 1]);
-  assert.match(r.deck.visualSummary, /2 איורים נוצרו ב־Codex/);
+  assert.match(r.deck.visualSummary, /2 שכבות איור נוצרו ב־Codex/);
   assert.strictEqual(r.calls.filter((c) => c.url.endsWith("/illustrate")).length, 2);
 
   // 2. Companion down: direct Cloudflare fallback.
@@ -118,7 +118,7 @@ async function scenario(name, fetchMock, settings) {
     return jsonResponse(200, { result: { image: "B".repeat(2000) } });
   }, cfSettings);
   assert.deepStrictEqual(r.images, [1, 1]);
-  assert.match(r.deck.visualSummary, /2 איורים נוצרו ב־Cloudflare/);
+  assert.match(r.deck.visualSummary, /2 שכבות איור נוצרו ב־Cloudflare/);
   assert.match(r.deck.visualSummary, /השרת המקומי לא פועל/);
 
   // 3. Codex generation fails once, companion proxies Cloudflare.

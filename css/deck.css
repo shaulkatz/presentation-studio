@@ -162,3 +162,116 @@
 /* ===== Icons & charts ===== */
 .el-icon svg, .el-chart svg { width: 100%; height: 100%; display: block; }
 .el-image img { border-radius: inherit; }
+
+/* ===== Visual storytelling: layered reveal =====
+   Steps are revealed one click at a time. Layers crossfade under a
+   moving mask with a slow push-in, so a structure visibly assembles.
+   Labels are real text chips; leader lines draw to their anchor. */
+.el-visual {
+  position: relative;
+  width: 100%; height: 100%;
+  overflow: hidden;
+  background: rgba(0,0,0,.18);
+}
+.visual-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%; height: 100%;
+  object-fit: cover;
+  display: block;
+  opacity: 0;
+  transform: scale(1.07);
+  clip-path: inset(0 0 100% 0);
+  transition: opacity .85s ease, transform 1.15s cubic-bezier(.22,1,.36,1),
+    clip-path 1s cubic-bezier(.22,1,.36,1);
+  pointer-events: none;
+}
+.visual-layer.is-visible {
+  opacity: 1;
+  transform: scale(1);
+  clip-path: inset(0 0 0 0);
+}
+.visual-layer.is-past { transform: scale(1.015); }
+.visual-layer.is-active { z-index: 3; }
+/* hero: one image, slow cinematic push across the step */
+.visual-hero-image .visual-layer.is-visible { transform: scale(1.06); transition-duration: 6s; }
+/* comparison: second state wipes over the first */
+.visual-comparison .visual-layer[data-layer-index="1"] {
+  clip-path: inset(0 0 0 100%);
+}
+.visual-comparison .visual-layer[data-layer-index="1"].is-visible {
+  clip-path: inset(0 0 0 0);
+}
+.visual-seam {
+  position: absolute;
+  top: 0; bottom: 0; left: 50%;
+  width: 4px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity .6s ease .35s;
+  z-index: 4;
+}
+.visual-seam.is-visible { opacity: .9; }
+.visual-empty {
+  position: absolute; inset: 18%;
+  opacity: .5;
+}
+.visual-empty svg { width: 100%; height: 100%; }
+.visual-chart { width: 100%; height: 100%; padding: 10px 18px; box-sizing: border-box; }
+.visual-chart svg { width: 100%; height: 100%; }
+.visual-credit {
+  position: absolute;
+  left: 0; right: 0; bottom: 0;
+  padding: 8px 16px;
+  font-size: 13px;
+  color: rgba(255,255,255,.9);
+  background: rgba(0,0,0,.45);
+  z-index: 5;
+}
+.visual-label-chip {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 999px;
+  padding: 4px 16px;
+  box-shadow: 0 10px 24px -10px rgba(0,0,0,.5);
+  border: 2px solid rgba(255,255,255,.35);
+}
+.visual-leaders {
+  position: absolute;
+  left: 0; top: 0;
+  width: 1280px; height: 720px;
+  pointer-events: none;
+  overflow: visible;
+}
+.visual-leader-line {
+  stroke: var(--accent);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 6 7;
+}
+.visual-leader-dot {
+  fill: var(--accent);
+  stroke: rgba(255,255,255,.85);
+  stroke-width: 2.5;
+}
+/* reveal states for captions, numbers, ticks, labels, leaders */
+.reveal-item {
+  transition: opacity .55s ease, transform .65s cubic-bezier(.22,1,.36,1);
+}
+.reveal-hidden {
+  opacity: 0 !important;
+  transform: translateY(26px);
+  pointer-events: none;
+}
+.visual-leader.reveal-hidden { transform: none; }
+.reveal-active { opacity: 1; }
+.reveal-past { opacity: .58; }
+.el[data-role="visualLabel"].reveal-past,
+.el[data-role="stepTick"].reveal-past { opacity: .85; }
+.el[data-role="stepNumber"].reveal-active { transform: scale(1.18); }
+.el[data-role="stepTick"].reveal-hidden { transform: scaleX(.2); }
+@media print {
+  .reveal-hidden { opacity: 1 !important; transform: none; }
+  .visual-layer { opacity: 1; clip-path: inset(0 0 0 0); transform: none; }
+}

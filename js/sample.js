@@ -77,6 +77,42 @@
     ], "bar");
     chartSlide.notes = "גרף לדוגמה: אפשר לערוך את הנתונים בפאנל המאפיינים, תווית: מספר בכל שורה.";
     deck.slides.splice(deck.slides.length - 2, 0, chartSlide);
+
+    /* Visual-story showcase: a structure assembled layer over layer,
+       with part labels revealed one click at a time in presenter. */
+    if (PS.buildVisualSlide) {
+      var engineItem = {
+        kind: "bullets",
+        heading: "איך מנוע בעירה בנוי, שכבה על שכבה",
+        icon: "gear",
+        notes: "כל לחיצה מוסיפה שכבה: צילינדר ובוכנה, שסתומים, מצת, ואז גל הארכובה שמחבר הכול לתנועה."
+      };
+      var enginePlan = PS.normalizeVisualPlan({
+        heading: engineItem.heading,
+        visualPlan: {
+          type: "layered-build",
+          baseScene: "side cutaway of a single-cylinder combustion engine on a clean background, fixed camera",
+          steps: [
+            { title: "גוף הצילינדר והבוכנה", caption: "הבוכנה נעה בתוך הצילינדר ודוחסת את התערובת",
+              scene: "engine block, cylinder bore and piston only",
+              labels: [{ text: "בוכנה", x: 0.5, y: 0.55, side: "right" }] },
+            { title: "שסתומי יניקה ופליטה", caption: "השסתומים מכניסים תערובת ומוציאים גזים שרופים",
+              scene: "intake and exhaust valves on top of the cylinder head",
+              labels: [{ text: "שסתום יניקה", x: 0.42, y: 0.2, side: "left" },
+                       { text: "שסתום פליטה", x: 0.6, y: 0.2, side: "right" }] },
+            { title: "מצת וניצוץ", caption: "הניצוץ מצית את התערובת הדחוסה",
+              scene: "spark plug with a small ignition spark above the piston",
+              labels: [{ text: "מצת", x: 0.51, y: 0.16, side: "right" }] },
+            { title: "מוט חיבור וגל ארכובה", caption: "התנועה הקווית הופכת לסיבוב שמניע את הרכב",
+              scene: "connecting rod and crankshaft below the piston",
+              labels: [{ text: "גל ארכובה", x: 0.5, y: 0.86, side: "right" }] }
+          ]
+        }
+      }, 0);
+      var engineSlide = PS.buildVisualSlide(th, engineItem, enginePlan);
+      engineSlide.notes = engineItem.notes;
+      deck.slides.splice(deck.slides.length - 1, 0, engineSlide);
+    }
     return deck;
   };
 })();

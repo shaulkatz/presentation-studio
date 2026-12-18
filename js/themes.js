@@ -12,6 +12,7 @@ PS.THEMES = {
      imagery with a dark scrim. */
   cinematic: {
     name: "קולנועי כהה",
+    bgBase: "#12161f",
     ink: "#f5f0e6",
     muted: "rgba(245,240,230,.64)",
     faint: "rgba(245,240,230,.40)",
@@ -35,6 +36,7 @@ PS.THEMES = {
      columns do the decorating, numbers are set like folios. */
   editorial: {
     name: "עריכתי בהיר",
+    bgBase: "#f6efe0",
     ink: "#191612",
     muted: "rgba(25,22,18,.62)",
     faint: "rgba(25,22,18,.42)",
@@ -58,6 +60,7 @@ PS.THEMES = {
      grotesque type, big color blocks and circles used boldly. */
   vibrant: {
     name: "צבעוני נועז",
+    bgBase: "#17544a",
     ink: "#fffaf0",
     muted: "rgba(255,250,240,.78)",
     faint: "rgba(255,250,240,.5)",
@@ -67,7 +70,7 @@ PS.THEMES = {
     deco2: "rgba(226,112,58,.20)",
     card: "rgba(255,250,240,.09)",
     panel: "#e2703a",
-    panelInk: "#fffaf0",
+    panelInk: "#2a1408", /* dark ink: white on this orange is ~3:1 */
     hairline: "rgba(255,250,240,.3)",
     ghost: "rgba(255,250,240,.09)",
     scrim: "rgba(10,32,29,.58)",
@@ -81,10 +84,11 @@ PS.THEMES = {
      generous white, numbers treated as the heroes. */
   clinical: {
     name: "קליני נקי",
+    bgBase: "#f2f8f8",
     ink: "#0e2e3a",
     muted: "rgba(14,46,58,.62)",
     faint: "rgba(14,46,58,.42)",
-    accent: "#0b8a89",
+    accent: "#07706f",
     accent2: "#1464a0",
     deco: "rgba(11,138,137,.10)",
     deco2: "rgba(20,100,160,.09)",
@@ -96,7 +100,7 @@ PS.THEMES = {
     scrim: "rgba(8,34,43,.5)",
     displayFont: "'Heebo','Assistant','Noto Sans Hebrew',sans-serif",
     bodyFont: "'Heebo','Assistant','Noto Sans Hebrew',sans-serif",
-    kicker: "#0b8a89",
+    kicker: "#07706f",
     art: { headScale: 0.96, headWeight: 800, panelStyle: "deep", decoStyle: "grid",
            radius: 10, ruleW: 72 }
   }

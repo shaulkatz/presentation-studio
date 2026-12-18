@@ -82,7 +82,10 @@
   PS._esc = esc;
 
   /* el: {chartType, chartTitle, chartData:[{label,value}], color, w, h} */
-  PS.chartSvg = function (el) {
+  PS.chartSvg = function (el, revealCount) {
+    /* data-story: only the first revealCount data points are lit;
+       the rest wait as faint ghosts until their step arrives */
+    var reveal = revealCount == null ? Infinity : revealCount;
     var data = (el.chartData || []).filter(function (d) {
       return d && isFinite(+d.value);
     }).slice(0, 10);
@@ -110,12 +113,13 @@
         var x2 = cx + r * Math.cos(a2), y2 = cy + r * Math.sin(a2);
         var large = frac > 0.5 ? 1 : 0;
         var color = PS.CHART_PALETTE[i % PS.CHART_PALETTE.length];
+        var sliceOpacity = i < reveal ? 1 : 0.13;
         if (frac >= 0.999) {
-          out.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '"/>');
+          out.push('<circle cx="' + cx + '" cy="' + cy + '" r="' + r + '" fill="' + color + '" fill-opacity="' + sliceOpacity + '"/>');
         } else {
           out.push('<path d="M' + cx + " " + cy + " L" + x1.toFixed(1) + " " + y1.toFixed(1) +
             " A" + r + " " + r + " 0 " + large + " 1 " + x2.toFixed(1) + " " + y2.toFixed(1) +
-            ' Z" fill="' + color + '" stroke="rgba(0,0,0,.18)" stroke-width="1.5"/>');
+            ' Z" fill="' + color + '" fill-opacity="' + sliceOpacity + '" stroke="rgba(0,0,0,.18)" stroke-width="1.5"/>');
         }
         angle = a2;
       });
@@ -127,7 +131,7 @@
         var color = PS.CHART_PALETTE[i % PS.CHART_PALETTE.length];
         var pct = Math.round(Math.abs(+d.value) / total * 100);
         out.push('<rect x="' + (W - 218) + '" y="' + (ly - 15) + '" width="17" height="17" rx="4" fill="' + color + '"/>');
-        out.push('<text x="' + (W - 228) + '" y="' + ly + '" text-anchor="end" font-size="20" fill="' + ink + '">' +
+        out.push('<text x="' + (W - 228) + '" y="' + ly + '" text-anchor="end" font-size="20" fill="' + ink + '" fill-opacity="' + (i < reveal ? 1 : 0.3) + '">' +
           esc(d.label) + " · " + pct + "%</text>");
         ly += 36;
       });
@@ -157,9 +161,10 @@
         out.push('<polyline points="' + pts.map(function (p) { return p[0].toFixed(1) + "," + p[1].toFixed(1); }).join(" ") +
           '" fill="none" stroke="' + lineColor + '" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>');
         pts.forEach(function (p, i) {
-          out.push('<circle cx="' + p[0] + '" cy="' + p[1] + '" r="7" fill="' + lineColor + '" stroke="#fff" stroke-width="2.5"/>');
-          out.push('<text x="' + p[0] + '" y="' + (p[1] - 16) + '" text-anchor="middle" font-size="19" font-weight="700" fill="' + ink + '">' + esc(data[i].value) + "</text>");
-          out.push('<text x="' + p[0] + '" y="' + (baseY + 30) + '" text-anchor="middle" font-size="19" fill="' + ink + '">' + esc(data[i].label) + "</text>");
+          var lit = i < reveal;
+          out.push('<circle cx="' + p[0] + '" cy="' + p[1] + '" r="' + (i === reveal - 1 ? 10 : 7) + '" fill="' + lineColor + '" fill-opacity="' + (lit ? 1 : 0.2) + '" stroke="#fff" stroke-width="2.5"/>');
+          if (lit) out.push('<text x="' + p[0] + '" y="' + (p[1] - 16) + '" text-anchor="middle" font-size="19" font-weight="700" fill="' + ink + '">' + esc(data[i].value) + "</text>");
+          out.push('<text x="' + p[0] + '" y="' + (baseY + 30) + '" text-anchor="middle" font-size="19" fill="' + ink + '" fill-opacity="' + (lit ? 1 : 0.35) + '">' + esc(data[i].label) + "</text>");
         });
       } else { /* bar */
         var barW = Math.min(96, slot * 0.56);
@@ -168,11 +173,14 @@
           var bh = plotH * Math.abs(+d.value) / max;
           var x = padL + slot * i + (slot - barW) / 2;
           var isMax = Math.abs(+d.value) === max;
+          var lit = i < reveal;
+          var active = i === reveal - 1;
           out.push('<rect x="' + x.toFixed(1) + '" y="' + (baseY - bh).toFixed(1) + '" width="' + barW +
             '" height="' + Math.max(3, bh).toFixed(1) + '" rx="4" fill="' +
-            (isMax ? accent : ink) + '" fill-opacity="' + (isMax ? 1 : 0.26) + '"/>');
-          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY - bh - 13) + '" text-anchor="middle" font-size="22" font-weight="800" fill="' + ink + '">' + esc(d.value) + "</text>");
-          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY + 32) + '" text-anchor="middle" font-size="20" font-weight="600" fill="' + ink + '" fill-opacity=".82">' + esc(d.label) + "</text>");
+            (active || isMax ? accent : ink) + '" fill-opacity="' +
+            (!lit ? 0.1 : active || isMax ? 1 : 0.26) + '"/>');
+          if (lit) out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY - bh - 13) + '" text-anchor="middle" font-size="22" font-weight="800" fill="' + ink + '">' + esc(d.value) + "</text>");
+          out.push('<text x="' + (x + barW / 2) + '" y="' + (baseY + 32) + '" text-anchor="middle" font-size="20" font-weight="600" fill="' + ink + '" fill-opacity="' + (lit ? 0.82 : 0.3) + '">' + esc(d.label) + "</text>");
         });
       }
     }

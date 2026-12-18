@@ -48,6 +48,7 @@
     deck: null,
     slideIndex: 0,
     selectedId: null,
+    previewStep: null,
     history: [],
     future: []
   };
