@@ -1,20 +1,17 @@
 @echo off
-chcp 65001 >nul
 title Presentation Studio Companion
 cd /d "%~dp0"
-
 where node >nul 2>nul
 if errorlevel 1 (
-  echo Node.js לא נמצא במחשב.
-  echo התקינו Node.js 18 ומעלה מ־https://nodejs.org ואז הפעילו שוב.
+  echo Node.js was not found on this computer.
+  echo Install Node.js 18 or newer from https://nodejs.org and run again.
   pause
   exit /b 1
 )
-
-echo מפעיל את השרת המלווה של סטודיו המצגות...
-echo השאירו את החלון פתוח בזמן בניית מצגות.
+echo Starting Presentation Studio companion server...
+echo Keep this window open while building presentations.
 echo.
 node server.js
 echo.
-echo השרת נעצר.
+echo Server stopped.
 pause
