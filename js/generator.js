@@ -103,17 +103,46 @@
           color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
           anim: { type: "rise" } });
       } else if (v === 2) {
-        /* numbered editorial list, each point its own element */
+        /* Numbered editorial list. The number owns a fixed column on
+           the right (1112-1190) and the text box always ends 40px
+           before it, so wrapped lines can never run under the number
+           in RTL or LTR. Row heights follow the estimated wrap, and
+           the estimate assumes the narrower text width left after a
+           photo panel is added beside the list. */
         heading(s, th, head, 76, 56, true);
-        var y = 258, step = Math.min(104, 400 / Math.max(1, bullets.length));
+        var NUM_X = 1112, NUM_W = 78, TEXT_X = 150, TEXT_RIGHT = NUM_X - 40;
+        var TOP = 258, AVAILABLE = 402, GAP = bullets.length <= 3 ? 26 : 18;
+        function estLines(text, size) {
+          var perLine = Math.max(12, Math.floor(600 / (size * 0.52)));
+          var lines = 1, used = 0;
+          String(text).split(/\s+/).forEach(function (word) {
+            var wlen = word.length + (used ? 1 : 0);
+            if (used && used + wlen > perLine) { lines++; used = word.length; }
+            else used += wlen;
+          });
+          return lines;
+        }
+        var size = 18, rows = null;
+        [30, 28, 26, 24, 22, 20, 18].some(function (candidate) {
+          var hs = bullets.map(function (b) {
+            return estLines(b, candidate) * candidate * 1.45;
+          });
+          var total = hs.reduce(function (a, h) { return a + h; }, 0) +
+            GAP * Math.max(0, bullets.length - 1);
+          size = candidate; rows = hs;
+          return total <= AVAILABLE;
+        });
+        var y = TOP;
         bullets.forEach(function (b, i) {
-          T(s, { text: String(i + 1), x: 1120, y: y, w: 70, h: 64, fontSize: 44,
+          T(s, { text: String(i + 1), role: "listNumber",
+            x: NUM_X, y: y - 2, w: NUM_W, h: 54, fontSize: 42,
             fontWeight: 900, color: th.accent, align: "center",
             fontFamily: th.displayFont, lineHeight: 1, anim: { type: "fade" } });
-          T(s, { text: b, x: 150, y: y + 4, w: 940, h: step, fontSize: Math.min(fs, 30),
-            fontWeight: 500, color: th.ink, align: "right", fontFamily: th.bodyFont,
-            lineHeight: 1.45, anim: { type: "rise" } });
-          y += step;
+          T(s, { text: b, role: "listText",
+            x: TEXT_X, y: y + 3, w: TEXT_RIGHT - TEXT_X, h: rows[i],
+            fontSize: size, fontWeight: 500, color: th.ink, align: "right",
+            fontFamily: th.bodyFont, lineHeight: 1.45, anim: { type: "rise" } });
+          y += rows[i] + GAP;
         });
       } else {
         /* quiet card, heading without accent bar */

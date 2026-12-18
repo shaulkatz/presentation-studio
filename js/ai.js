@@ -278,9 +278,20 @@
   function addPhotoToSlide(slide, th, img, kind) {
     var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
     if (kind === "bullets") {
-      /* photo panel on the left of the card; text shifts right */
+      /* Photo panel on the left; text shifts right. On a numbered
+         list the shift must stop before the number column, or the
+         right-aligned text runs underneath the numbers. */
+      var numCol = slide.elements.filter(function (el) {
+        return el.type === "text" && (el.role === "listNumber" ||
+          (/^\d+$/.test(String(el.text || "").trim()) && el.x > 1000));
+      });
+      var textRight = numCol.length
+        ? Math.min.apply(null, numCol.map(function (el) { return el.x; })) - 40
+        : 1150;
       slide.elements.forEach(function (el) {
-        if (el.type === "text" && el.y > 240 && el.x < 300) { el.x = 486; el.w = 664; }
+        if (el.type === "text" && el.y > 240 && el.x < 300) {
+          el.x = 486; el.w = textRight - 486;
+        }
       });
       slide.elements.push(PS.newElement("image", {
         src: img.url, credit: img.credit, x: 118, y: 280, w: 330, h: 336,
