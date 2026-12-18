@@ -106,8 +106,56 @@
     $("aiModel").addEventListener("change", function () {
       PS.aiSaveModel($("aiProvider").value, $("aiModel").value.trim());
     });
+    function currentFreeIllustrationSettings() {
+      return {
+        cloudflareAccountId: $("cloudflareAccountId") ? $("cloudflareAccountId").value.trim() : "",
+        cloudflareToken: $("cloudflareToken") ? $("cloudflareToken").value.trim() : "",
+        cloudflareModel: $("cloudflareModel") ? $("cloudflareModel").value : PS.DEFAULT_CLOUDFLARE_MODEL,
+        cloudflareWorkerUrl: $("cloudflareWorkerUrl") ? $("cloudflareWorkerUrl").value.trim() : ""
+      };
+    }
+    function refreshVisualSettings() {
+      var mode = $("aiVisualMode") ? $("aiVisualMode").value : "free-ai";
+      if ($("freeAiSettings")) $("freeAiSettings").classList.toggle("hidden", mode !== "free-ai");
+      if ($("paidAiSettings")) $("paidAiSettings").classList.toggle("hidden", mode !== "ai");
+    }
+    if ($("cloudflareModel") && PS.CLOUDFLARE_MODELS) {
+      $("cloudflareModel").innerHTML = PS.CLOUDFLARE_MODELS.map(function (m) {
+        return '<option value="' + m.id + '">' + m.label + "</option>";
+      }).join("");
+    }
+    if (PS.loadFreeIllustrationSettings) {
+      var freeSettings = PS.loadFreeIllustrationSettings();
+      if ($("cloudflareAccountId")) $("cloudflareAccountId").value = freeSettings.cloudflareAccountId;
+      if ($("cloudflareToken")) $("cloudflareToken").value = freeSettings.cloudflareToken;
+      if ($("cloudflareModel")) $("cloudflareModel").value = freeSettings.cloudflareModel;
+      if ($("cloudflareWorkerUrl")) $("cloudflareWorkerUrl").value = freeSettings.cloudflareWorkerUrl;
+    }
+    ["cloudflareAccountId", "cloudflareToken", "cloudflareModel", "cloudflareWorkerUrl"].forEach(function (id) {
+      if ($(id)) $(id).addEventListener("change", function () {
+        if (PS.saveFreeIllustrationSettings)
+          PS.saveFreeIllustrationSettings(currentFreeIllustrationSettings());
+      });
+    });
+    if ($("companionCheckBtn")) $("companionCheckBtn").addEventListener("click", function () {
+      var status = $("companionStatus");
+      if (status) status.textContent = "בודק את השרת המקומי…";
+      PS.checkCompanion().then(function (health) {
+        if (!status) return;
+        status.textContent = health
+          ? health.codex.message
+          : "השרת המקומי לא פועל. הריצו companion/start-companion.bat והשאירו את החלון פתוח.";
+      });
+    });
     try {
       var savedMode = localStorage.getItem("presentation-studio-visual-mode");
+      /* One-time migration: the old paid Gemini default becomes the
+         free Codex -> Cloudflare chain. Later explicit choices stick. */
+      if (!localStorage.getItem("presentation-studio-visual-mode-v2")) {
+        if (!savedMode || savedMode === "ai") savedMode = "free-ai";
+        localStorage.setItem("presentation-studio-visual-mode", savedMode);
+        localStorage.setItem("presentation-studio-visual-mode-v2", "1");
+      }
       if (savedMode && $("aiVisualMode")) $("aiVisualMode").value = savedMode;
       var savedImgModel = localStorage.getItem("presentation-studio-illustration-model");
       /* migrate the old default saved in the browser to the current model */
@@ -119,7 +167,9 @@
     } catch (e) { /* storage unavailable */ }
     if ($("aiVisualMode")) $("aiVisualMode").addEventListener("change", function () {
       try { localStorage.setItem("presentation-studio-visual-mode", $("aiVisualMode").value); } catch (e) {}
+      refreshVisualSettings();
     });
+    refreshVisualSettings();
     if ($("aiIllustrationModel")) $("aiIllustrationModel").addEventListener("change", function () {
       try { localStorage.setItem("presentation-studio-illustration-model", $("aiIllustrationModel").value.trim()); } catch (e) {}
     });
@@ -157,7 +207,9 @@
       var btn = $("genCreateBtn");
       btn.disabled = true;
       btn.textContent = "⏳ בונה את המצגת…";
-      var visualMode = $("aiVisualMode") ? $("aiVisualMode").value : "ai";
+      var visualMode = $("aiVisualMode") ? $("aiVisualMode").value : "free-ai";
+      if (PS.saveFreeIllustrationSettings)
+        PS.saveFreeIllustrationSettings(currentFreeIllustrationSettings());
       var progress = $("aiProgress");
       var chosenCount = Math.max(4, Math.min(40, parseInt($("aiSlideCount").value, 10) || 12));
       if (progress) {
@@ -175,6 +227,7 @@
         visualMode: visualMode,
         imageModel: $("aiIllustrationModel") ? $("aiIllustrationModel").value : "",
         imageApiKey: provider === "gemini" ? key : PS.aiLoadKey("gemini"),
+        freeIllustration: currentFreeIllustrationSettings(),
         onStatus: function (text) {
           btn.textContent = "⏳ " + text;
           if (progress) {
@@ -196,8 +249,9 @@
         PS.state.selectedId = null;
         $("generatorModal").classList.add("hidden");
         PS.renderAll(); PS.autosave();
-        if (deck.visualWarning) {
-          PS.toast("המצגת נבנתה (" + deck.slides.length + " שקופיות). " + deck.visualWarning, 12000);
+        if (deck.visualSummary || deck.visualWarning) {
+          PS.toast("המצגת נבנתה (" + deck.slides.length + " שקופיות). " +
+            (deck.visualSummary || deck.visualWarning), 12000);
         } else {
           PS.toast("המצגת נבנתה — " + deck.slides.length + " שקופיות, אפשר לערוך הכול");
         }

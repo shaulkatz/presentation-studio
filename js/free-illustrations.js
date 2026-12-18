@@ -1,0 +1,256 @@
+/* Free illustration providers for smart build.
+ *
+ * Default chain:
+ *   1. Local companion -> Muse, using the user's ChatGPT plan.
+ *   2. Cloudflare Workers AI free daily allowance.
+ *   3. Existing Wikimedia photo / icon fallback (handled in ai.js).
+ *
+ * Cloudflare credentials stay in this browser's localStorage. They are
+ * sent only to Cloudflare, to the user's own local companion proxy, or
+ * not at all when the optional Cloudflare Worker proxy is configured.
+ */
+(function () {
+  PS.COMPANION_URL = "http://127.0.0.1:17321";
+  PS.CLOUDFLARE_MODELS = [
+    { id: "@cf/black-forest-labs/flux-1-schnell",
+      label: "FLUX.1 schnell (מהיר, הכי הרבה איורים ביום)" },
+    { id: "@cf/black-forest-labs/flux-2-klein-4b",
+      label: "FLUX.2 klein 4B (חזק יותר, פחות איורים ביום)" },
+    { id: "@cf/black-forest-labs/flux-2-klein-9b",
+      label: "FLUX.2 klein 9B (חזק, מעט איורים ביום)" },
+    { id: "@cf/leonardo/phoenix-1.0",
+      label: "Leonardo Phoenix 1.0 (חזק, מעט איורים ביום)" }
+  ];
+  PS.DEFAULT_CLOUDFLARE_MODEL = PS.CLOUDFLARE_MODELS[0].id;
+
+  var STORAGE = {
+    accountId: "presentation-studio-cloudflare-account-id",
+    token: "presentation-studio-cloudflare-token",
+    model: "presentation-studio-cloudflare-model",
+    workerUrl: "presentation-studio-cloudflare-worker-url"
+  };
+
+  function storageGet(key) {
+    try { return localStorage.getItem(key) || ""; } catch (e) { return ""; }
+  }
+  function storageSet(key, value) {
+    try {
+      if (value) localStorage.setItem(key, value);
+      else localStorage.removeItem(key);
+    } catch (e) { /* storage unavailable */ }
+  }
+
+  PS.loadFreeIllustrationSettings = function () {
+    return {
+      cloudflareAccountId: storageGet(STORAGE.accountId),
+      cloudflareToken: storageGet(STORAGE.token),
+      cloudflareModel: storageGet(STORAGE.model) || PS.DEFAULT_CLOUDFLARE_MODEL,
+      cloudflareWorkerUrl: storageGet(STORAGE.workerUrl)
+    };
+  };
+  PS.saveFreeIllustrationSettings = function (settings) {
+    settings = settings || {};
+    storageSet(STORAGE.accountId, String(settings.cloudflareAccountId || "").trim());
+    storageSet(STORAGE.token, String(settings.cloudflareToken || "").trim());
+    storageSet(STORAGE.model, String(settings.cloudflareModel || "").trim());
+    storageSet(STORAGE.workerUrl, String(settings.cloudflareWorkerUrl || "").trim());
+  };
+
+  function providerError(message, code, status) {
+    var err = new Error(message);
+    err.code = code || "FREE_ILLUSTRATION_FAILED";
+    if (status) err.status = status;
+    return err;
+  }
+
+  function fetchWithTimeout(url, options, ms, timeoutMessage) {
+    options = options || {};
+    var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
+    var timer = null;
+    if (controller) {
+      options.signal = controller.signal;
+      timer = setTimeout(function () { controller.abort(); }, ms);
+    }
+    return fetch(url, options).then(function (res) {
+      if (timer) clearTimeout(timer);
+      return res;
+    }, function (err) {
+      if (timer) clearTimeout(timer);
+      if (err && err.name === "AbortError")
+        throw providerError(timeoutMessage || "הבקשה לקחה יותר מדי זמן ועצרה.", "TIMEOUT");
+      throw err;
+    });
+  }
+
+  function dataUriFromPayload(data, providerLabel) {
+    if (data && data.ok && typeof data.image === "string" && data.image.length > 1000) {
+      return "data:" + (data.mime || "image/png") + ";base64," + data.image;
+    }
+    throw providerError(
+      (data && data.error) || (providerLabel + " לא החזיר תמונה תקינה."),
+      (data && data.code) || "NO_IMAGE");
+  }
+
+  function readJsonResponse(res, providerLabel) {
+    return res.json().catch(function () { return null; }).then(function (data) {
+      if (!res.ok) {
+        throw providerError(
+          (data && data.error) || (providerLabel + " נכשל (שגיאה " + res.status + ")."),
+          (data && data.code) || "PROVIDER_FAILED", res.status);
+      }
+      return dataUriFromPayload(data, providerLabel);
+    });
+  }
+
+  /* Short health probe. Returns null when the companion is not running,
+     so smart build can move straight to Cloudflare. */
+  PS.checkCompanion = function (opts) {
+    opts = opts || {};
+    var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    return fetchWithTimeout(base + "/health", { method: "GET" },
+      opts.timeoutMs || 1800, "השרת המקומי לא ענה בזמן.")
+      .then(function (res) {
+        if (!res.ok) return null;
+        return res.json().catch(function () { return null; });
+      })
+      .then(function (data) {
+        return data && data.service === "presentation-studio-companion" ? data : null;
+      })
+      .catch(function () { return null; });
+  };
+
+  PS.generateCodexIllustration = function (prompt, opts) {
+    opts = opts || {};
+    var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    return fetchWithTimeout(base + "/illustrate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: prompt })
+    }, opts.timeoutMs || 330000,
+      "יצירת האיור ב־Codex לקחה יותר מדי זמן ועצרה.")
+      .then(function (res) { return readJsonResponse(res, "Codex מקומי"); })
+      .catch(function (err) {
+        if (err instanceof TypeError)
+          throw providerError(
+            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "COMPANION_UNAVAILABLE");
+        throw err;
+      });
+  };
+
+  function cloudflarePayload(prompt, settings) {
+    return {
+      prompt: String(prompt || "").slice(0, 2048),
+      model: settings.cloudflareModel || PS.DEFAULT_CLOUDFLARE_MODEL
+    };
+  }
+
+  function generateViaWorker(prompt, settings) {
+    var url = String(settings.cloudflareWorkerUrl || "").trim().replace(/\/$/, "");
+    return fetchWithTimeout(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cloudflarePayload(prompt, settings))
+    }, 120000, "יצירת האיור ב־Cloudflare לקחה יותר מדי זמן ועצרה.")
+      .then(function (res) { return readJsonResponse(res, "Cloudflare"); });
+  }
+
+  function generateViaCompanionProxy(prompt, settings, opts) {
+    var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    var payload = cloudflarePayload(prompt, settings);
+    payload.accountId = String(settings.cloudflareAccountId || "").trim();
+    payload.token = String(settings.cloudflareToken || "").trim();
+    return fetchWithTimeout(base + "/cloudflare", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload)
+    }, 120000, "יצירת האיור ב־Cloudflare לקחה יותר מדי זמן ועצרה.")
+      .then(function (res) { return readJsonResponse(res, "Cloudflare"); });
+  }
+
+  function generateDirect(prompt, settings) {
+    var accountId = String(settings.cloudflareAccountId || "").trim();
+    var token = String(settings.cloudflareToken || "").trim();
+    var model = settings.cloudflareModel || PS.DEFAULT_CLOUDFLARE_MODEL;
+    var url = "https://api.cloudflare.com/client/v4/accounts/" +
+      encodeURIComponent(accountId) + "/ai/run/" + model;
+    var options;
+    if (model.indexOf("flux-2-") >= 0 && typeof FormData !== "undefined") {
+      var form = new FormData();
+      form.append("prompt", String(prompt || "").slice(0, 2048));
+      form.append("width", "1024");
+      form.append("height", "1024");
+      options = {
+        method: "POST",
+        headers: { Authorization: "Bearer " + token },
+        body: form
+      };
+    } else {
+      var payload = { prompt: String(prompt || "").slice(0, 2048) };
+      if (/flux-1-schnell$/.test(model)) payload.steps = 4;
+      options = {
+        method: "POST",
+        headers: {
+          Authorization: "Bearer " + token,
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(payload)
+      };
+    }
+    return fetchWithTimeout(url, options, 120000,
+      "יצירת האיור ב־Cloudflare לקחה יותר מדי זמן ועצרה.")
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (res.ok && data && data.result && typeof data.result.image === "string") {
+            return "data:image/jpeg;base64," + data.result.image;
+          }
+          var detail = data && data.errors && data.errors[0] && data.errors[0].message;
+          var code = res.status === 401 || res.status === 403 ? "CLOUDFLARE_AUTH"
+            : res.status === 429 ? "CLOUDFLARE_QUOTA"
+            : res.status === 404 ? "CLOUDFLARE_MODEL_NOT_FOUND"
+            : "CLOUDFLARE_FAILED";
+          var message = code === "CLOUDFLARE_AUTH"
+            ? "טוקן Cloudflare לא התקבל. בדקו שיש לו הרשאת Workers AI וש־Account ID נכון."
+            : code === "CLOUDFLARE_QUOTA"
+              ? "מכסת Cloudflare Workers AI היומית נגמרה. היא מתחדשת בחצות UTC."
+              : "Cloudflare לא הצליח ליצור את האיור (שגיאה " + res.status + ")." +
+                (detail ? " " + detail : "");
+          throw providerError(message, code, res.status);
+        });
+      })
+      .catch(function (err) {
+        if (err instanceof TypeError) {
+          throw providerError(
+            "הדפדפן חסם קריאה ישירה ל־Cloudflare (CORS). הפעילו את השרת המקומי, " +
+            "או הגדירו כתובת Worker Proxy בהגדרות.",
+            "CLOUDFLARE_CORS");
+        }
+        throw err;
+      });
+  }
+
+  PS.cloudflareConfigured = function (settings) {
+    settings = settings || {};
+    return !!String(settings.cloudflareWorkerUrl || "").trim() ||
+      (!!String(settings.cloudflareAccountId || "").trim() &&
+       !!String(settings.cloudflareToken || "").trim());
+  };
+
+  /* opts.companionAvailable tells us the local proxy route is usable.
+     A configured Worker wins, then the local proxy (avoids CORS),
+     then a direct browser call as the last Cloudflare route. */
+  PS.generateCloudflareIllustration = function (prompt, settings, opts) {
+    settings = settings || {};
+    opts = opts || {};
+    if (!PS.cloudflareConfigured(settings)) {
+      return Promise.reject(providerError(
+        "Cloudflare לא מוגדר. הוסיפו Account ID וטוקן Workers AI בהגדרות הבנייה החכמה.",
+        "CLOUDFLARE_NOT_CONFIGURED"));
+    }
+    if (String(settings.cloudflareWorkerUrl || "").trim())
+      return generateViaWorker(prompt, settings);
+    if (opts.companionAvailable)
+      return generateViaCompanionProxy(prompt, settings, opts);
+    return generateDirect(prompt, settings);
+  };
+})();

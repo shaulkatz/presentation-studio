@@ -160,21 +160,68 @@
     </label>
     <label class="field">ויזואליה במצגת
       <select id="aiVisualMode">
-        <option value="ai" selected>איורים שנוצרים ב-AI, חדשים לכל שקף</option>
+        <option value="free-ai" selected>איורים חינמיים: Codex מקומי, גיבוי Cloudflare</option>
+        <option value="ai">איורי Gemini בתשלום, חדשים לכל שקף</option>
         <option value="free">אייקונים ותמונות חינמיות</option>
         <option value="none">בלי ויזואליה</option>
       </select>
     </label>
-    <p class="modal-hint" id="aiVisualHelp">
-      במצב איורי AI המערכת יוצרת איור חדש לכל שקף תוכן עם המודל gemini-nano-banana-3,
-      לפי התוכן הספציפי של השקף ובסגנון עקבי. למודל הזה אין שכבה חינמית:
-      כ־0.034 דולר לאיור, ונדרש חיוב מופעל בפרויקט של המפתח ב־Google AI Studio.
-      <span id="aiVisualCost"></span>
-      אם יצירת האיורים נכשלת, המערכת תשים בכל שקף תמונה חינמית או אייקון ותודיע מה קרה.
-    </p>
-    <label class="field">מודל איורים (אפשר לשנות אם השמות ישתנו)
-      <input id="aiIllustrationModel" type="text" dir="ltr" value="gemini-nano-banana-3" autocomplete="off">
-    </label>
+    <div id="freeAiSettings">
+      <p class="modal-hint">
+        <b>ברירת המחדל החינמית:</b> המערכת מנסה קודם את Codex על המחשב שלכם,
+        דרך השרת המלווה המקומי ומהמנוי הקיים, בלי מפתח API ובלי עלות נוספת.
+        אם השרת לא פועל או Codex לא זמין, היא עוברת ל־Cloudflare Workers AI
+        החינמי, ואם גם זה לא מוגדר או נכשל, לתמונה חינמית או אייקון.
+        בסיום יופיע בדיוק איזה ספק שימש.
+      </p>
+      <p class="modal-hint">
+        <b>הפעלת Codex מקומי:</b> הורידו את תיקיית companion מהריפו, הריצו
+        <span dir="ltr">companion/start-companion.bat</span> ב־Windows והשאירו את החלון פתוח.
+        צריך Node.js 18 ומעלה ו־Codex CLI מחובר למנוי (פעם אחת: <span dir="ltr">codex login</span>).
+        השרת מאזין רק למחשב שלכם בכתובת <span dir="ltr">127.0.0.1:17321</span>.
+      </p>
+      <div class="search-row">
+        <button type="button" id="companionCheckBtn" class="btn btn-ghost">בדוק שרת מקומי</button>
+        <span class="modal-hint" id="companionStatus">עוד לא נבדק.</span>
+      </div>
+      <p class="modal-hint">
+        <b>גיבוי Cloudflare חינמי:</b> פתחו חשבון ב־
+        <a href="https://dash.cloudflare.com/sign-up" target="_blank" rel="noopener">dash.cloudflare.com</a>,
+        היכנסו ל־Workers AI, בחרו Use REST API ואז Create a Workers AI API Token.
+        העתיקו את Account ID ואת הטוקן לכאן. הטוקן נשמר רק בדפדפן הזה.
+        המכסה החינמית מתחדשת כל יום; FLUX.1 schnell נותן הכי הרבה איורים ביום.
+      </p>
+      <label class="field">Cloudflare Account ID
+        <input id="cloudflareAccountId" type="text" dir="ltr" autocomplete="off" placeholder="32 תווים">
+      </label>
+      <label class="field">Cloudflare Workers AI Token
+        <input id="cloudflareToken" type="password" dir="ltr" autocomplete="off" placeholder="הדביקו כאן את הטוקן">
+      </label>
+      <label class="field">מודל Cloudflare
+        <select id="cloudflareModel"></select>
+      </label>
+      <label class="field">כתובת Worker Proxy (אופציונלי)
+        <input id="cloudflareWorkerUrl" type="url" dir="ltr" autocomplete="off" placeholder="https://...workers.dev">
+      </label>
+      <p class="modal-hint">
+        בדרך כלל לא צריך Worker Proxy: כשהשרת המקומי פועל הוא מעביר גם את
+        בקשות Cloudflare. ה־Proxy נועד למצב שבו השרת המקומי סגור והדפדפן חוסם
+        קריאה ישירה ל־Cloudflare. קוד מוכן נמצא ב־
+        <span dir="ltr">companion/cloudflare-worker.js</span>.
+      </p>
+    </div>
+    <div id="paidAiSettings" class="hidden">
+      <p class="modal-hint" id="aiVisualHelp">
+        במצב איורי Gemini המערכת יוצרת איור חדש לכל שקף תוכן עם המודל gemini-nano-banana-3,
+        לפי התוכן הספציפי של השקף ובסגנון עקבי. למודל הזה אין שכבה חינמית:
+        כ־0.034 דולר לאיור, ונדרש חיוב מופעל בפרויקט של המפתח ב־Google AI Studio.
+        <span id="aiVisualCost"></span>
+        אם יצירת האיורים נכשלת, המערכת תשים בכל שקף תמונה חינמית או אייקון ותודיע מה קרה.
+      </p>
+      <label class="field">מודל איורים (אפשר לשנות אם השמות ישתנו)
+        <input id="aiIllustrationModel" type="text" dir="ltr" value="gemini-nano-banana-3" autocomplete="off">
+      </label>
+    </div>
     <p class="modal-hint hidden" id="aiProgress"></p>
     <label class="field">ספק AI
       <select id="aiProvider">
@@ -303,6 +350,7 @@
 <script src="js/model.js"></script>
 <script src="js/generator.js"></script>
 <script src="js/style-guide.js"></script>
+<script src="js/free-illustrations.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/media.js"></script>
 <script src="js/render.js"></script>
