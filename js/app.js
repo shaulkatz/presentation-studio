@@ -2,12 +2,12 @@
 (function () {
   var $ = function (id) { return document.getElementById(id); };
 
-  PS.toast = function (msg) {
+  PS.toast = function (msg, ms) {
     var t = $("toast");
     t.textContent = msg;
     t.classList.remove("hidden");
     clearTimeout(PS.toast._timer);
-    PS.toast._timer = setTimeout(function () { t.classList.add("hidden"); }, 2600);
+    PS.toast._timer = setTimeout(function () { t.classList.add("hidden"); }, ms || 2600);
   };
 
   function fillThemeSelects() {
@@ -110,6 +110,11 @@
       var savedMode = localStorage.getItem("presentation-studio-visual-mode");
       if (savedMode && $("aiVisualMode")) $("aiVisualMode").value = savedMode;
       var savedImgModel = localStorage.getItem("presentation-studio-illustration-model");
+      /* migrate the old default saved in the browser to the current model */
+      if (savedImgModel === PS.OLD_IMAGE_MODEL) {
+        savedImgModel = PS.DEFAULT_IMAGE_MODEL;
+        localStorage.setItem("presentation-studio-illustration-model", savedImgModel);
+      }
       if (savedImgModel && $("aiIllustrationModel")) $("aiIllustrationModel").value = savedImgModel;
     } catch (e) { /* storage unavailable */ }
     if ($("aiVisualMode")) $("aiVisualMode").addEventListener("change", function () {
@@ -118,6 +123,18 @@
     if ($("aiIllustrationModel")) $("aiIllustrationModel").addEventListener("change", function () {
       try { localStorage.setItem("presentation-studio-illustration-model", $("aiIllustrationModel").value.trim()); } catch (e) {}
     });
+    function refreshVisualCost() {
+      var el = $("aiVisualCost");
+      if (!el) return;
+      var count = Math.max(4, Math.min(40, parseInt($("aiSlideCount").value, 10) || 12));
+      var illustrations = Math.max(1, count - 2);
+      var cost = (illustrations * (PS.IMAGE_PRICE_USD || 0.034)).toFixed(2);
+      el.textContent = "למצגת של " + count + " שקופיות ייווצרו " + illustrations +
+        " איורים, בעלות משוערת של כ־" + cost + " דולר.";
+    }
+    if ($("aiSlideCount")) $("aiSlideCount").addEventListener("input", refreshVisualCost);
+    if ($("aiVisualMode")) $("aiVisualMode").addEventListener("change", refreshVisualCost);
+    refreshVisualCost();
     $("aiApiKey").addEventListener("change", function () {
       PS.aiSaveKey($("aiProvider").value, $("aiApiKey").value.trim());
       refreshAiKeyHelp();
@@ -179,7 +196,11 @@
         PS.state.selectedId = null;
         $("generatorModal").classList.add("hidden");
         PS.renderAll(); PS.autosave();
-        PS.toast("המצגת נבנתה — " + deck.slides.length + " שקופיות, אפשר לערוך הכול");
+        if (deck.visualWarning) {
+          PS.toast("המצגת נבנתה (" + deck.slides.length + " שקופיות). " + deck.visualWarning, 12000);
+        } else {
+          PS.toast("המצגת נבנתה — " + deck.slides.length + " שקופיות, אפשר לערוך הכול");
+        }
       }).catch(function (err) {
         errBox.textContent = err && err.message ? err.message : "משהו השתבש בבנייה. נסו שוב.";
         errBox.classList.remove("hidden");

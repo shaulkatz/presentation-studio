@@ -39,12 +39,15 @@
     T(slide, { text: text, x: x, y: y, w: 700, h: 34, fontSize: 19, fontWeight: 800,
       color: th.kicker, align: align || "right", fontFamily: th.bodyFont, lineHeight: 1.2 });
   }
-  function heading(slide, th, text, y, size) {
-    T(slide, { text: text, x: 90, y: y, w: 1100, h: 120, fontSize: size || 52, fontWeight: 800,
-      color: th.ink, align: "right", fontFamily: th.displayFont, lineHeight: 1.15,
+  function heading(slide, th, text, y, size, withBar) {
+    var sz = size || 58;
+    if (text && text.length > 52) sz = Math.min(sz, 46);
+    T(slide, { text: text, x: 90, y: y, w: 1100, h: 140, fontSize: sz, fontWeight: 800,
+      color: th.ink, align: "right", fontFamily: th.displayFont, lineHeight: 1.12,
       anim: { type: "rise", duration: 750 } });
-    S(slide, { shape: "rect", x: 1106, y: y + (size || 52) + 26, w: 84, h: 6, fill: th.accent, radius: 3,
-      anim: { type: "slide", duration: 600 } });
+    if (withBar !== false)
+      S(slide, { shape: "rect", x: 1106, y: y + sz + 30, w: 84, h: 6, fill: th.accent, radius: 3,
+        anim: { type: "slide", duration: 600 } });
   }
 
   var LAYOUTS = {
@@ -74,15 +77,54 @@
       stagger(s); return s;
     },
 
-    bullets: function (th, head, bullets) {
+    /* Four genuinely different compositions, rotated so adjacent
+       slides never share a template: open editorial, side panel,
+       numbered list, quiet card. variant comes from the caller. */
+    bullets: function (th, head, bullets, variant) {
       var s = PS.newSlide("bullets");
-      decoCorners(s, th);
-      heading(s, th, head, 92, 50);
-      S(s, { shape: "rect", x: 90, y: 252, w: 1100, h: 392, fill: th.card, radius: 18, anim: { type: "fade" } });
-      T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
-        x: 150, y: 288, w: 980, h: 330, fontSize: bullets.length > 5 ? 27 : 31, fontWeight: 500,
-        color: th.ink, align: "right", fontFamily: th.bodyFont,
-        lineHeight: bullets.length > 5 ? 1.75 : 1.95, anim: { type: "rise" } });
+      var v = ((variant || 0) % 4 + 4) % 4;
+      var fs = bullets.length > 5 ? 27 : bullets.length <= 2 ? 36 : 31;
+      var lh = bullets.length > 5 ? 1.7 : 1.9;
+      if (v === 0) {
+        /* open: no card, big heading high, text low-right, whitespace */
+        heading(s, th, head, 84, 62, false);
+        T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
+          x: 240, y: 300, w: 950, h: 340, fontSize: fs, fontWeight: 500,
+          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
+          anim: { type: "rise" } });
+      } else if (v === 1) {
+        /* asymmetric accent panel on the left, heading + text right */
+        S(s, { shape: "rect", x: 0, y: 0, w: 300, h: 720, fill: th.deco, anim: { type: "fade" } });
+        T(s, { text: head, x: 360, y: 110, w: 830, h: 170, fontSize: head.length > 40 ? 46 : 58,
+          fontWeight: 800, color: th.ink, align: "right", fontFamily: th.displayFont,
+          lineHeight: 1.14, anim: { type: "rise", duration: 750 } });
+        T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
+          x: 360, y: 330, w: 830, h: 320, fontSize: fs, fontWeight: 500,
+          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
+          anim: { type: "rise" } });
+      } else if (v === 2) {
+        /* numbered editorial list, each point its own element */
+        heading(s, th, head, 76, 56, true);
+        var y = 258, step = Math.min(104, 400 / Math.max(1, bullets.length));
+        bullets.forEach(function (b, i) {
+          T(s, { text: String(i + 1), x: 1120, y: y, w: 70, h: 64, fontSize: 44,
+            fontWeight: 900, color: th.accent, align: "center",
+            fontFamily: th.displayFont, lineHeight: 1, anim: { type: "fade" } });
+          T(s, { text: b, x: 150, y: y + 4, w: 940, h: step, fontSize: Math.min(fs, 30),
+            fontWeight: 500, color: th.ink, align: "right", fontFamily: th.bodyFont,
+            lineHeight: 1.45, anim: { type: "rise" } });
+          y += step;
+        });
+      } else {
+        /* quiet card, heading without accent bar */
+        decoCorners(s, th);
+        heading(s, th, head, 88, 54, false);
+        S(s, { shape: "rect", x: 140, y: 262, w: 1000, h: 372, fill: th.card, radius: 18, anim: { type: "fade" } });
+        T(s, { text: bullets.map(function (b) { return "•  " + b; }).join("\n"),
+          x: 200, y: 296, w: 880, h: 310, fontSize: fs, fontWeight: 500,
+          color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: lh,
+          anim: { type: "rise" } });
+      }
       stagger(s); return s;
     },
 
@@ -115,15 +157,20 @@
       stagger(s); return s;
     },
 
-    twoCol: function (th, head, left, right) {
+    twoCol: function (th, head, left, right, variant) {
       var s = PS.newSlide("twoCol");
-      decoCorners(s, th);
-      heading(s, th, head, 84, 48);
-      [[right, 660], [left, 90]].forEach(function (pair, i) {
-        var items = pair[0], x = pair[1];
-        S(s, { shape: "rect", x: x, y: 238, w: 530, h: 408, fill: th.card, radius: 18, anim: { type: "fade" } });
+      heading(s, th, head, 80, 54, variant % 2 === 0);
+      /* asymmetric columns; the wide side alternates by variant */
+      var wideRight = (variant || 0) % 2 === 0;
+      var cols = wideRight
+        ? [[right, 520, 670, true], [left, 90, 390, false]]
+        : [[right, 820, 370, false], [left, 90, 690, true]];
+      cols.forEach(function (col) {
+        var items = col[0], x = col[1], w = col[2], dominant = col[3];
+        if (dominant)
+          S(s, { shape: "rect", x: x, y: 246, w: w, h: 398, fill: th.card, radius: 18, anim: { type: "fade" } });
         T(s, { text: items.map(function (b) { return "•  " + b; }).join("\n"),
-          x: x + 36, y: 276, w: 458, h: 340, fontSize: 27, fontWeight: 500,
+          x: x + 34, y: dominant ? 282 : 300, w: w - 68, h: 330, fontSize: 27, fontWeight: 500,
           color: th.ink, align: "right", fontFamily: th.bodyFont, lineHeight: 1.85,
           anim: { type: "rise" } });
       });
@@ -196,14 +243,14 @@
         var head = chunks > 1
           ? (title || "המשך") + ", חלק " + (ci + 1)
           : (title || "המשך");
-        deck.slides.push(LAYOUTS.bullets(th, head, parts.slice(ci * perSlide, (ci + 1) * perSlide)));
+        deck.slides.push(LAYOUTS.bullets(th, head, parts.slice(ci * perSlide, (ci + 1) * perSlide), ci));
       }
       deck.slides.push(LAYOUTS.closing(th, title));
       return deck;
     }
 
     var blocks = (outline || "").split(/\n\s*\n/).map(function (b) { return b.trim(); }).filter(Boolean);
-    var sectionIdx = 0;
+    var sectionIdx = 0, variant = 0;
     var sawClosing = false;
 
     blocks.forEach(function (block, bi) {
@@ -240,9 +287,9 @@
       var totalChars = bullets.join("").length;
       if (bullets.length >= 5 || totalChars > 430) {
         var mid = Math.ceil(bullets.length / 2);
-        deck.slides.push(LAYOUTS.twoCol(th, head, bullets.slice(mid), bullets.slice(0, mid)));
+        deck.slides.push(LAYOUTS.twoCol(th, head, bullets.slice(mid), bullets.slice(0, mid), variant++));
       } else {
-        deck.slides.push(LAYOUTS.bullets(th, head, bullets));
+        deck.slides.push(LAYOUTS.bullets(th, head, bullets, variant++));
       }
       void isLast;
     });

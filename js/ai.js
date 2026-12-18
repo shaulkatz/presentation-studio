@@ -54,7 +54,9 @@
       "לכל שקף תוכן כתוב illustrationPrompt באנגלית: תיאור סצנה ספציפית אחת לאיור חדש שייווצר במיוחד לשקף הזה, קשור ישירות לתוכן שלו. לא אייקון גנרי ולא צורה מופשטת. תאר נושא, פעולה וסביבה קונקרטיים.",
       "החזר גם visualStyle אחד לכל המצגת: סגנון איור עקבי (למשל flat editorial illustration, muted warm palette, soft consistent shadows). כל האיורים ייווצרו באותו סגנון.",
       "באיור אין טקסט, אותיות, מספרים או לוגו. הימנע מקלוז-אפ של ידיים ואצבעות ומפרטים שקל לעוות.",
-      "גיבוי בלבד אם יצירת האיור תיכשל: icon מהרשימה הזו (רק לחלק מהשקפים): " + PS.ICON_NAMES.join(", ") + ", ו-imageQuery באנגלית (2-4 מילים) לתמונה חופשית ספציפית. בשאר החזר ריק.",
+      "לכל שקף בלי יוצא מן הכלל החזר גם icon מהרשימה הזו: " + PS.ICON_NAMES.join(", ") + ", וגם imageQuery באנגלית (2-4 מילים, ספציפי לתוכן השקף). אלה גיבוי חובה למקרה שיצירת האיור נכשלת, כדי שאף שקף לא יישאר בלי ויזואליה. הם לא יוצגו אם האיור הצליח.",
+      "גיוון פריסות חובה: שני שקפים סמוכים לא יהיו מאותו kind. אל תבנה רצף של bullets בלבד. שלב section, stat, quote, twoCol ו-chart כשהתוכן מזמין, וגוון את מספר הנקודות משקף לשקף.",
+      "לפני שאתה מחזיר את ה-JSON, עשה ביקורת עצמית בשקט מול רשימת סימני ה-AI: כותרות תיאוריות, שלוש נקודות בכל שקף, מקפים ארוכים, סוגריים מתרגמים, חזרות, שני שקפים סמוכים מאותו סוג, סיום גנרי. תקן ורק אז החזר.",
       "כל שקף bullets: כותרת שהיא טענה, ו-2 עד 5 נקודות באורכים מגוונים (לא בדיוק שלוש בכל שקף).",
       "לכל שקף כתוב הערות דובר של 2-3 משפטים שמרחיבים על מה שעל השקף, באותו טון אנושי.",
       "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
@@ -90,7 +92,8 @@
       PS.styleGuidePrompt(),
       "גוון סוגים כמו במתווה המקורי: bullets, section, stat, quote, twoCol, chart כשמתאים.",
       "לכל שקף כתוב illustrationPrompt באנגלית: סצנה ספציפית אחת לאיור חדש, קשורה ישירות לתוכן השקף, בלי טקסט באיור ובלי קלוז-אפ של ידיים.",
-      "גיבוי בלבד: icon מהרשימה (רק לחלק מהשקפים): " + PS.ICON_NAMES.join(", ") + ", ו-imageQuery באנגלית לתמונה חופשית ספציפית. בשאר החזר ריק.",
+      "לכל שקף החזר גם icon מהרשימה: " + PS.ICON_NAMES.join(", ") + ", וגם imageQuery ספציפי באנגלית, כגיבוי חובה אם יצירת האיור נכשלת.",
+      "אל תיצור שני שקפים סמוכים מאותו kind, וגוון את מספר הנקודות. לפני הפלט בדוק בשקט מול סימני ה-AI ותקן.",
       "לכל שקף הערות דובר של 2-3 משפטים.",
       "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
       '{"slides":[{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English"}]}'
@@ -247,7 +250,7 @@
   }
   function addIconBadge(slide, th, iconName, kind) {
     var name = validIcon(iconName);
-    if (!name) return;
+    if (!name) return false;
     var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
     if (kind === "section" || kind === "cover") {
       slide.elements.push(PS.newElement("icon", {
@@ -270,6 +273,7 @@
         anim: { type: "zoom", delay: 200, duration: 700 }
       }));
     }
+    return true;
   }
   function addPhotoToSlide(slide, th, img, kind) {
     var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
@@ -290,7 +294,12 @@
         anim: { type: "rise", delay: 250, duration: 850 }
       }));
     } else {
-      return;
+      /* stat / quote / twoCol / chart: compact panel, top-left */
+      slide.elements.push(PS.newElement("image", {
+        src: img.url, credit: img.credit, x: 70, y: 56, w: 270, h: 180,
+        radius: 16, shadow: true, z: maxZ,
+        anim: { type: "fade", delay: 250, duration: 850 }
+      }));
     }
     if (img.credit) {
       slide.elements.push(PS.newElement("text", {
@@ -335,19 +344,37 @@
       anim: { type: "fade", delay: 250, duration: 850 }
     }));
   }
+  var FALLBACK_ICONS = ["target", "bulb", "chart", "people", "gear", "book", "arrow", "check"];
+  function hasVisual(slide) {
+    return slide.elements.some(function (el) {
+      return el.type === "image" || el.type === "icon" || el.type === "chart";
+    });
+  }
+  /* Guaranteed fallback: every slide ends with a visual. Try a free
+     Wikimedia photo first (query from the model, or derived from the
+     illustration scene), then an icon badge with a rotating default
+     when the model gave none. Never leaves a naked slide. */
   function fallbackVisual(slide, th, item, kind, itemIndex) {
-    var jobs = [];
-    if ((kind === "bullets" || kind === "section") && item && item.imageQuery) {
-      jobs.push(PS.findFreeImage(String(item.imageQuery)).then(function (img) {
-        if (img) { addPhotoToSlide(slide, th, img, kind); return true; }
-        return false;
-      }).catch(function () { return false; }));
-    } else {
-      jobs.push(Promise.resolve(false));
-    }
-    return jobs[0].then(function (placed) {
-      if (!placed && (kind === "section" || itemIndex % 2 === 0))
-        addIconBadge(slide, th, item && item.icon, kind);
+    /* an icon badge alone does not count: still try for a photo */
+    if (slide.elements.some(function (el) { return el.type === "image" || el.type === "chart"; }))
+      return Promise.resolve(true);
+    var query = String((item && item.imageQuery) || "").trim();
+    if (!query && item && item.illustrationPrompt)
+      query = String(item.illustrationPrompt).split(/[^A-Za-z ]+/).join(" ")
+        .trim().split(/\s+/).slice(0, 4).join(" ");
+    var photo = query
+      ? PS.findFreeImage(query).then(function (img) {
+          if (img) { addPhotoToSlide(slide, th, img, kind); return true; }
+          return false;
+        }).catch(function () { return false; })
+      : Promise.resolve(false);
+    return photo.then(function (placed) {
+      if (placed || hasVisual(slide)) return true;
+      var icon = (item && item.icon) ||
+        FALLBACK_ICONS[Math.abs(itemIndex || 0) % FALLBACK_ICONS.length];
+      if (!addIconBadge(slide, th, icon, kind))
+        addIconBadge(slide, th, FALLBACK_ICONS[Math.abs(itemIndex || 0) % FALLBACK_ICONS.length], kind);
+      return hasVisual(slide);
     });
   }
 
@@ -370,18 +397,18 @@
       items.forEach(function (item, i) {
         var slide = deck.slides[i + 1];
         if (!slide || !item) return;
-        var kind = item.kind || "bullets";
-        if ((kind === "bullets" || kind === "section") && item.imageQuery) {
-          jobs.push(PS.findFreeImage(String(item.imageQuery)).then(function (img) {
-            if (img) addPhotoToSlide(slide, th, img, kind);
-          }).catch(function () { /* icon already placed */ }));
-        }
+        jobs.push(fallbackVisual(slide, th, item, item.kind || "bullets", i));
       });
       return Promise.all(jobs).then(function () { return deck; });
     }
 
-    /* mode "ai": sequential generation with progress + fallback */
+    /* mode "ai": sequential generation with progress. Any failure
+       falls back to a free photo / icon on that slide, is reported
+       to the user with its reason, and never leaves a naked slide.
+       A configuration failure (no billing, quota, unknown model)
+       stops further AI attempts instead of failing slide by slide. */
     var total = items.length;
+    var failures = [], aiBroken = null, fallbackCount = 0;
     var chain = Promise.resolve();
     items.forEach(function (item, i) {
       chain = chain.then(function () {
@@ -389,6 +416,7 @@
         if (!slide || !item) return null;
         var kind = item.kind || "bullets";
         onProgress(i + 1, total);
+        if (aiBroken) { fallbackCount++; return fallbackVisual(slide, th, item, kind, i); }
         return PS.aiGenerateImage({
           apiKey: opts.imageApiKey || opts.apiKey,
           model: opts.imageModel,
@@ -402,12 +430,35 @@
           }
         }).then(function (src) {
           addIllustrationToSlide(slide, th, src, kind);
-        }).catch(function () {
+        }).catch(function (err) {
+          failures.push(err);
+          var status = err && err.status;
+          if (status === 400 || status === 403 || status === 404 || status === 429 ||
+              !String(opts.imageApiKey || opts.apiKey || "").trim()) {
+            aiBroken = err;
+            if (typeof opts.onStatus === "function")
+              opts.onStatus("יצירת האיורים נכשלה, ממשיכים עם תמונות חינמיות ואייקונים. " +
+                (err && err.message ? err.message : ""));
+          }
+          fallbackCount++;
           return fallbackVisual(slide, th, item, kind, i);
         });
       });
     });
-    return chain.then(function () { return deck; });
+    return chain.then(function () {
+      if (failures.length) {
+        var first = failures[0];
+        var reason = first && first.message ? first.message : "שגיאה לא ידועה";
+        deck.visualWarning =
+          (fallbackCount >= total
+            ? "האיורים לא נוצרו. " + reason +
+              " במקומם שמנו בכל שקף תמונה חינמית או אייקון, כדי שלא יישאר שקף בלי ויזואליה."
+            : "חלק מהאיורים לא נוצרו (" + fallbackCount + " מתוך " + total + "). " + reason +
+              " בשקפים האלה שמנו תמונה חינמית או אייקון במקום.");
+        if (typeof opts.onStatus === "function") opts.onStatus(deck.visualWarning);
+      }
+      return deck;
+    });
   };
 
   /* Last-resort completion from the existing content itself (used only
@@ -519,7 +570,7 @@
     var deck = PS.newDeck(title, themeKey);
     var contentCount = Math.max(1, slideCount - 2);
     var items = PS.completeStructuredSlides(data, contentCount);
-    var sectionIdx = 0;
+    var sectionIdx = 0, variant = 0, lastKind = "";
 
     var cover = L.cover(th, title, clean(data.subtitle || ""));
     cover.notes = "פתיחה: להציג את נושא המצגת ואת מבנה ההרצאה.";
@@ -538,7 +589,7 @@
       } else if (kind === "quote") {
         slide = L.quote(th, clean(item.quote || item.heading || ""), clean(item.attribution || ""));
       } else if (kind === "chart") {
-        slide = L.bullets(th, clean(item.heading || "נתונים"), []);
+        slide = L.bullets(th, clean(item.heading || "נתונים"), [], variant++);
         /* drop the empty bullet text, keep card + heading, add the chart */
         slide.elements = slide.elements.filter(function (el) {
           return !(el.type === "text" && el.y > 240);
@@ -557,12 +608,14 @@
       } else if (kind === "twoCol") {
         slide = L.twoCol(th, clean(item.heading || "השוואה"),
           (item.left || []).map(clean).slice(0, 4),
-          (item.right || []).map(clean).slice(0, 4));
+          (item.right || []).map(clean).slice(0, 4), variant++);
       } else {
         var bullets = (item.bullets || []).map(clean).filter(Boolean).slice(0, 5);
         if (!bullets.length && item.heading) bullets = [clean(item.heading)];
-        slide = L.bullets(th, clean(item.heading || "נקודות מרכזיות"), bullets);
+        if (lastKind === "bullets") variant++; /* never repeat a template back to back */
+        slide = L.bullets(th, clean(item.heading || "נקודות מרכזיות"), bullets, variant++);
       }
+      lastKind = kind || "bullets";
       slide.notes = clean((item && item.notes) || "");
       /* Icon badges are seasoning, not a template: at most every
          other content slide, never two in a row. Sections keep theirs. */
@@ -636,7 +689,8 @@
         retryDelays: opts.retryDelays,
         data: data
       }).then(function (finished) {
-        onStatus("נוצרו " + finished.slides.length + " שקופיות");
+        onStatus("נוצרו " + finished.slides.length + " שקופיות" +
+          (finished.visualWarning ? ". " + finished.visualWarning : ""));
         return finished;
       });
     }).catch(function (err) {

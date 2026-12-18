@@ -242,7 +242,8 @@
   PS.aiGenerateImage = function (opts) {
     var key = String(opts.apiKey || "").trim();
     var prompt = String(opts.prompt || "").trim();
-    var model = String(opts.model || "").trim() || "gemini-2.5-flash-image";
+    var model = String(opts.model || "").trim() || PS.DEFAULT_IMAGE_MODEL || "gemini-nano-banana-3";
+    if (model === PS.OLD_IMAGE_MODEL) model = PS.DEFAULT_IMAGE_MODEL;
     if (!key) return Promise.reject(new Error(
       "חסר מפתח Gemini. הוסיפו מפתח במחולל המצגת ← בנייה חכמה (AI), ואז חזרו לכאן."));
     if (!prompt) return Promise.reject(new Error("כתבו תיאור לתמונה."));
@@ -276,11 +277,13 @@
               err = new Error("שרתי Google עמוסים כרגע (שגיאה " + res.status + "), גם אחרי כמה ניסיונות חוזרים. " +
                 "זו תקלת עומס זמנית בצד Google, לא בעיית מפתח. חכו כמה דקות ונסו שוב.");
             else if (res.status === 429)
-              err = new Error("מכסת יצירת התמונות נגמרה או שמודל התמונה אינו כלול במכסה החינמית. " +
-                "יצירת תמונות ב־AI בדרך כלל דורשת חשבון בתשלום ב־Google AI Studio.");
+              err = new Error("יצירת האיורים נדחתה (429): למודל " + model + " אין שכבה חינמית, " +
+                "והוא עולה כ־0.034 דולר לתמונה. צריך להפעיל חיוב בפרויקט של המפתח ב־Google AI Studio, " +
+                "או שהמכסה נגמרה.");
             else if (res.status === 400 || res.status === 403 || res.status === 404)
-              err = new Error("מודל התמונה לא זמין למפתח הזה (" + model + "). " +
-                "ייתכן שצריך להפעיל חיוב ב־Google AI Studio או לבחור שם מודל אחר." +
+              err = new Error("מודל האיורים לא זמין למפתח הזה (" + model + ", שגיאה " + res.status + "). " +
+                "למודל הזה אין שכבה חינמית (כ־0.034 דולר לתמונה), אז כנראה צריך להפעיל חיוב " +
+                "בפרויקט של המפתח ב־Google AI Studio." +
                 (msg ? " פרטי Google: " + msg : ""));
             else
               err = new Error("יצירת התמונה נכשלה (" + res.status + ")." + (msg ? " " + msg : ""));

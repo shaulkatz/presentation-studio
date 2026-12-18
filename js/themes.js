@@ -58,6 +58,12 @@ PS.THEMES = {
   }
 };
 
+/* Current Gemini image model. No free tier: ~$0.034 per image via
+   the API, billing must be enabled on the key's Google project. */
+PS.DEFAULT_IMAGE_MODEL = "gemini-nano-banana-3";
+PS.IMAGE_PRICE_USD = 0.034;
+PS.OLD_IMAGE_MODEL = "gemini-2.5-flash-image";
+
 PS.ANIMATIONS = [
   { value: "none",  label: "ללא" },
   { value: "fade",  label: "עמעום" },

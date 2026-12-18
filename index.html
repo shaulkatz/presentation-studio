@@ -166,12 +166,14 @@
       </select>
     </label>
     <p class="modal-hint" id="aiVisualHelp">
-      במצב איורי AI המערכת יוצרת איור חדש לכל שקף תוכן, לפי התוכן הספציפי שלו ובסגנון עקבי.
-      יצירת איורים עשויה לעלות מכסה או כסף בנפרד מהטקסט, ודורשת מפתח Gemini.
-      אם איור נכשל, המערכת תשים במקומו תמונה חינמית או אייקון ותמשיך.
+      במצב איורי AI המערכת יוצרת איור חדש לכל שקף תוכן עם המודל gemini-nano-banana-3,
+      לפי התוכן הספציפי של השקף ובסגנון עקבי. למודל הזה אין שכבה חינמית:
+      כ־0.034 דולר לאיור, ונדרש חיוב מופעל בפרויקט של המפתח ב־Google AI Studio.
+      <span id="aiVisualCost"></span>
+      אם יצירת האיורים נכשלת, המערכת תשים בכל שקף תמונה חינמית או אייקון ותודיע מה קרה.
     </p>
     <label class="field">מודל איורים (אפשר לשנות אם השמות ישתנו)
-      <input id="aiIllustrationModel" type="text" dir="ltr" value="gemini-2.5-flash-image" autocomplete="off">
+      <input id="aiIllustrationModel" type="text" dir="ltr" value="gemini-nano-banana-3" autocomplete="off">
     </label>
     <p class="modal-hint hidden" id="aiProgress"></p>
     <label class="field">ספק AI
@@ -265,14 +267,14 @@
     </div>
     <div class="modal-body">
       <p class="modal-hint">התמונה תיווצר עם מפתח ה־Gemini שלכם ותתווסף לשקף הנוכחי.
-      <b>שימו לב:</b> יצירת תמונות בדרך כלל אינה חלק מהמכסה החינמית של Gemini API —
-      היא עשויה לדרוש הפעלת חיוב ב־Google AI Studio ולעלות כסף לפי השימוש.
+      <b>שימו לב:</b> המודל gemini-nano-banana-3 עולה כ־0.034 דולר לתמונה ואין לו שכבה חינמית.
+      נדרש חיוב מופעל בפרויקט של המפתח ב־Google AI Studio.
       האייקונים המובנים והתמונות החינמיות נשארים חינם תמיד.</p>
       <label class="field">תיאור התמונה
         <textarea id="aiImagePrompt" rows="3" dir="auto" placeholder="למשל: איור מדעי נקי של לב אנושי, רקע כהה, סגנון מודרני"></textarea>
       </label>
       <label class="field">מודל תמונה (אפשר לשנות אם השמות ישתנו)
-        <input id="aiImageModel" type="text" dir="ltr" value="gemini-2.5-flash-image" autocomplete="off">
+        <input id="aiImageModel" type="text" dir="ltr" value="gemini-nano-banana-3" autocomplete="off">
       </label>
       <p class="modal-error hidden" id="aiImageError"></p>
     </div>
