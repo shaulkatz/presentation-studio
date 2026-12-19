@@ -1,20 +1,180 @@
 /* Source files for a new deck: article, notes, document.
    Text is extracted in the browser, nothing is uploaded anywhere.
    Supported: txt/md/csv/json/html/rtf, docx (zip + document.xml),
-   pdf (FlateDecode text streams, best effort). */
+   pdf (FlateDecode text streams, best effort).
+
+   Extraction must never freeze the page. An article PDF can carry
+   megabytes of image/font streams, and the old code inflated every
+   stream in parallel and regex-scanned the whole file in one
+   synchronous pass, which is exactly how Chrome ends up saying
+   "page unresponsive". So extraction now works under budgets:
+   streams are processed one at a time, image/font/metadata streams
+   are skipped from their dictionary, decompression is capped and
+   streamed, text scanning is linear and yields to the browser
+   between chunks, and extraction stops as soon as enough text for
+   a deck source has been collected (only MAX_PER_FILE chars are
+   ever kept). Progress is reported and the job can be cancelled. */
 (function () {
   var MAX_PER_FILE = 30000, MAX_TOTAL = 70000;
+  /* Collect a little past the cap so truncation is known, then stop. */
+  var TARGET_TEXT = MAX_PER_FILE + 6000;
+  var MAX_SOURCE_BYTES = 30 * 1024 * 1024;   /* pdf/docx */
+  var MAX_TEXT_READ = 1536 * 1024;           /* txt/html/rtf slice */
+  var MAX_STREAM_COMPRESSED = 3 * 1024 * 1024;
+  var MAX_STREAM_INFLATED = 1536 * 1024;
+  var MAX_INFLATED_TOTAL = 6 * 1024 * 1024;
+  var MAX_DOCX_XML = 4 * 1024 * 1024;
+
   function clean(t) {
     return String(t || "").replace(/\r\n?/g, "\n")
       .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   }
-  function stripHtml(t) {
-    return clean(String(t).replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ")
-      .replace(/<[^>]+>/g, " ")
-      .replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
+  function yieldToBrowser() {
+    return new Promise(function (resolve) { setTimeout(resolve, 0); });
+  }
+  function cancelledError() {
+    var e = new Error("העלאת המקור בוטלה");
+    e.name = "AbortError"; e.code = "source-cancelled";
+    return e;
+  }
+  /* One extraction job: progress, cancellation, deadline. */
+  function makeJob(options) {
+    options = options || {};
+    var deadline = Date.now() + (options.timeoutMs || 60000);
+    var job = {
+      signal: options.signal || null,
+      truncated: false,
+      check: function () {
+        if (job.signal && job.signal.aborted) throw cancelledError();
+        if (Date.now() > deadline) {
+          var e = new Error("קריאת המקור לקחה יותר מדי זמן ונעצרה. " +
+            "נסו קובץ קטן יותר, או גרסת טקסט/docx של המאמר.");
+          e.code = "source-timeout"; throw e;
+        }
+      },
+      report: function (phase, percent, message) {
+        if (typeof options.onProgress !== "function") return;
+        try {
+          options.onProgress({ phase: phase,
+            percent: percent == null ? null
+              : Math.max(0, Math.min(100, Math.round(percent))),
+            message: message || "" });
+        } catch (e) { /* a broken progress listener must not kill extraction */ }
+      },
+      /* Yield, then re-check cancellation/deadline. */
+      breathe: function () {
+        return yieldToBrowser().then(function () { job.check(); });
+      }
+    };
+    return job;
+  }
+
+  /* Read a file (or a bounded slice of it) in chunks, reporting
+     progress and honouring cancellation, instead of one opaque
+     arrayBuffer()/text() that gives the user nothing to look at. */
+  function readFileBytes(file, cap, job, phaseLabel) {
+    job.check();
+    var size = typeof file.size === "number" ? file.size : null;
+    var limit = cap || size || MAX_SOURCE_BYTES;
+    var target = size == null ? limit : Math.min(size, limit);
+    var blob = file;
+    if (size != null && size > limit && typeof file.slice === "function")
+      blob = file.slice(0, limit);
+    if (blob && typeof blob.stream === "function") {
+      var reader = blob.stream().getReader();
+      var chunks = [], got = 0;
+      var onAbort = function () {
+        try { reader.cancel(); } catch (e) { /* already closed */ }
+      };
+      if (job.signal && job.signal.addEventListener)
+        job.signal.addEventListener("abort", onAbort, { once: true });
+      function step() {
+        job.check();
+        return reader.read().then(function (r) {
+          if (r.done) {
+            if (job.signal && job.signal.removeEventListener)
+              job.signal.removeEventListener("abort", onAbort);
+            job.check();
+            var out = new Uint8Array(got), at = 0;
+            chunks.forEach(function (c) { out.set(c, at); at += c.length; });
+            return out;
+          }
+          var chunk = r.value;
+          if (got + chunk.length > limit)
+            chunk = chunk.slice(0, limit - got);
+          chunks.push(chunk); got += chunk.length;
+          job.report("reading",
+            target ? (got / target) * 40 : null,
+            phaseLabel || "קורא את הקובץ");
+          if (got >= limit) {
+            try { reader.cancel(); } catch (e) { /* done anyway */ }
+            job.truncated = size == null || size > limit;
+            return stepDone();
+          }
+          return step();
+        });
+      }
+      function stepDone() {
+        if (job.signal && job.signal.removeEventListener)
+          job.signal.removeEventListener("abort", onAbort);
+        var out = new Uint8Array(got), at = 0;
+        chunks.forEach(function (c) { out.set(c, at); at += c.length; });
+        return out;
+      }
+      return step().catch(function (err) {
+        if (job.signal && job.signal.aborted) throw cancelledError();
+        throw err;
+      });
+    }
+    /* Fallback for file-like objects without stream() (tests). */
+    var read = typeof blob.arrayBuffer === "function"
+      ? blob.arrayBuffer()
+      : Promise.resolve(blob.text ? blob.text() : "")
+          .then(function (t) { return new TextEncoder().encode(t).buffer; });
+    return Promise.resolve(read).then(function (buf) {
+      job.check();
+      job.report("reading", 40, phaseLabel || "קורא את הקובץ");
+      return new Uint8Array(buf);
+    });
+  }
+
+  function decodeEntities(t) {
+    return String(t).replace(/&nbsp;/g, " ").replace(/&amp;/g, "&")
       .replace(/&lt;/g, "<").replace(/&gt;/g, ">")
-      .replace(/&quot;/g, '"').replace(/&#39;/g, "'"));
+      .replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+  }
+  /* Linear tag stripper over a bounded slice, yielding between
+     chunks; script/style bodies are skipped, not regex-scanned. */
+  function stripHtml(t, job) {
+    var src = String(t), lower = src.toLowerCase();
+    var out = [], i = 0;
+    function step() {
+      var until = Math.min(src.length, i + 131072);
+      while (i < until) {
+        var lt = src.indexOf("<", i);
+        if (lt < 0 || lt >= until) { out.push(src.slice(i, until)); i = until; break; }
+        if (lt > i) out.push(src.slice(i, lt));
+        var skip = null;
+        if (lower.startsWith("<script", lt)) skip = "</script>";
+        else if (lower.startsWith("<style", lt)) skip = "</style>";
+        if (skip) {
+          var endSkip = lower.indexOf(skip, lt);
+          i = endSkip < 0 ? src.length : endSkip + skip.length;
+          out.push(" ");
+          continue;
+        }
+        var gt = src.indexOf(">", lt);
+        if (gt < 0) { i = src.length; break; }
+        out.push(" ");
+        i = gt + 1;
+      }
+      job.report("extracting", 40 + (src.length ? (i / src.length) * 55 : 55),
+        "מחלץ טקסט");
+      if (i < src.length && out.join("").length < TARGET_TEXT * 2)
+        return job.breathe().then(step);
+      return clean(decodeEntities(out.join("")));
+    }
+    return step();
   }
   function stripRtf(t) {
     return clean(String(t).replace(/\\par[d]?\b/g, "\n")
@@ -22,86 +182,366 @@
         return String.fromCharCode(parseInt(h, 16)); })
       .replace(/\\[a-z]+-?\d* ?/gi, "").replace(/[{}]/g, ""));
   }
-  function inflate(bytes, format) {
+
+  /* Streamed, capped inflate: a zip/PDF bomb or a huge image stream
+     is cut off at the cap instead of materialising in memory. */
+  function inflateCapped(bytes, format, cap, job) {
     if (typeof DecompressionStream === "undefined")
       return Promise.reject(new Error("no-decompression"));
-    var stream = new Blob([bytes]).stream()
-      .pipeThrough(new DecompressionStream(format));
-    return new Response(stream).arrayBuffer();
+    var reader = new Blob([bytes]).stream()
+      .pipeThrough(new DecompressionStream(format)).getReader();
+    var chunks = [], got = 0, truncated = false;
+    var onAbort = function () {
+      try { reader.cancel(); } catch (e) { /* already closed */ }
+    };
+    if (job.signal && job.signal.addEventListener)
+      job.signal.addEventListener("abort", onAbort, { once: true });
+    function finish() {
+      if (job.signal && job.signal.removeEventListener)
+        job.signal.removeEventListener("abort", onAbort);
+      var out = new Uint8Array(got), at = 0;
+      chunks.forEach(function (c) { out.set(c, at); at += c.length; });
+      return { bytes: out, truncated: truncated };
+    }
+    function step() {
+      job.check();
+      return reader.read().then(function (r) {
+        if (r.done) return finish();
+        var chunk = r.value;
+        if (got + chunk.length > cap) {
+          chunk = chunk.slice(0, cap - got);
+          truncated = true;
+        }
+        chunks.push(chunk); got += chunk.length;
+        if (truncated || got >= cap) {
+          truncated = truncated || got >= cap;
+          try { reader.cancel(); } catch (e) { /* done anyway */ }
+          return finish();
+        }
+        return step();
+      });
+    }
+    return step().catch(function (err) {
+      if (job.signal && job.signal.aborted) throw cancelledError();
+      if (err && (err.code === "source-timeout")) throw err;
+      throw err;
+    });
   }
-  /* Minimal zip reader: local file headers, stored or deflated. */
-  function unzipEntry(buf, wanted) {
-    var view = new DataView(buf), bytes = new Uint8Array(buf), at = 0;
-    while (at + 30 <= bytes.length) {
-      if (view.getUint32(at, true) !== 0x04034b50) break;
-      var method = view.getUint16(at + 8, true);
-      var size = view.getUint32(at + 18, true);
-      var nameLen = view.getUint16(at + 26, true);
-      var extraLen = view.getUint16(at + 28, true);
-      var name = new TextDecoder().decode(
-        bytes.slice(at + 30, at + 30 + nameLen));
-      var dataAt = at + 30 + nameLen + extraLen;
-      if (name === wanted) {
-        var data = bytes.slice(dataAt, dataAt + size);
-        if (method === 0) return Promise.resolve(data.buffer);
-        if (method === 8) return inflate(data, "deflate-raw");
-        return Promise.reject(new Error("zip-method"));
+
+  /* Minimal zip reader via the central directory (local headers
+     alone lie when a writer uses data descriptors). */
+  function unzipEntry(bytes, wanted, job) {
+    var view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    function entryAt(localAt, method, compSize) {
+      if (localAt + 30 > bytes.length ||
+          view.getUint32(localAt, true) !== 0x04034b50)
+        return Promise.reject(new Error("zip-entry-missing"));
+      var nameLen = view.getUint16(localAt + 26, true);
+      var extraLen = view.getUint16(localAt + 28, true);
+      var dataAt = localAt + 30 + nameLen + extraLen;
+      var data = bytes.slice(dataAt, dataAt + compSize);
+      if (method === 0) return Promise.resolve({ bytes: data, truncated: false });
+      if (method === 8)
+        return inflateCapped(data, "deflate-raw", MAX_DOCX_XML, job);
+      return Promise.reject(new Error("zip-method"));
+    }
+    /* End of central directory: search the tail for its signature. */
+    var tailStart = Math.max(0, bytes.length - 65557);
+    var eocd = -1;
+    for (var i = bytes.length - 22; i >= tailStart; i--) {
+      if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd >= 0) {
+      var count = view.getUint16(eocd + 10, true);
+      var at = view.getUint32(eocd + 16, true);
+      for (var n = 0; n < count && at + 46 <= bytes.length; n++) {
+        if (view.getUint32(at, true) !== 0x02014b50) break;
+        var method = view.getUint16(at + 10, true);
+        var compSize = view.getUint32(at + 20, true);
+        var nameLen = view.getUint16(at + 28, true);
+        var extraLen = view.getUint16(at + 30, true);
+        var commentLen = view.getUint16(at + 32, true);
+        var localAt = view.getUint32(at + 42, true);
+        var name = new TextDecoder().decode(
+          bytes.slice(at + 46, at + 46 + nameLen));
+        if (name === wanted) return entryAt(localAt, method, compSize);
+        at += 46 + nameLen + extraLen + commentLen;
       }
-      at = dataAt + size;
+      return Promise.reject(new Error("zip-entry-missing"));
+    }
+    /* No central directory: walk local headers. */
+    var p = 0;
+    while (p + 30 <= bytes.length) {
+      if (view.getUint32(p, true) !== 0x04034b50) break;
+      var m2 = view.getUint16(p + 8, true);
+      var size2 = view.getUint32(p + 18, true);
+      var nl2 = view.getUint16(p + 26, true);
+      var el2 = view.getUint16(p + 28, true);
+      var nm2 = new TextDecoder().decode(bytes.slice(p + 30, p + 30 + nl2));
+      if (nm2 === wanted) return entryAt(p, m2, size2);
+      if (!size2) break; /* data descriptor: cannot walk further */
+      p = p + 30 + nl2 + el2 + size2;
     }
     return Promise.reject(new Error("zip-entry-missing"));
   }
-  function docxText(buf) {
-    return unzipEntry(buf, "word/document.xml").then(function (xmlBuf) {
-      var xml = new TextDecoder().decode(xmlBuf);
-      return clean(xml.replace(/<w:p[ >][\s\S]*?(?=<w:p[ >]|$)/g,
-          function (p) { return p + "\n"; })
-        .replace(/<w:tab[^>]*\/>/g, "\t")
-        .replace(/<[^>]+>/g, "")
-        .replace(/&amp;/g, "&").replace(/&lt;/g, "<")
-        .replace(/&gt;/g, ">").replace(/&quot;/g, '"'));
-    });
-  }
-  function pdfText(buf) {
-    var bytes = new Uint8Array(buf);
-    var raw = new TextDecoder("latin1").decode(bytes);
-    var jobs = [], re = /stream\r?\n([\s\S]*?)\r?\nendstream/g, m;
-    function textFrom(content) {
-      var out = [], tm;
-      var tre = /\((?:\\.|[^()\\])*\)\s*Tj|\[(?:\([^)]*\)|[^\]])*\]\s*TJ/g;
-      while ((tm = tre.exec(content)) !== null) {
-        var chunk = tm[0];
-        var parts = chunk.match(/\((?:\\.|[^()\\])*\)/g) || [];
-        out.push(parts.map(function (p) {
-          return p.slice(1, -1).replace(/\\([()\\])/g, "$1")
-            .replace(/\\n/g, "\n");
-        }).join(""));
+
+  /* Linear document.xml scan, stopping once enough text is in. */
+  function docxText(bytes, job) {
+    job.report("extracting", 45, "פותח את המסמך");
+    return unzipEntry(bytes, "word/document.xml", job).then(function (res) {
+      if (res.truncated) job.truncated = true;
+      var xml = new TextDecoder().decode(res.bytes);
+      var out = [], outLen = 0, i = 0;
+      function step() {
+        var until = Math.min(xml.length, i + 262144);
+        while (i < until && outLen < TARGET_TEXT) {
+          var lt = xml.indexOf("<", i);
+          if (lt < 0 || lt >= until) {
+            var tail = xml.slice(i, until);
+            out.push(tail); outLen += tail.length; i = until; break;
+          }
+          if (lt > i) {
+            var text = xml.slice(i, lt);
+            out.push(text); outLen += text.length;
+          }
+          var gt = xml.indexOf(">", lt);
+          if (gt < 0) { i = xml.length; break; }
+          var tag = xml.slice(lt, gt + 1);
+          if (/^<\/w:p[\s>]/.test(tag)) { out.push("\n"); outLen++; }
+          else if (/^<w:tab[\s/>]/.test(tag)) { out.push("\t"); outLen++; }
+          i = gt + 1;
+        }
+        job.report("extracting",
+          45 + (xml.length ? (i / xml.length) * 50 : 50), "מחלץ טקסט מהמסמך");
+        if (i < xml.length && outLen < TARGET_TEXT)
+          return job.breathe().then(step);
+        if (outLen >= TARGET_TEXT) job.truncated = true;
+        return clean(decodeEntities(out.join("")));
       }
-      return out.join("\n");
-    }
-    while ((m = re.exec(raw)) !== null) {
-      (function (streamText, at) {
-        var start = raw.indexOf(streamText, at);
-        var data = bytes.slice(start, start + streamText.length);
-        jobs.push(inflate(data, "deflate")
-          .then(function (b) {
-            return textFrom(new TextDecoder("latin1").decode(b)); })
-          .catch(function () { return textFrom(streamText); }));
-      })(m[1], m.index);
-    }
-    if (!jobs.length) return Promise.resolve(textFrom(raw));
-    return Promise.all(jobs).then(function (parts) {
-      return clean(parts.filter(Boolean).join("\n"));
+      return step();
     });
   }
+
+  function latin1(bytes) { return new TextDecoder("latin1").decode(bytes); }
+
+  /* Parse one PDF literal string starting at content[at] === "(".
+     Returns {text, end} with end just past the closing paren. */
+  function pdfLiteral(content, at) {
+    var out = [], depth = 1, i = at + 1;
+    while (i < content.length && depth > 0) {
+      var ch = content[i];
+      if (ch === "\\") {
+        var next = content[i + 1] || "";
+        if (next === "n") { out.push("\n"); i += 2; }
+        else if (next === "r" || next === "t") { out.push(" "); i += 2; }
+        else if (/[0-7]/.test(next)) {
+          var oct = content.slice(i + 1, i + 4).match(/^[0-7]{1,3}/)[0];
+          out.push(String.fromCharCode(parseInt(oct, 8) & 0xff));
+          i += 1 + oct.length;
+        } else { out.push(next); i += 2; }
+      } else if (ch === "(") { depth++; out.push(ch); i++; }
+      else if (ch === ")") {
+        depth--; if (depth > 0) out.push(ch); i++;
+      } else { out.push(ch); i++; }
+    }
+    return { text: out.join(""), end: i };
+  }
+  function pdfHexText(hex) {
+    var cleanHex = hex.replace(/\s+/g, "");
+    if (cleanHex.length % 2) cleanHex += "0";
+    var bytes = [];
+    for (var i = 0; i + 1 < cleanHex.length; i += 2)
+      bytes.push(parseInt(cleanHex.slice(i, i + 2), 16));
+    if (bytes[0] === 0xfe && bytes[1] === 0xff) {
+      var out = "";
+      for (var j = 2; j + 1 < bytes.length; j += 2)
+        out += String.fromCharCode((bytes[j] << 8) | bytes[j + 1]);
+      return out;
+    }
+    return bytes.map(function (b) { return String.fromCharCode(b); }).join("");
+  }
+  /* Linear scan for text-showing operators. The old regex over a
+     whole decompressed stream backtracked catastrophically on
+     real articles; this walks the content once and yields. */
+  function pdfContentText(content, job, budget) {
+    var out = [], outLen = 0, i = 0;
+    function push(t) { if (t) { out.push(t); outLen += t.length; } }
+    function step() {
+      var until = Math.min(content.length, i + 131072);
+      while (i < until && outLen < budget) {
+        var ch = content[i];
+        if (ch === "(") {
+          var lit = pdfLiteral(content, i);
+          var after = content.slice(lit.end, lit.end + 8);
+          if (/^\s*(Tj|'|")/.test(after)) push(lit.text + "\n");
+          i = Math.max(lit.end, i + 1);
+        } else if (ch === "[") {
+          /* TJ array: collect its strings, keep only if TJ follows. */
+          var parts = [], j = i + 1, closed = false;
+          while (j < content.length && j < i + 65536) {
+            if (content[j] === "(") {
+              var inner = pdfLiteral(content, j);
+              parts.push(inner.text); j = inner.end;
+            } else if (content[j] === "]") { closed = true; j++; break; }
+            else j++;
+          }
+          if (closed && /^\s*TJ/.test(content.slice(j, j + 8)))
+            push(parts.join("") + "\n");
+          i = Math.max(j, i + 1);
+        } else if (ch === "<" && content[i + 1] !== "<") {
+          var gt = content.indexOf(">", i);
+          if (gt > i && gt - i < 8192 &&
+              /^[0-9a-fA-F\s]+$/.test(content.slice(i + 1, gt)) &&
+              /^\s*(Tj|'|")/.test(content.slice(gt + 1, gt + 9)))
+            push(pdfHexText(content.slice(i + 1, gt)) + "\n");
+          i = gt > i ? gt + 1 : i + 1;
+        } else i++;
+      }
+      if (i < content.length && outLen < budget)
+        return job.breathe().then(step);
+      return out.join("");
+    }
+    return step();
+  }
+
+  function pdfText(bytes, job) {
+    /* Phase 1: locate stream starts by scanning decoded chunks.
+       The whole file is never held as one regex subject. */
+    var starts = [];
+    var CHUNK = 512 * 1024, overlap = "";
+    function scan(at) {
+      job.check();
+      if (at >= bytes.length) return Promise.resolve();
+      var end = Math.min(bytes.length, at + CHUNK);
+      var text = overlap + latin1(bytes.slice(at, end));
+      var base = at - overlap.length;
+      var idx = 0;
+      while (true) {
+        var found = text.indexOf("stream", idx);
+        if (found < 0) break;
+        var after = text.slice(found + 6, found + 9);
+        var before = text.slice(Math.max(0, found - 3), found);
+        if ((after.startsWith("\r\n") || after.startsWith("\n")) &&
+            before.indexOf("end") < 0) {
+          var dataAt = base + found + 6 + (after.startsWith("\r\n") ? 2 : 1);
+          if (!starts.length || starts[starts.length - 1] !== dataAt)
+            starts.push(dataAt);
+        }
+        idx = found + 6;
+      }
+      overlap = text.slice(-16);
+      job.report("extracting", 40 + (end / bytes.length) * 15,
+        "סורק את המאמר");
+      return job.breathe().then(function () { return scan(end); });
+    }
+    return scan(0).then(function () {
+      if (!starts.length) {
+        /* Uncompressed / odd PDF: scan a bounded head only. */
+        return pdfContentText(
+          latin1(bytes.slice(0, 2 * 1024 * 1024)), job, TARGET_TEXT);
+      }
+      /* Phase 2: one stream at a time, skipping non-text streams
+         from their dictionary, stopping when enough text is in. */
+      var collected = [], collectedLen = 0, inflatedTotal = 0;
+      function processStream(n) {
+        job.check();
+        if (n >= starts.length || collectedLen >= TARGET_TEXT ||
+            inflatedTotal >= MAX_INFLATED_TOTAL) {
+          if (collectedLen >= TARGET_TEXT) job.truncated = true;
+          return Promise.resolve(clean(collected.join("\n")));
+        }
+        job.report("extracting",
+          55 + (starts.length ? (n / starts.length) * 42 : 42),
+          "מחלץ טקסט מהמאמר, חלק " + (n + 1) + " מתוך " + starts.length);
+        var dataAt = starts[n];
+        var dict = latin1(bytes.slice(Math.max(0, dataAt - 2048), dataAt));
+        var dictAt = dict.lastIndexOf("<<");
+        if (dictAt >= 0) dict = dict.slice(dictAt);
+        var skip = /\/Subtype\s*\/Image|\/Type\s*\/XObject|\/FontFile|\/Type\s*\/Metadata|\/Type\s*\/ObjStm|\/Type\s*\/XRef/.test(dict) ||
+          (/\/Filter/.test(dict) && !/\/FlateDecode/.test(dict));
+        if (skip) return job.breathe().then(function () {
+          return processStream(n + 1); });
+        var lengthMatch = dict.match(/\/Length\s+(\d+)(?!\s+\d+\s+R)/);
+        var declared = lengthMatch ? parseInt(lengthMatch[1], 10) : null;
+        var dataEnd;
+        if (declared != null && declared >= 0 &&
+            dataAt + declared <= bytes.length &&
+            latin1(bytes.slice(dataAt + declared,
+              dataAt + declared + 24)).indexOf("endstream") >= 0) {
+          dataEnd = dataAt + declared;
+        } else {
+          var searchEnd = Math.min(bytes.length,
+            dataAt + MAX_STREAM_COMPRESSED + 16);
+          var windowText = latin1(bytes.slice(dataAt, searchEnd));
+          var endAt = windowText.indexOf("endstream");
+          if (endAt < 0) {
+            /* Oversized or malformed stream: skip it, never scan on. */
+            job.truncated = true;
+            return job.breathe().then(function () {
+              return processStream(n + 1); });
+          }
+          dataEnd = dataAt + endAt;
+          while (dataEnd > dataAt &&
+              (bytes[dataEnd - 1] === 10 || bytes[dataEnd - 1] === 13))
+            dataEnd--;
+        }
+        if (dataEnd - dataAt > MAX_STREAM_COMPRESSED) {
+          job.truncated = true;
+          return job.breathe().then(function () {
+            return processStream(n + 1); });
+        }
+        var data = bytes.slice(dataAt, dataEnd);
+        var cap = Math.min(MAX_STREAM_INFLATED,
+          MAX_INFLATED_TOTAL - inflatedTotal);
+        var inflated = /\/FlateDecode/.test(dict)
+          ? inflateCapped(data, "deflate", cap, job)
+              .catch(function (err) {
+                if (err && (err.name === "AbortError" ||
+                    err.code === "source-timeout")) throw err;
+                return { bytes: data, truncated: false };
+              })
+          : Promise.resolve({ bytes: data, truncated: false });
+        return inflated.then(function (res) {
+          inflatedTotal += res.bytes.length;
+          if (res.truncated) job.truncated = true;
+          return pdfContentText(latin1(res.bytes), job,
+            TARGET_TEXT - collectedLen);
+        }).then(function (text) {
+          if (text && text.trim()) {
+            collected.push(text); collectedLen += text.length;
+          }
+          return job.breathe();
+        }).then(function () { return processStream(n + 1); });
+      }
+      return processStream(0);
+    });
+  }
+
   var MAX_MEDIA_BYTES = 12 * 1024 * 1024;
-  function mediaSource(file, kind) {
+  function mediaSource(file, kind, job) {
     if (file.size > MAX_MEDIA_BYTES)
       return Promise.reject(new Error("הקובץ " + file.name +
         " גדול מ־12MB. למצגת עצמאית אחת כדאי קובץ קטן יותר."));
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
+      var onAbort = function () {
+        try { reader.abort(); } catch (e) { /* already done */ }
+      };
+      if (job.signal && job.signal.addEventListener)
+        job.signal.addEventListener("abort", onAbort, { once: true });
+      function done() {
+        if (job.signal && job.signal.removeEventListener)
+          job.signal.removeEventListener("abort", onAbort);
+      }
+      reader.onprogress = function (e) {
+        job.report("reading",
+          e && e.lengthComputable ? (e.loaded / e.total) * 100 : null,
+          "קורא את הקובץ");
+      };
       reader.onload = function () {
+        done();
+        try { job.check(); } catch (err) { reject(err); return; }
+        job.report("extracting", 100, "המקור מוכן");
         resolve({ name: file.name, kind: kind, chars: 0,
           mediaDataUri: reader.result,
           text: (kind === "video" ? "סרטון" : "קובץ קול") +
@@ -113,37 +553,60 @@
             " בלי src, המערכת תטמיע את הקובץ עצמו. בנה סביבו את ההסבר: " +
             "מה לצפות או להאזין לו לפני ואחרי." });
       };
-      reader.onerror = function () { reject(new Error("קריאת הקובץ נכשלה")); };
+      reader.onabort = function () { done(); reject(cancelledError()); };
+      reader.onerror = function () {
+        done(); reject(new Error("קריאת הקובץ נכשלה")); };
       reader.readAsDataURL(file);
     });
   }
-  PS.extractSourceText = function (file) {
+
+  /* options: {signal, onProgress({phase,percent,message}), timeoutMs} */
+  PS.extractSourceText = function (file, options) {
+    var job = makeJob(options);
     var name = (file && file.name) || "מקור";
     var ext = (name.split(".").pop() || "").toLowerCase();
+    job.report("reading", 0, "מתחיל לקרוא את " + name);
     if (/^(mp4|webm|mov|m4v)$/.test(ext) ||
-        /^video\//.test(file.type || "")) return mediaSource(file, "video");
+        /^video\//.test(file.type || ""))
+      return mediaSource(file, "video", job);
     if (/^(mp3|wav|m4a|ogg|aac)$/.test(ext) ||
-        /^audio\//.test(file.type || "")) return mediaSource(file, "audio");
-    var read = ext === "docx" || ext === "pdf"
-      ? file.arrayBuffer() : file.text();
-    return Promise.resolve(read).then(function (data) {
-      if (ext === "docx") return docxText(data);
-      if (ext === "pdf") return pdfText(data);
-      if (ext === "html" || ext === "htm") return stripHtml(data);
-      if (ext === "rtf") return stripRtf(data);
-      if (["txt", "md", "csv", "json", "text", ""].indexOf(ext) >= 0)
-        return clean(data);
-      throw new Error("סוג קובץ לא נתמך: " + name +
-        ". אפשר txt, md, pdf, docx, html, csv, סרטון וקול.");
-    }).then(function (text) {
-      text = clean(text);
-      if (text.length < 20)
-        throw new Error("לא הצלחתי לקרוא טקסט מהקובץ " + name +
-          ". אם זה PDF סרוק, העלו גרסת טקסט או docx.");
-      var truncated = text.length > MAX_PER_FILE;
-      return { name: name, chars: text.length, truncated: truncated,
-        text: truncated ? text.slice(0, MAX_PER_FILE) : text };
-    });
+        /^audio\//.test(file.type || ""))
+      return mediaSource(file, "audio", job);
+    var known = ["docx", "pdf", "html", "htm", "rtf",
+      "txt", "md", "csv", "json", "text", ""];
+    if (known.indexOf(ext) < 0)
+      return Promise.reject(new Error("סוג קובץ לא נתמך: " + name +
+        ". אפשר txt, md, pdf, docx, html, csv, סרטון וקול."));
+    if ((ext === "pdf" || ext === "docx") &&
+        typeof file.size === "number" && file.size > MAX_SOURCE_BYTES)
+      return Promise.reject(new Error("הקובץ " + name + " גדול מ־30MB. " +
+        "למאמר כמקור מספיק הקובץ עצמו בלי נספחים כבדים, " +
+        "או גרסת docx/טקסט."));
+    var binary = ext === "docx" || ext === "pdf";
+    return readFileBytes(file, binary ? MAX_SOURCE_BYTES : MAX_TEXT_READ,
+        job, "קורא את " + name)
+      .then(function (bytes) {
+        job.check();
+        if (typeof file.size === "number" && file.size > bytes.length)
+          job.truncated = true;
+        if (ext === "docx") return docxText(bytes, job);
+        if (ext === "pdf") return pdfText(bytes, job);
+        var text = new TextDecoder().decode(bytes);
+        if (ext === "html" || ext === "htm") return stripHtml(text, job);
+        if (ext === "rtf") return stripRtf(text);
+        return clean(text);
+      }).then(function (text) {
+        job.check();
+        text = clean(text);
+        if (text.length < 20)
+          throw new Error("לא הצלחתי לקרוא טקסט מהקובץ " + name +
+            ". אם זה PDF סרוק, העלו גרסת טקסט או docx.");
+        var truncated = job.truncated || text.length > MAX_PER_FILE;
+        job.report("extracting", 100, "המקור מוכן");
+        return { name: name, chars: Math.min(text.length, MAX_PER_FILE),
+          truncated: truncated,
+          text: truncated ? text.slice(0, MAX_PER_FILE) : text };
+      });
   };
   /* ---- source reliability control ----
      The user wants content only from reliable, good sources, true

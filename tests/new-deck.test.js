@@ -235,5 +235,147 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     sources: [journal], sourceScope: "only" });
   assert(/\[S1\]/.test(srcPrompt) && /מיקוד תוכן/.test(srcPrompt));
 
+
+  /* ---- source extraction must never freeze the page ----
+     Regression: uploading an article PDF hung the tab ("page
+     unresponsive") because every stream, images included, was
+     inflated in parallel and regex-scanned in one synchronous
+     pass. Extraction is now budgeted, sequential, yielding,
+     progress-reporting and cancellable, and stops once enough
+     text for a source has been collected. */
+  const zlib = require("zlib");
+  function pdfFile(name, objects) {
+    const parts = [Buffer.from("%PDF-1.5\n", "latin1")];
+    objects.forEach((obj, i) => {
+      parts.push(Buffer.from((i + 1) + " 0 obj\n", "latin1"));
+      if (obj.stream) {
+        const data = zlib.deflateSync(Buffer.from(obj.stream, "latin1"));
+        parts.push(Buffer.from("<< /Length " + data.length +
+          (obj.dict || "") + " /Filter /FlateDecode >>\nstream\n", "latin1"));
+        parts.push(data);
+        parts.push(Buffer.from("\nendstream\n", "latin1"));
+      } else {
+        parts.push(Buffer.from(obj.dict || "<< >>", "latin1"));
+      }
+      parts.push(Buffer.from("\nendobj\n", "latin1"));
+    });
+    parts.push(Buffer.from("%%EOF", "latin1"));
+    const buf = Buffer.concat(parts);
+    const blob = new Blob([buf], { type: "application/pdf" });
+    return { name, type: "application/pdf", size: buf.length,
+      stream: () => blob.stream(),
+      slice: (a, b) => blob.slice(a, b),
+      arrayBuffer: () => blob.arrayBuffer() };
+  }
+  /* many heavy image streams + real text streams after them */
+  const imgStream = "x".repeat(200000);
+  const objects = [];
+  for (let i = 0; i < 40; i++)
+    objects.push({ dict: " /Type /XObject /Subtype /Image /Width 800 /Height 600",
+      stream: imgStream });
+  for (let i = 0; i < 30; i++)
+    objects.push({ stream:
+      "BT (Article finding number " + i + " about the heart) Tj " +
+      "[(and) 20 ( more text here)] TJ " +
+      "<4865782074657874206c696e65> Tj ET " +
+      ("(filler sentence for the article body) Tj ").repeat(200) });
+  const bigPdf = pdfFile("article.pdf", objects);
+  const progressEvents = [];
+  let ticks = 0;
+  const ticker = setInterval(() => { ticks++; }, 1);
+  const pdfSrc = await PS.extractSourceText(bigPdf, {
+    onProgress: (p) => progressEvents.push(p) });
+  clearInterval(ticker);
+  assert(pdfSrc.text.includes("Article finding number 0"),
+    "pdf text extracted past image streams");
+  assert(pdfSrc.text.includes("and more text here"), "TJ array extracted");
+  assert(pdfSrc.text.includes("Hex text line"), "hex Tj extracted");
+  assert(pdfSrc.text.length <= 30000, "source text capped");
+  assert(pdfSrc.truncated, "early stop reported as truncated");
+  assert(progressEvents.length >= 3, "progress reported during extraction");
+  assert(progressEvents.some((p) => p.percent != null && p.percent < 100),
+    "intermediate progress percent reported");
+  assert.strictEqual(progressEvents[progressEvents.length - 1].percent, 100);
+  assert(ticks > 0, "event loop kept turning during extraction (no freeze)");
+
+  /* cancellation: aborting mid-extraction rejects as AbortError */
+  const controller = new AbortController();
+  let aborted = false;
+  await PS.extractSourceText(pdfFile("article2.pdf", objects), {
+    signal: controller.signal,
+    onProgress: (p) => {
+      if (!aborted && p.phase === "extracting") {
+        aborted = true; controller.abort();
+      }
+    }
+  }).then(
+    () => { throw new Error("cancelled extraction resolved"); },
+    (err) => assert.strictEqual(err.name, "AbortError",
+      "cancel rejects with AbortError, got " + err));
+  assert(aborted, "abort happened during extraction");
+
+  /* oversized pdf rejected up front instead of grinding */
+  await PS.extractSourceText(
+    { name: "huge.pdf", type: "application/pdf", size: 40 * 1024 * 1024 })
+    .then(
+      () => { throw new Error("oversized pdf accepted"); },
+      (err) => assert(/30MB/.test(err.message)));
+
+  /* docx via central directory, stored entry */
+  function storedZip(entries) {
+    const locals = [], centrals = [];
+    let offset = 0;
+    for (const [name, content] of entries) {
+      const nameBuf = Buffer.from(name, "utf8");
+      const data = Buffer.from(content, "utf8");
+      const local = Buffer.alloc(30);
+      local.writeUInt32LE(0x04034b50, 0);
+      local.writeUInt16LE(20, 4);
+      local.writeUInt32LE(data.length, 18);
+      local.writeUInt32LE(data.length, 22);
+      local.writeUInt16LE(nameBuf.length, 26);
+      locals.push(local, nameBuf, data);
+      const central = Buffer.alloc(46);
+      central.writeUInt32LE(0x02014b50, 0);
+      central.writeUInt16LE(20, 4); central.writeUInt16LE(20, 6);
+      central.writeUInt32LE(data.length, 20);
+      central.writeUInt32LE(data.length, 24);
+      central.writeUInt16LE(nameBuf.length, 28);
+      central.writeUInt32LE(offset, 42);
+      centrals.push(central, nameBuf);
+      offset += 30 + nameBuf.length + data.length;
+    }
+    const centralSize = centrals.reduce((n, b) => n + b.length, 0);
+    const eocd = Buffer.alloc(22);
+    eocd.writeUInt32LE(0x06054b50, 0);
+    eocd.writeUInt16LE(entries.length, 8);
+    eocd.writeUInt16LE(entries.length, 10);
+    eocd.writeUInt32LE(centralSize, 12);
+    eocd.writeUInt32LE(offset, 16);
+    return Buffer.concat([...locals, ...centrals, eocd]);
+  }
+  const docxBuf = storedZip([["word/document.xml",
+    '<?xml version="1.0"?><w:document><w:body>' +
+    "<w:p><w:r><w:t>כותרת המאמר על הלב</w:t></w:r></w:p>" +
+    "<w:p><w:r><w:t>גוף המאמר עם ממצאים חשובים למצגת</w:t></w:r></w:p>" +
+    "</w:body></w:document>"]]);
+  const docxBlob = new Blob([docxBuf]);
+  const docxSrc = await PS.extractSourceText({
+    name: "article.docx", size: docxBuf.length,
+    type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    stream: () => docxBlob.stream(), slice: (a, b) => docxBlob.slice(a, b) });
+  assert(docxSrc.text.includes("כותרת המאמר"), "docx text extracted");
+  assert(docxSrc.text.includes("גוף המאמר"), "docx body extracted");
+
+  /* UI: pending row with progress + cancel, sequential queue */
+  const appJs = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+  assert(/pendingSources/.test(appJs) && /source-progress/.test(appJs),
+    "pending source progress row in UI");
+  assert(/controller\.abort\(\)/.test(appJs), "cancel button aborts");
+  assert(/המקור עדיין נקרא/.test(appJs),
+    "build waits for a source still being read");
+  const appCss = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
+  assert(/\.source-progress-bar/.test(appCss), "progress bar styled");
+
   console.log("new-deck tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });

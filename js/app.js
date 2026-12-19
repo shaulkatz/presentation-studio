@@ -279,8 +279,12 @@
         if (!chip.dataset.audience) $("aiAudience").focus();
       });
     });
-    /* Source files: extracted in the browser, listed, removable. */
+    /* Source files: extracted in the browser, listed, removable.
+       Extraction runs one file at a time with a progress row and a
+       cancel button, so a heavy article never freezes the page or
+       leaves the user staring at an unresponsive modal. */
     var deckSources = [], sourceScope = "beyond";
+    var pendingSources = [], sourceQueueRunning = false;
     function renderSources() {
       var list = $("sourceList"); if (!list) return;
       list.innerHTML = "";
@@ -303,34 +307,95 @@
           deckSources.splice(i, 1); renderSources(); });
         row.appendChild(label); row.appendChild(del); list.appendChild(row);
       });
+      pendingSources.forEach(function (job) {
+        var row = document.createElement("div");
+        row.className = "source-row source-pending";
+        var main = document.createElement("div");
+        main.className = "source-pending-main";
+        var label = document.createElement("span");
+        label.textContent = "⏳ " + job.file.name + " · " +
+          (job.message || "מחכה בתור") +
+          (job.percent != null ? " · " + job.percent + "%" : "");
+        var track = document.createElement("div");
+        track.className = "source-progress";
+        track.setAttribute("role", "progressbar");
+        track.setAttribute("aria-label", "התקדמות קריאת המקור " + job.file.name);
+        if (job.percent != null)
+          track.setAttribute("aria-valuenow", String(job.percent));
+        var bar = document.createElement("div");
+        bar.className = "source-progress-bar" +
+          (job.percent == null ? " indeterminate" : "");
+        if (job.percent != null) bar.style.width = job.percent + "%";
+        track.appendChild(bar);
+        main.appendChild(label); main.appendChild(track);
+        var cancel = document.createElement("button");
+        cancel.type = "button"; cancel.className = "mini-btn";
+        cancel.textContent = "בטל";
+        cancel.title = "ביטול קריאת המקור";
+        cancel.addEventListener("click", function () {
+          if (job.running) {
+            if (job.controller) job.controller.abort();
+          } else {
+            var at = pendingSources.indexOf(job);
+            if (at >= 0) pendingSources.splice(at, 1);
+            PS.toast("קריאת המקור " + job.file.name + " בוטלה", 5000);
+            renderSources();
+          }
+        });
+        row.appendChild(main); row.appendChild(cancel);
+        list.appendChild(row);
+      });
       if ($("sourceScopeToggle"))
         $("sourceScopeToggle").classList.toggle("hidden", !deckSources.length);
     }
-    function addSourceFiles(files) {
-      Array.prototype.forEach.call(files || [], function (file) {
-        PS.extractSourceText(file).then(function (src) {
-          deckSources.push(src); renderSources();
-          var rel2 = PS.assessSourceReliability
-            ? PS.assessSourceReliability(src) : null;
-          PS.toast("המקור נוסף: " + src.name +
-            (rel2 ? " (" + rel2.label + ")" : "") +
-            (rel2 && (rel2.level === "low" || rel2.level === "unknown")
-              ? ". טענה שתישען רק עליו תסומן כלא מאומתת." : ""), 7000);
-        }).catch(function (err) { PS.toast(err.message, 8000); });
+    function processSourceQueue() {
+      if (sourceQueueRunning) return;
+      var job = pendingSources[0];
+      if (!job) return;
+      sourceQueueRunning = true;
+      job.running = true;
+      job.controller = typeof AbortController !== "undefined"
+        ? new AbortController() : null;
+      job.message = "מתחיל לקרוא";
+      renderSources();
+      PS.extractSourceText(job.file, {
+        signal: job.controller ? job.controller.signal : null,
+        onProgress: function (p) {
+          var changed = p.percent == null || job.percent == null ||
+            Math.abs(p.percent - job.percent) >= 2 ||
+            p.message !== job.message;
+          job.percent = p.percent;
+          if (p.message) job.message = p.message;
+          if (changed) renderSources();
+        }
+      }).then(function (src) {
+        deckSources.push(src);
+        var rel2 = PS.assessSourceReliability
+          ? PS.assessSourceReliability(src) : null;
+        PS.toast("המקור נוסף: " + src.name +
+          (rel2 ? " (" + rel2.label + ")" : "") +
+          (rel2 && (rel2.level === "low" || rel2.level === "unknown")
+            ? ". טענה שתישען רק עליו תסומן כלא מאומתת." : ""), 7000);
+      }).catch(function (err) {
+        if (err && (err.name === "AbortError" ||
+            err.code === "source-cancelled"))
+          PS.toast("קריאת המקור " + job.file.name + " בוטלה", 5000);
+        else PS.toast(err && err.message ? err.message : "קריאת המקור נכשלה", 8000);
+      }).then(function () {
+        var at = pendingSources.indexOf(job);
+        if (at >= 0) pendingSources.splice(at, 1);
+        sourceQueueRunning = false;
+        renderSources();
+        processSourceQueue();
       });
     }
-    if ($("sourcePickBtn")) $("sourcePickBtn").addEventListener("click", function () {
-      $("sourceFiles").click(); });
-    if ($("sourceFiles")) $("sourceFiles").addEventListener("change", function (e) {
-      addSourceFiles(e.target.files); e.target.value = ""; });
-    if ($("sourceDrop")) {
-      $("sourceDrop").addEventListener("dragover", function (e) {
-        e.preventDefault(); this.classList.add("drag-over"); });
-      $("sourceDrop").addEventListener("dragleave", function () {
-        this.classList.remove("drag-over"); });
-      $("sourceDrop").addEventListener("drop", function (e) {
-        e.preventDefault(); this.classList.remove("drag-over");
-        addSourceFiles(e.dataTransfer.files); });
+    function addSourceFiles(files) {
+      Array.prototype.forEach.call(files || [], function (file) {
+        pendingSources.push({ file: file, controller: null,
+          percent: null, message: "מחכה בתור" });
+      });
+      renderSources();
+      processSourceQueue();
     }
     function setSourceScope(scope) {
       sourceScope = scope === "only" ? "only" : "beyond";
@@ -578,6 +643,11 @@
     }
 
     function aiCreate() {
+      if (pendingSources.length) {
+        PS.toast("המקור עדיין נקרא. חכו שיסיים, או בטלו את הקריאה " +
+          "בשורת המקור, ואז בנו את המצגת.", 7000);
+        return;
+      }
       var provider = $("aiProvider").value;
       var key = $("aiApiKey").value.trim();
       var errBox = $("aiError");
