@@ -14,6 +14,8 @@
      and undo looks like it did nothing. */
   PS.invalidateScratchStage = function () { stageFrameHtml = null; };
   var thumbKey = null;
+  var thumbRefreshTimer = null, thumbRefreshSlides = {}, thumbRefreshKey = null;
+  var patchAckTimer = null, patchAckHtml = null;
   function htmlKey(html) {
     var h = 5381, str = String(html || "");
     for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
@@ -22,6 +24,109 @@
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
+
+  /* Seamless thumbnail refresh for in-place edits (arrow nudge,
+     drag, text edit, undo): rebuilding the whole rail on every
+     press made the side panel vanish and come back. Instead only
+     the affected slide's preview is refreshed, debounced until
+     the movement stops, double-buffered: the new iframe loads
+     hidden on top of the old one and swaps in only once painted,
+     so nothing flickers and the panel is never re-rendered. */
+  function currentThumbKey() {
+    return htmlKey(PS.state.deck.html) + ":" + PS.state.deck.slides.length;
+  }
+  function refreshThumbSeamless(i) {
+    var wrap = $("thumbs");
+    var thumb = wrap && wrap.children[i];
+    if (!thumb || !isHtml()) return;
+    var frame = thumb.querySelector(".thumb-frame");
+    var old = frame && frame.querySelector(".thumb-scratch-frame");
+    if (!frame || !old) return;
+    var keyAtStart = currentThumbKey();
+    var node = document.createElement("iframe");
+    node.className = "scratch-frame thumb-scratch-frame";
+    if (PS.scratchDeckBackground)
+      node.style.background = PS.scratchDeckBackground(PS.state.deck.html);
+    node.setAttribute("sandbox", "allow-scripts");
+    node.setAttribute("tabindex", "-1");
+    node.setAttribute("aria-hidden", "true");
+    node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i);
+    node.style.width = PS.W + "px";
+    node.style.height = PS.H + "px";
+    node.style.transform = old.style.transform;
+    node.style.visibility = "hidden";
+    var swapped = false;
+    node.onload = function () {
+      if (swapped || node.parentNode !== frame) return;
+      swapped = true;
+      requestAnimationFrame(function () {
+        node.style.visibility = "";
+        if (old.parentNode === frame) frame.removeChild(old);
+        if (currentThumbKey() !== keyAtStart) scheduleThumbRefresh([i]);
+      });
+    };
+    frame.appendChild(node);
+    setTimeout(function () {
+      if (!swapped && node.parentNode === frame) frame.removeChild(node);
+    }, 6000);
+  }
+  function scheduleThumbRefresh(indexes) {
+    if (!isHtml()) return;
+    /* Mark the rail current so renderThumbs only moves the ring
+       instead of rebuilding every thumbnail iframe. */
+    thumbKey = currentThumbKey();
+    thumbRefreshKey = thumbKey;
+    (indexes || []).forEach(function (i) {
+      if (typeof i === "number" && i >= 0) thumbRefreshSlides[i] = true;
+    });
+    if (thumbRefreshTimer) clearTimeout(thumbRefreshTimer);
+    thumbRefreshTimer = setTimeout(function () {
+      thumbRefreshTimer = null;
+      var slides = Object.keys(thumbRefreshSlides);
+      thumbRefreshSlides = {};
+      if (thumbRefreshKey !== currentThumbKey()) return;
+      slides.forEach(function (i) { refreshThumbSeamless(+i); });
+    }, 550);
+  }
+
+  /* Undo/redo without re-rendering the slide: the stage iframe
+     patches its live DOM toward the restored HTML (bridge in
+     scratch.js), so the element simply moves back, the side
+     panel and AI-edit box stay untouched, and nothing flickers.
+     Falls back to a full reload when patching is not possible
+     (different deck/kind, slide count changed, old bridge). */
+  PS.patchScratchStageInPlace = function (prevDeck, nextDeck) {
+    if (!prevDeck || !nextDeck || prevDeck.id !== nextDeck.id) return false;
+    if (!PS.isHtmlDeck(prevDeck) || !PS.isHtmlDeck(nextDeck)) return false;
+    if (!stageFrame || !stageFrame.contentWindow ||
+        stageFrame.parentNode !== $("stage")) return false;
+    if (prevDeck.slides.length !== nextDeck.slides.length) return false;
+    if (stageFrameHtml !== prevDeck.html) return false;
+    stageFrameHtml = nextDeck.html;
+    thumbKey = currentThumbKey();
+    /* title/notes sync in place, no panel rebuild */
+    if ($("deckTitle").value !== nextDeck.title)
+      $("deckTitle").value = nextDeck.title;
+    var s = PS.currentSlide();
+    if (s && $("notesInput").value !== (s.notes || ""))
+      $("notesInput").value = s.notes || "";
+    /* active ring only */
+    PS.renderThumbs();
+    patchAckHtml = nextDeck.html;
+    if (patchAckTimer) clearTimeout(patchAckTimer);
+    patchAckTimer = setTimeout(function () {
+      patchAckTimer = null;
+      if (patchAckHtml && PS.state.deck && PS.state.deck.html === patchAckHtml) {
+        /* bridge never answered (old iframe): reload for real */
+        patchAckHtml = null;
+        PS.invalidateScratchStage();
+        PS.renderAll();
+      }
+    }, 1200);
+    stageFrame.contentWindow.postMessage(
+      { type: "ps-patch-html", html: nextDeck.html, prevHtml: prevDeck.html }, "*");
+    return true;
+  };
 
   /* ---------- rendering ---------- */
   PS.renderAll = function () {
@@ -449,7 +554,8 @@
         "לחצו על טקסט כדי לערוך אותו במקום. לחצו על תמונה, תרשים או בלוק כדי לבחור, " +
         "גררו להזזה (קווי עזר ורודים מראים מרכז ויישור לאלמנטים אחרים, " +
         "האלמנט מתמגנט לקו בעדינות בלי להילכד, Alt תוך כדי גרירה מבטל מגנט), ידיות לשינוי גודל, " +
-        "חצים מזיזים אלמנט נבחר בצעד של 5px ו־Shift+חץ בצעד של 50px, Esc מבטל גרירה, " +
+        "חצים מזיזים אלמנט נבחר בצעד של 10px ו־Shift+חץ בצעד של 100px, " +
+        "ולחיצה ארוכה על חץ מזיזה ברצף ובחלקות כמו גרירה, Esc מבטל גרירה, " +
         "Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
         "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
@@ -1020,6 +1126,20 @@
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
     var d = e.data || {};
     if (d.type === "ps-selection") { scratchSelected = !!d.selected; return; }
+    if (d.type === "ps-patch-done") {
+      if (patchAckTimer) { clearTimeout(patchAckTimer); patchAckTimer = null; }
+      var ackHtml = patchAckHtml;
+      patchAckHtml = null;
+      if (d.ok) {
+        /* stage patched in place; refresh only changed previews,
+           seamlessly, after the movement settles */
+        scheduleThumbRefresh(d.changedSlides || []);
+      } else if (ackHtml && PS.state.deck && PS.state.deck.html === ackHtml) {
+        PS.invalidateScratchStage();
+        PS.renderAll();
+      }
+      return;
+    }
     if (d.type === "ps-history") {
       scratchSelected = false;
       if (d.redo) PS.redo(); else PS.undo();
@@ -1041,7 +1161,9 @@
       PS.pushHistory();
       PS.state.deck.html = moved;
       stageFrameHtml = moved;
-      PS.renderThumbs();
+      /* No rail rebuild per press: only this slide's preview
+         refreshes seamlessly once the movement stops. */
+      scheduleThumbRefresh([d.slideIndex || 0]);
       PS.flushAutosave();
       if (!d.nudge) PS.toast("המיקום והגודל נשמרו במצגת. Ctrl+Z לביטול");
       return;
@@ -1064,7 +1186,7 @@
     infos.forEach(function (info, i) {
       if (PS.state.deck.slides[i]) PS.state.deck.slides[i].heading = info.heading;
     });
-    PS.renderThumbs();
+    scheduleThumbRefresh([d.slideIndex || 0]);
     PS.autosave();
     PS.toast("הטקסט נשמר במצגת");
   }
@@ -1078,8 +1200,18 @@
     window.addEventListener("pointerup", onPointerUp);
     stage.addEventListener("dblclick", onDblClick);
     document.addEventListener("keydown", onKeyDown);
-    document.addEventListener("keyup", function () {
+    document.addEventListener("keyup", function (e) {
+      /* Release of a held arrow ends the glide in the stage
+         iframe and saves the whole hold once. */
+      if (isHtml() && scratchSelected && /^Arrow/.test(e.key) &&
+          stageFrame && stageFrame.contentWindow)
+        stageFrame.contentWindow.postMessage(
+          { type: "ps-nudge-end", key: e.key }, "*");
       if (onKeyDown._pushed) { onKeyDown._pushed = false; PS.renderThumbs(); }
+    });
+    window.addEventListener("blur", function () {
+      if (isHtml() && stageFrame && stageFrame.contentWindow)
+        stageFrame.contentWindow.postMessage({ type: "ps-nudge-end" }, "*");
     });
     window.addEventListener("resize", function () { PS.renderStage(); PS.renderThumbs(); });
     $("addSlideBtn").addEventListener("click", PS.addSlide);

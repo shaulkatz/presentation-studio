@@ -111,6 +111,16 @@ function geminiText(text) {
   assert.ok(editPrompt.includes("כוריאוגרפיה") &&
     editPrompt.includes("כל אנימציה שייכת לשלב"),
     "AI edit prompt carries the same choreography contract");
+  assert.ok(prompt.includes("סצנות בשכבות") &&
+    prompt.includes("scene-moon") &&
+    prompt.includes("לתמונה שטוחה אחת") &&
+    prompt.includes("שכבת רקע או אווירה בלבד") &&
+    prompt.includes("קודם רעיון סצנה אחד מתואם") &&
+    prompt.includes("אותה פלטה, אותו אור") &&
+    prompt.includes("אותה פרספקטיבה") &&
+    editPrompt.includes("סצנות בשכבות"),
+    "layered scenes: every component its own named element, " +
+    "generated image stays background only");
   assert.strictEqual(PS.normalizeBuildMode(undefined), "scratch", "default scratch");
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
@@ -641,7 +651,7 @@ function geminiText(text) {
         this.className = cls || "";
         this.attrs = attrs || {};
         this.textContent = text || "";
-        this.childNodes = text ? [{ nodeType: 3, textContent: text }] : [];
+        this.childNodes = text ? [{ nodeType: 3, textContent: text, nodeValue: text }] : [];
         this.children = [];
         this.parentElement = null;
         this.style = {};
@@ -657,11 +667,41 @@ function geminiText(text) {
           contains(c) { return self.className.split(/\s+/).includes(c); }
         };
       }
-      appendChild(el) { el.parentElement = this; this.children.push(el); return el; }
+      appendChild(el) { el.parentElement = this; this.children.push(el);
+        this.childNodes.push(el); return el; }
+      replaceChild(next, old) {
+        const ci = this.children.indexOf(old);
+        if (ci >= 0) this.children[ci] = next;
+        const ni = this.childNodes.indexOf(old);
+        if (ni >= 0) this.childNodes[ni] = next;
+        next.parentElement = this; old.parentElement = null; return old;
+      }
+      get attributes() {
+        const list = Object.entries(this.attrs).map(([name, value]) => ({ name, value }));
+        if (this.className) list.push({ name: "class", value: this.className });
+        if (this.style.cssText) list.push({ name: "style", value: this.style.cssText });
+        return list;
+      }
+      getAttribute(name) {
+        if (name === "class") return this.className || null;
+        if (name === "style") return this.style.cssText || this.attrs.style || null;
+        return name in this.attrs ? this.attrs[name] : null;
+      }
+      setAttribute(name, value) {
+        if (name === "class") { this.className = value; return; }
+        if (name === "style") { this.style.cssText = value; return; }
+        this.attrs[name] = value;
+      }
+      removeAttribute(name) { delete this.attrs[name]; }
+      hasAttribute(name) { return name in this.attrs; }
+      get innerHTML() { return this._innerHTML || ""; }
+      set innerHTML(v) { this._innerHTML = v; this.children = []; this.childNodes = []; }
       remove() {
         if (this.parentElement)
           this.parentElement.children =
             this.parentElement.children.filter((c) => c !== this);
+          this.parentElement.childNodes =
+            this.parentElement.childNodes.filter((c) => c !== this);
         this.parentElement = null;
       }
       descendants() {
@@ -725,10 +765,18 @@ function geminiText(text) {
       body, activeElement: body,
       querySelectorAll: (sel) => body.querySelectorAll(sel),
       addEventListener: (t, fn) => { (handlersD[t] = handlersD[t] || []).push(fn); },
-      createElement: (tag) => new DEl(tag)
+      createElement: (tag) => new DEl(tag),
+      importNode: (node) => node
     };
+    let fakeNowD = 100000;
+    const intervalsD = new Map();
+    let intervalSeqD = 0;
     const ctxD = {
-      console, setTimeout, clearTimeout, setInterval: () => 0,
+      console, setTimeout, clearTimeout,
+      Date: { now: () => fakeNowD },
+      setInterval: (fn, ms) => { const id = ++intervalSeqD;
+        intervalsD.set(id, { fn, ms }); return id; },
+      clearInterval: (id) => intervalsD.delete(id),
       parent: { postMessage: (d) => postedD.push(d) },
       document: docD,
       getComputedStyle: (el) => ({
@@ -831,28 +879,71 @@ function geminiText(text) {
     assert.strictEqual(img.style.animation, "none",
       "animation stays off after release so position sticks");
     assert.ok(!img.classList.contains("ps-dragging"), "freeze class removed");
-    /* arrow keys: 5px, Shift+arrow 50px, saved on keyup */
+    /* arrow keys: 10px, Shift+arrow 100px, saved once on keyup.
+       A tap is exactly one step: no glide before the delay. */
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-55px,-25px)"),
-      "arrow nudges 5px, got " + img.style.transform);
+    assert.ok(img.style.transform.includes("translate(-50px,-25px)"),
+      "arrow nudges 10px, got " + img.style.transform);
+    fireD("keyup", { target: body, key: "ArrowRight" });
     fireD("keydown", { target: body, key: "ArrowDown", shiftKey: true });
-    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
-      "Shift+arrow nudges 50px, got " + img.style.transform);
+    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
+      "Shift+arrow nudges 100px, got " + img.style.transform);
     fireD("keyup", { target: body, key: "ArrowDown" });
     const nudgePost = postedD.filter((d) => d.type === "ps-element-transform").pop();
-    assert.ok(nudgePost.nudge && nudgePost.dx === -55 && nudgePost.dy === 25,
+    assert.ok(nudgePost.nudge && nudgePost.dx === -50 && nudgePost.dy === 75,
       "nudge burst saved once");
+    /* Long press glides smoothly like dragging: after a short
+       delay the element moves every frame in small increments,
+       key-repeat events add nothing, one save on release, and
+       holding the opposite arrow for the same time returns it. */
+    const tickNudge = (ms) => {
+      const end = fakeNowD + ms;
+      while (fakeNowD < end) {
+        fakeNowD = Math.min(end, fakeNowD + 16);
+        [...intervalsD.values()].filter((i) => i.ms === 16)
+          .forEach((i) => i.fn());
+      }
+    };
+    const postsBeforeHold = postedD
+      .filter((d) => d.type === "ps-element-transform").length;
+    fireD("keydown", { target: body, key: "ArrowLeft" });
+    tickNudge(160);
+    assert.ok(img.style.transform.includes("translate(-60px,75px)"),
+      "tap step only before glide delay, got " + img.style.transform);
+    let prevX = -60, maxFrameStep = 0;
+    for (let t = 0; t < 52; t++) {
+      fireD("keydown", { target: body, key: "ArrowLeft", repeat: true });
+      tickNudge(16);
+      const m = img.style.transform.match(/translate\((-?[\d.]+)px,75px\)/);
+      maxFrameStep = Math.max(maxFrameStep, Math.abs(+m[1] - prevX));
+      prevX = +m[1];
+    }
+    assert.ok(prevX < -180, "held arrow glides far, got x=" + prevX);
+    assert.ok(maxFrameStep <= 7,
+      "glide is smooth, max frame step " + maxFrameStep + "px");
+    assert.strictEqual(postedD
+      .filter((d) => d.type === "ps-element-transform").length,
+      postsBeforeHold, "no save (and no panel render) during the hold");
+    fireD("keyup", { target: body, key: "ArrowLeft" });
+    const holdPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
+    assert.ok(holdPost.nudge && Math.abs(holdPost.dx - prevX) < 0.01,
+      "whole hold saved once on release");
+    fireD("keydown", { target: body, key: "ArrowRight" });
+    tickNudge(160 + 52 * 16);
+    fireD("keyup", { target: body, key: "ArrowRight" });
+    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
+      "opposite hold returns element, got " + img.style.transform);
     /* arrows never steal the caret while editing text */
     docD.activeElement = { isContentEditable: true, closest: () => null };
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
       "no nudge while editing text");
     docD.activeElement = body;
     /* Esc mid-drag reverts */
     fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 2 });
     fireD("pointermove", { target: img, clientX: 650, clientY: 350, altKey: true });
     fireD("keydown", { target: body, key: "Escape" });
-    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
       "Esc reverts drag, got " + img.style.transform);
     /* visible labeled undo/redo buttons + edit-bridge history
        forwarding + empty-history feedback */
@@ -950,6 +1041,22 @@ function geminiText(text) {
       fn({ data: { type: "ps-nudge", key: "ArrowRight", shift: false } }));
     assert.notStrictEqual(img.style.transform, beforeNudge,
       "ps-nudge from parent moves selected element");
+    (handlersD.message || []).forEach((fn) =>
+      fn({ data: { type: "ps-nudge-end", key: "ArrowRight" } }));
+    /* side panel never re-renders per press: transform handler
+       schedules a seamless single-thumb refresh instead */
+    const editorSrcN = fs.readFileSync(path.join(root, "js/editor.js"), "utf8");
+    const transformHandler = editorSrcN.slice(
+      editorSrcN.indexOf('"ps-element-transform"'),
+      editorSrcN.indexOf('"ps-text-edit"'));
+    assert.ok(transformHandler.includes("scheduleThumbRefresh") &&
+      !transformHandler.includes("PS.renderThumbs()"),
+      "nudge/drag save does not rebuild the thumbnail rail");
+    assert.ok(editorSrcN.includes("refreshThumbSeamless") &&
+      editorSrcN.includes("ps-nudge-end") &&
+      editorSrcN.includes("ps-patch-html") &&
+      editorSrcN.includes("patchScratchStageInPlace"),
+      "seamless thumbs, nudge release and in-place undo wired");
     /* full-slide scene wrapper is not grabbed on plain click */
     const scene = slide.appendChild(new DEl("div", "scene", {}, "",
       { left: 0, top: 0, width: 1280, height: 720 }));
@@ -971,6 +1078,76 @@ function geminiText(text) {
     const heroPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
     assert.ok(heroPost.transform.includes("matrix(1.05, 0, 0, 1.05, -500, -300)"),
       "full transform posted for saved HTML");
+    /* Undo in place: patch live DOM toward restored HTML, no
+       iframe reload. Runtime selection survives, the undone
+       transform really disappears, bridge nodes stay. */
+    {
+      const bridgeScript = body.appendChild(new DEl("script", "",
+        { "data-ps-drag-bridge": "" }, "bridge"));
+      const mkTree = (cardText, imgStyle) => {
+        const b = new DEl("body");
+        const sec = b.appendChild(new DEl("section", "slide", { "data-slide": "" }));
+        sec.appendChild(new DEl("div", "card", {}, cardText));
+        sec.appendChild(new DEl("img", "", imgStyle ? { style: imgStyle } : {}));
+        const sc = sec.appendChild(new DEl("div", "scene"));
+        sc.appendChild(new DEl("div", "", {}, "א"));
+        sc.appendChild(new DEl("div", "", {}, "ב"));
+        sc.appendChild(new DEl("div", "", {}, "ג"));
+        sec.appendChild(new DEl("img", "hero"));
+        return b;
+      };
+      const prevRoot = mkTree("כרטיס טקסט", "transform:translate(-40px,75px)");
+      const nextRoot = mkTree("כרטיס אחרי ביטול", "");
+      ctxD.DOMParser = class {
+        parseFromString(html) {
+          return { documentElement:
+            String(html).includes("PATCH-NEXT") ? nextRoot : prevRoot };
+        }
+      };
+      fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 9 });
+      fireD("pointerup", { target: img, clientX: 600, clientY: 300 });
+      assert.ok(img.classList.contains("ps-drag-selected"),
+        "image selected before undo");
+      assert.ok(img.style.transform.includes("translate(-40px,75px)"),
+        "pre-undo position, got " + img.style.transform);
+      (handlersD.message || []).forEach((fn) => fn({ data: {
+        type: "ps-patch-html", html: "PATCH-NEXT", prevHtml: "PATCH-PREV" } }));
+      const patchDone = postedD.filter((d) => d.type === "ps-patch-done").pop();
+      assert.ok(patchDone && patchDone.ok, "in-place patch accepted");
+      assert.strictEqual(JSON.stringify(patchDone.changedSlides), "[0]",
+        "changed slide reported for seamless thumb refresh");
+      assert.strictEqual(img.style.transform, "",
+        "undone transform removed in place, element moved back");
+      assert.strictEqual(card.childNodes[0].nodeValue, "כרטיס אחרי ביטול",
+        "text patched in place");
+      assert.ok(img.classList.contains("ps-drag-selected"),
+        "selection survives undo patch");
+      assert.ok(body.children.includes(bridgeScript),
+        "bridge script preserved by patch");
+      /* model path: patchable undo never calls renderAll */
+      const deckP = PS.scratchDeckFromHtml(
+        PS.finalizeScratchHtml(scratchHtml(4)), { slideCount: 4 });
+      const deckQ = PS.scratchDeckFromHtml(
+        PS.finalizeScratchHtml(scratchHtml(4).replace("שקופית 1", "אחרת")),
+        { slideCount: 4 });
+      deckQ.id = deckP.id;
+      let renderAllCalls = 0;
+      const savedRA = PS.renderAll, savedAS = PS.autosave;
+      PS.renderAll = () => { renderAllCalls++; };
+      PS.autosave = () => {};
+      PS.patchScratchStageInPlace = () => true;
+      PS.state.deck = deckP; PS.state.slideIndex = 0;
+      PS.state.history = [JSON.stringify(deckQ)]; PS.state.future = [];
+      PS.undo();
+      assert.strictEqual(renderAllCalls, 0,
+        "undo patches in place, no whole-slide re-render");
+      PS.patchScratchStageInPlace = () => false;
+      PS.redo();
+      assert.strictEqual(renderAllCalls, 1,
+        "unpatchable redo falls back to full render");
+      PS.renderAll = savedRA; PS.autosave = savedAS;
+      delete PS.patchScratchStageInPlace;
+    }
     /* prompt: single background layer */
     const promptBg = PS.buildScratchPrompt
       ? PS.buildScratchPrompt({request:"מנוע",slideCount:8}) : "";
@@ -1105,6 +1282,52 @@ function geminiText(text) {
     assert.strictEqual(PS.companionScratchBlocker(
       { capabilities: { buildHtml: true },
         codex: { found: true, loggedIn: true } }), null);
+    /* Embedded illustrations must not inflate the edit request:
+       long data URIs become short placeholders before sending to
+       Codex/Gemini and are restored byte-for-byte after. */
+    {
+      const bigUri = "data:image/png;base64," + "QUJDREVGRw==".repeat(4000);
+      const deckBig = PS.scratchDeckFromHtml(PS.finalizeScratchHtml(
+        scratchHtml(4).replace("</section>",
+          '<img src="' + bigUri + '" alt="ירח" data-ps-filled="codex">' +
+          '<div style="background-image:url(' + bigUri + ')"></div></section>')),
+        { slideCount: 4 });
+      const compact = PS.compactScratchAssets(deckBig.html);
+      assert.strictEqual(compact.assets.length, 1,
+        "duplicate data URI compacted once");
+      assert.ok(!compact.html.includes("QUJDREVGRw") &&
+        compact.html.includes("data:image/svg+xml,ps-asset-0"),
+        "placeholder replaces embedded illustration");
+      assert.strictEqual(
+        PS.restoreScratchAssets(compact.html, compact.assets), deckBig.html,
+        "restore is byte-for-byte");
+      let editPromptSeen = "";
+      context.fetch = async (url, options) => {
+        const u = String(url);
+        if (u.endsWith("/health")) return healthV3();
+        if (u.endsWith("/build-html")) {
+          editPromptSeen = JSON.parse(options.body).prompt;
+          return { ok: true, status: 200, json: async () => ({
+            ok: true, provider: "codex",
+            html: compact.html.replace("שקופית 1 על מזגן", "ירח אדום") }) };
+        }
+        throw new Error("unexpected fetch " + u);
+      };
+      const editedBig = await PS.aiEditScratchDeck({
+        deck: deckBig, instruction: "שנה את צבע הירח לאדום", slideIndex: 0,
+        planner: "codex", provider: "gemini", apiKey: "",
+        visualMode: "none", onStatus: () => {} });
+      assert.ok(!editPromptSeen.includes("QUJDREVGRw"),
+        "no base64 illustration in the Codex edit request");
+      assert.ok(editPromptSeen.includes("ps-asset-0") &&
+        editPromptSeen.length < deckBig.html.length / 2,
+        "edit request is small, prompt " + editPromptSeen.length +
+        " vs deck " + deckBig.html.length);
+      assert.ok(editedBig.html.includes(bigUri) &&
+        !editedBig.html.includes("ps-asset-0") &&
+        editedBig.html.includes("ירח אדום"),
+        "illustration restored after edit, change applied");
+    }
     console.log("✓ ניתוב עריכת AI: Codex קודם, קטן לפלאש, גדול לחזק, סיבת נפילה גלויה");
   }
 

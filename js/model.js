@@ -79,8 +79,9 @@
       return false;
     }
     PS.state.future.push(JSON.stringify(PS.state.deck));
+    var prevUndo = PS.state.deck;
     PS.state.deck = JSON.parse(PS.state.history.pop());
-    PS.afterDeckReplace();
+    PS.afterDeckReplace(prevUndo);
     if (PS.toast) PS.toast("בוטל. Ctrl+Y או כפתור שחזור מחזירים");
     return true;
   };
@@ -91,16 +92,25 @@
       return false;
     }
     PS.state.history.push(JSON.stringify(PS.state.deck));
+    var prevRedo = PS.state.deck;
     PS.state.deck = JSON.parse(PS.state.future.pop());
-    PS.afterDeckReplace();
+    PS.afterDeckReplace(prevRedo);
     if (PS.toast) PS.toast("שוחזר");
     return true;
   };
-  PS.afterDeckReplace = function () {
+  PS.afterDeckReplace = function (prevDeck) {
     var n = PS.state.deck.slides.length;
     PS.state.slideIndex = Math.min(PS.state.slideIndex, Math.max(0, n - 1));
     PS.state.selectedId = null;
     PS.refreshHistoryButtons();
+    /* From-scratch undo/redo patches the live stage DOM in place
+       when possible: the element simply moves back, no iframe
+       reload, no whole-slide re-render, no flicker. */
+    if (prevDeck && PS.patchScratchStageInPlace &&
+        PS.patchScratchStageInPlace(prevDeck, PS.state.deck)) {
+      PS.autosave();
+      return;
+    }
     if (PS.invalidateScratchStage) PS.invalidateScratchStage();
     PS.renderAll();
     PS.autosave();

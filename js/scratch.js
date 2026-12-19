@@ -50,6 +50,19 @@
     "- כיוון וגבולות: במצגת עברית RTL חץ ימני הוא תמיד אחורה וחץ שמאלי הוא תמיד קדימה, לחיצה בקצה הימני של המסך חוזרת אחורה וכל לחיצה אחרת מקדמת. אין מעבר מעגלי בשום כיוון: אחורה בשקף הראשון לא עושה כלום, וקדימה בשקף האחרון נשאר עליו, אנימציית סיום יכולה לרוץ אבל לעולם לא חוזרים לשקף הראשון ולא קופצים מהראשון לאחרון."
   ];
 
+  /* Layered scenes, shared by build/completion/edit prompts: the
+     user edits decks by hand in the studio, so every scene
+     component (moon, car, road) must be its own named element he
+     can drag, resize or replace without AI, never baked into one
+     flat picture. */
+  var LAYERED_SCENE_LINES = [
+    "איורים וסצנות בשכבות, כדי שאפשר יהיה לערוך כל רכיב בנפרד בלי AI:",
+    "- קודם רעיון סצנה אחד מתואם, ורק אז חלוקה לשכבות: חשוב קודם איך התמונה נראית כשלם, קומפוזיציה, סיפור, רגע אחד, ורק אחר כך חלק את אותה סצנה בדיוק לשכבות שלה. השכבות הן חלקים של תמונה אחת מתואמת, לא רכיבים שנבנים בנפרד ולא קשורים זה לזה: אותה פלטה, אותו אור וכיוון צל, אותה פרספקטיבה וקנה מידה, מיקומים מתואמים זה לזה ולרקע, כך שהסצנה נראית כמו איור אחד שלם גם כשהיא בנויה מאלמנטים נפרדים.",
+    "- כל סצנה נבנית מאלמנטים נפרדים בשכבות, כשזה אפשרי: ירח, רכב, כביש, עץ, בוכנה, לב, כל רכיב הוא אלמנט משלו, SVG או div, עם שם ברור ב־class או ב־data-name, למשל class=\"scene-moon\" או data-name=\"car\", במיקום ובגודל משלו. המשתמש מזיז, משנה גודל ומחליף כל רכיב בנפרד בעורך, אז אסור לאפות סצנה שלמה לתמונה שטוחה אחת כשאפשר לבנות אותה מרכיבים.",
+    "- תמונה מיוצרת (img data-illustration) נשארת שכבת רקע או אווירה בלבד, בלי הרכיבים החשובים של הסצנה בתוכה: בקש איור רקע בלי הדמות או החפץ המרכזי, ואת הרכיבים החשובים, רכב, דמות, ירח, תרשים, בנה מעליה כאלמנטים נפרדים ב־SVG או ב־divים עם שמות ברורים. אם איור חייב לכלול רכיב מרכזי, עדיין הוסף מעליו את הרכיבים הניתנים לעריכה כשהם נפרדים מהרקע.",
+    "- כל רכיב שכבה עומד בפני עצמו: מיקום מוחלט או זרימה ברורה, גודל מפורש, בלי תלות בפיקסלים של תמונה מתחתיו, ובלי לחתוך רכיב אחד לשני חצאים בשתי תמונות. תווית של רכיב יושבת בתוך האלמנט שלו או צמודה אליו, כך שהזזת הרכיב מזיזה גם את התווית."
+  ];
+
   PS.buildScratchPrompt = function (opts) {
     opts = opts || {};
     var request = String(opts.request || "").trim();
@@ -80,6 +93,7 @@
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
       CHOREOGRAPHY_LINES.join("\n"),
       "- שכבת רקע אחת בלבד לכל שקף: רקע השקופית עצמו (ה־section.slide) הוא הרקע. אסור לערום רקע על רקע: לא div רקע מלא־שקף מעל רקע צבע של השקופית, לא סצנת רקע כפולה מוסתרת מתחת לרקע אחר, ולא שכבת צבע נוספת מתחת לתמונת הרקע. אם יש תמונת או סצנת רקע, היא יושבת ישירות על השקופית והשקופית עצמה בלי רקע צבע מתחרה מתחתיה, מלבד צבע בסיס אחד זהה לגוון הסצנה למקרה של טעינה. כל שכבה ויזואלית חייבת להיות נראית ומוצדקת; שכבה מוסתרת מתחת לאחרת היא פסולת שמבלבלת עריכה.",
+      LAYERED_SCENE_LINES.join("\n"),
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
       "- אסור טקסט על תמונה, איור, SVG או אזור ויזואלי עמוס בלי הגנת קריאות. כל טקסט שיושב מעל תמונה או סצנה חייב רקע כהה או בהיר חצי־אטום מאחוריו (למשל background:rgba(0,0,0,.55) לטקסט בהיר או background:rgba(255,255,255,.85) לטקסט כהה, עם padding ו־border-radius) או צל טקסט חזק ורב־שכבתי. שורת הסבר לבנה על גג רכב כחול בהיר בלי רקע היא בדיוק מה שאסור: היא נעלמת בתוך התמונה. אם אין מקום לרקע מאחורי הטקסט, הזז את הטקסט לאזור שקט וחד־צבעי של השקף.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
@@ -94,11 +108,11 @@
       "- בלי fetch, בלי XMLHttpRequest, בלי טפסים, בלי iframe, בלי קישורים חיצוניים, בלי מאפייני onclick וכדומה: רק addEventListener.",
       visualMode === "none"
         ? "- ויזואליה: רק SVG ו־CSS שציירת בעצמך בתוך ה־HTML, עם תוויות בעברית על החלקים. בלי תגיות img."
-        : "- ויזואליה: צייר תרשימים ב־SVG בתוך ה־HTML עם תוויות בעברית על החלקים. בנוסף, במקומות שבהם איור מצויר באמת עוזר, שים <img data-illustration=\"תיאור סצנה ספציפית אחת באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src: המערכת תיצור את האיור ותשבץ אותו. לכל היותר איור אחד לשקף, ולא בכל שקף.",
+        : "- ויזואליה: צייר תרשימים ב־SVG בתוך ה־HTML עם תוויות בעברית על החלקים. בנוסף, במקומות שבהם איור מצויר באמת עוזר, שים <img data-illustration=\"תיאור רקע או אווירה בלבד באנגלית, בלי הדמות או החפץ המרכזי ובלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src: המערכת תיצור את האיור ותשבץ אותו כרקע, והרכיבים החשובים מעליו כאלמנטים נפרדים עם שמות ברורים. לכל היותר איור אחד לשקף, ולא בכל שקף.",
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, כל סצנה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים ולא מתמונה שטוחה אחת, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -1379,7 +1393,10 @@
      holds a little past the capture point so it is felt, then
      releases gradually with no jump and no trap (Alt disables
      the magnet), and the selected element nudges with arrow keys
-     (5px, Shift+arrow 50px). */
+     (10px, Shift+arrow 100px; holding an arrow glides smoothly
+     after a short delay, like dragging, and saves once on
+     release). Undo/redo patches the live DOM in place instead
+     of reloading the iframe, so the element simply moves back. */
   var DRAG_STYLE = "<style data-ps-drag-style>" +
     ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important;touch-action:none!important}" +
     ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
@@ -1392,6 +1409,8 @@
   var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
     "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
     "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null,nudgeBase='',nudgeDx=0,nudgeDy=0;" +
+    "var nudgeHeld={},nudgeShift=false,nudgeLoop=null,nudgeHoldStart=0,nudgeLastTick=0;" +
+    "var nudgeRect=null,nudgeStartDx=0,nudgeStartDy=0;" +
     "var SNAP=12,SNAP_PULL=22,SNAP_HOLD=17,SNAP_RELEASE=30;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
@@ -1529,10 +1548,17 @@
     "path:addr.path,tag:addr.tag,occurrence:addr.occurrence,dx:t.x,dy:t.y," +
     "width:el.style.width||'',height:el.style.height||''," +
     "freeze:freezeAddrs(freeze,el),transform:el.style.transform||'',nudge:!!nudge},'*');}catch(e){}}" +
+    "function stopNudgeLoop(){if(nudgeLoop){clearInterval(nudgeLoop);nudgeLoop=null;}" +
+    "nudgeHeld={};}" +
     "function flushNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
+    "stopNudgeLoop();" +
     "if(!nudgeEl)return;var el=nudgeEl,chain=nudgeChain,freeze=nudgeFreeze;" +
-    "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];" +
+    "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;" +
     "unfreeze(chain,freeze);post(el,freeze,true);placeHandles();}" +
+    "function cancelNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
+    "stopNudgeLoop();" +
+    "if(nudgeEl)unfreeze(nudgeChain,nudgeFreeze);" +
+    "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;}" +
     "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
     "try{parent.postMessage({type:'ps-selection',selected:!!el},'*');}catch(e){}" +
     "if(selected)selected.classList.remove('ps-drag-selected');" +
@@ -1698,20 +1724,164 @@
     "if(selected&&(e.target===selected||selected.contains(e.target)||" +
     "(e.target.classList&&e.target.classList.contains('ps-drag-handle'))))" +
     "{e.preventDefault();e.stopPropagation();}},true);" +
-    "function nudgeSelected(key,shift){var dirs={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
-    "var d=dirs[key];if(!d||!selected||drag)return false;" +
-    "if(nudgeEl!==selected){flushNudge();var f=freezeChain(selected);" +
+    "var NUDGE_DIRS={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
+    "function ensureNudge(){if(nudgeEl===selected)return true;" +
+    "flushNudge();var f=freezeChain(selected);" +
     "nudgeEl=selected;nudgeChain=f.chain;nudgeFreeze=f.freeze;" +
     "var bp=baseParts(computedTransform(selected),parseTranslate(selected));" +
-    "nudgeBase=bp.base;nudgeDx=bp.x;nudgeDy=bp.y;}" +
-    "var step=shift?50:5;nudgeDx+=d[0]*step;nudgeDy+=d[1]*step;" +
-    "setTranslate(selected,nudgeDx,nudgeDy,nudgeBase);" +
-    "hideGuides();placeHandles();" +
-    "if(nudgeTimer)clearTimeout(nudgeTimer);" +
-    "nudgeTimer=setTimeout(flushNudge,450);return true;}" +
+    "nudgeBase=bp.base;nudgeDx=bp.x;nudgeDy=bp.y;" +
+    "nudgeStartDx=nudgeDx;nudgeStartDy=nudgeDy;" +
+    "nudgeRect=selected.getBoundingClientRect();hideGuides();return true;}" +
+    "function applyNudgeVisual(){setTranslate(selected,nudgeDx,nudgeDy,nudgeBase);" +
+    "/* Handles from cached geometry: no layout read per frame," +
+    "   so a held arrow glides instead of stuttering. */" +
+    "if(nudgeRect){var ox=nudgeDx-nudgeStartDx,oy=nudgeDy-nudgeStartDy;" +
+    "placeHandles({left:nudgeRect.left+ox,top:nudgeRect.top+oy," +
+    "right:nudgeRect.right+ox,bottom:nudgeRect.bottom+oy," +
+    "width:nudgeRect.width,height:nudgeRect.height});}" +
+    "else placeHandles();}" +
+    "function armNudgeSafety(){if(nudgeTimer)clearTimeout(nudgeTimer);" +
+    "nudgeTimer=setTimeout(flushNudge,900);}" +
+    "function nudgeTick(){if(!selected||!nudgeEl){stopNudgeLoop();return;}" +
+    "var now=Date.now(),dt=Math.min(50,now-nudgeLastTick);nudgeLastTick=now;" +
+    "var heldMs=now-nudgeHoldStart;" +
+    "/* Short delay first, so a tap is exactly one 10/100px step" +
+    "   and only a real hold starts gliding, ramping up gently. */" +
+    "if(heldMs<210||dt<=0)return;" +
+    "var vx=0,vy=0;for(var k in nudgeHeld){vx+=NUDGE_DIRS[k][0];vy+=NUDGE_DIRS[k][1];}" +
+    "if(!vx&&!vy)return;" +
+    "var len=Math.sqrt(vx*vx+vy*vy);" +
+    "var ramp=Math.min(1,(heldMs-210)/320);ramp=ramp*ramp*(3-2*ramp);" +
+    "var speed=(nudgeShift?2100:400)*ramp;" +
+    "nudgeDx+=vx/len*speed*dt/1000;nudgeDy+=vy/len*speed*dt/1000;" +
+    "applyNudgeVisual();}" +
+    "function startNudgeHold(key,shift){if(!NUDGE_DIRS[key]||!selected||drag)return false;" +
+    "ensureNudge();nudgeShift=!!shift;armNudgeSafety();" +
+    "if(nudgeHeld[key])return true; /* key repeat: loop drives it */" +
+    "var first=!Object.keys(nudgeHeld).length;" +
+    "nudgeHeld[key]=true;" +
+    "var step=shift?100:10;" +
+    "nudgeDx+=NUDGE_DIRS[key][0]*step;nudgeDy+=NUDGE_DIRS[key][1]*step;" +
+    "applyNudgeVisual();" +
+    "if(first){nudgeHoldStart=Date.now();nudgeLastTick=nudgeHoldStart;" +
+    "if(!nudgeLoop)nudgeLoop=setInterval(nudgeTick,16);}" +
+    "return true;}" +
+    "function endNudgeHold(key){if(key)delete nudgeHeld[key];else nudgeHeld={};" +
+    "if(!Object.keys(nudgeHeld).length)flushNudge();}" +
+    "/* Undo/redo in place: patch the live DOM toward the restored" +
+    "   HTML instead of reloading the iframe (which re-rendered" +
+    "   the whole slide with a flicker). Three trees are compared:" +
+    "   live DOM, previous saved HTML, restored saved HTML. Runtime" +
+    "   state the deck/bridge added (active slide, revealed steps," +
+    "   selection outline) is preserved; only what actually" +
+    "   changed between the two saved versions is applied, so an" +
+    "   undone drag simply moves the element back. Structural" +
+    "   changes replace only that subtree; script changes or a" +
+    "   slide-count change report failure and the parent reloads. */" +
+    "function isBridgeNode(n){if(!n||n.nodeType!==1)return false;" +
+    "if(n.hasAttribute&&(n.hasAttribute('data-ps-drag-bridge')||" +
+    "n.hasAttribute('data-ps-edit-bridge')||n.hasAttribute('data-ps-drag-style')||" +
+    "n.hasAttribute('data-ps-edit-style')))return true;" +
+    "return !!(n.classList&&(n.classList.contains('ps-drag-handle')||" +
+    "n.classList.contains('ps-drag-guide')||" +
+    "n.classList.contains('ps-drag-center-marker')));}" +
+    "function visChildren(n){return [].slice.call(n.childNodes||[])" +
+    ".filter(function(c){return !isBridgeNode(c);});}" +
+    "function attrMap(n){var m={};[].slice.call(n.attributes||[])" +
+    ".forEach(function(a){m[a.name]=a.value;});" +
+    "if(n.className&&!('class' in m))m.class=n.className;" +
+    "return m;}" +
+    "function styleProps(css){var m={};" +
+    "String(css||'').split(';').forEach(function(part){" +
+    "var i=part.indexOf(':');if(i<1)return;" +
+    "m[part.slice(0,i).trim().toLowerCase()]=part.slice(i+1).trim();});return m;}" +
+    "function liveStyleCss(el){if(el.style&&el.style.cssText)return el.style.cssText;" +
+    "var parts=[];if(el.style&&el.style.transform)" +
+    "parts.push('transform:'+el.style.transform);" +
+    "if(el.style&&el.style.width)parts.push('width:'+el.style.width);" +
+    "if(el.style&&el.style.height)parts.push('height:'+el.style.height);" +
+    "if(el.style&&el.style.animation)parts.push('animation:'+el.style.animation);" +
+    "return parts.join(';');}" +
+    "function syncAttrsPatch(live,prev,next){" +
+    "var pa=attrMap(prev),na=attrMap(next),la=attrMap(live);" +
+    "var names={};[pa,na,la].forEach(function(m){" +
+    "for(var k in m)names[k]=true;});" +
+    "for(var name in names){if(name==='class'||name==='style')continue;" +
+    "if(name in na){if(live.getAttribute(name)!==na[name])" +
+    "live.setAttribute(name,na[name]);}" +
+    "else if(name in pa&&live.getAttribute(name)!=null)" +
+    "live.removeAttribute(name);}" +
+    "/* class: restored classes plus runtime-only extras" +
+    "   (visible/active/selection), minus classes the undo removed */" +
+    "var prevCls=(pa.class||'').split(/\\s+/).filter(Boolean);" +
+    "var nextCls=(na.class||'').split(/\\s+/).filter(Boolean);" +
+    "var liveCls=String(live.className||'').split(/\\s+/).filter(Boolean);" +
+    "var cls=nextCls.slice();" +
+    "liveCls.forEach(function(c){if(prevCls.indexOf(c)<0&&cls.indexOf(c)<0)cls.push(c);});" +
+    "var clsStr=cls.join(' ');" +
+    "if(live.className!==clsStr)live.className=clsStr;" +
+    "/* style: restored declarations plus runtime-only extras;" +
+    "   a transform/width the undo removed really disappears */" +
+    "var pp=styleProps(pa.style),np=styleProps(na.style)," +
+    "lp=styleProps(liveStyleCss(live)),out={};" +
+    "for(var p in np)out[p]=np[p];" +
+    "for(var q in lp)if(!(q in pp)&&!(q in out))out[q]=lp[q];" +
+    "var css=Object.keys(out).map(function(k){return k+':'+out[k];}).join(';');" +
+    "if(liveStyleCss(live)!==css){live.style.cssText=css;" +
+    "live.style.transform=out.transform||'';" +
+    "if(out.width)live.style.width=out.width;" +
+    "if(out.height)live.style.height=out.height;}}" +
+    "function serializePatch(n){if(n.nodeType===3)return '#'+n.nodeValue;" +
+    "if(n.nodeType!==1)return '';" +
+    "return n.tagName+'|'+(n.className||'')+'|'+liveStyleCss(n)+'|'+attrMap(n).src+'|'" +
+    "+visChildren(n).map(serializePatch).join(',');}" +
+    "function patchNode(live,prev,next){" +
+    "if(live.nodeType!==prev.nodeType||live.nodeType!==next.nodeType)return false;" +
+    "if(live.nodeType===3){if(live.nodeValue!==next.nodeValue)" +
+    "live.nodeValue=next.nodeValue;return true;}" +
+    "if(live.nodeType!==1)return true;" +
+    "if(live.tagName!==prev.tagName||live.tagName!==next.tagName)return false;" +
+    "syncAttrsPatch(live,prev,next);" +
+    "var lc=visChildren(live),pc=visChildren(prev),nc=visChildren(next);" +
+    "if(pc.length!==nc.length||lc.length!==pc.length){" +
+    "if(serializePatch(prev)!==serializePatch(next))" +
+    "live.innerHTML=next.innerHTML;return true;}" +
+    "for(var i=0;i<nc.length;i++){" +
+    "if(!patchNode(lc[i],pc[i],nc[i])){" +
+    "var imp=document.importNode?document.importNode(nc[i],true):nc[i];" +
+    "live.replaceChild(imp,lc[i]);}}" +
+    "return true;}" +
+    "function scriptTexts(root){return [].slice.call(" +
+    "root.querySelectorAll?root.querySelectorAll('script'):[])" +
+    ".filter(function(s){return !isBridgeNode(s);})" +
+    ".map(function(s){return s.textContent||'';}).join('\\n');}" +
+    "function patchDeckHtml(html,prevHtml){var ok=false,changed=[];" +
+    "try{cancelNudge();" +
+    "var parser=new DOMParser();" +
+    "var prevDoc=parser.parseFromString(String(prevHtml||''),'text/html');" +
+    "var nextDoc=parser.parseFromString(String(html||''),'text/html');" +
+    "var liveRoot=document.documentElement||document.body;" +
+    "var prevRoot=prevDoc.documentElement||prevDoc.body;" +
+    "var nextRoot=nextDoc.documentElement||nextDoc.body;" +
+    "var prevSlides=prevRoot.querySelectorAll('section.slide,[data-slide]').length;" +
+    "var nextSlides=nextRoot.querySelectorAll('section.slide,[data-slide]').length;" +
+    "if(prevSlides===nextSlides&&prevSlides===slides().length&&" +
+    "scriptTexts(prevRoot)===scriptTexts(nextRoot)){" +
+    "var before=slides().map(serializePatch);" +
+    "ok=patchNode(liveRoot,prevRoot,nextRoot);" +
+    "if(ok){var after=slides().map(serializePatch);" +
+    "after.forEach(function(s,i){if(s!==before[i])changed.push(i);});" +
+    "if(selected&&document.body&&!document.body.contains(selected))select(null);" +
+    "else if(selected)placeHandles();}}}" +
+    "catch(err){ok=false;}" +
+    "try{parent.postMessage({type:'ps-patch-done',ok:ok,changedSlides:changed},'*');}" +
+    "catch(e){}}" +
     "window.addEventListener('message',function(e){var d=e.data||{};" +
-    "if(d.type==='ps-nudge')nudgeSelected(d.key,!!d.shift);" +
-    "else if(d.type==='ps-goto')select(null);});" +
+    "if(d.type==='ps-nudge')startNudgeHold(d.key,!!d.shift);" +
+    "else if(d.type==='ps-nudge-end')endNudgeHold(d.key||null);" +
+    "else if(d.type==='ps-patch-html')patchDeckHtml(d.html,d.prevHtml);" +
+    "else if(d.type==='ps-goto'){flushNudge();select(null);}});" +
+    "window.addEventListener('blur',function(){endNudgeHold(null);});" +
     "document.addEventListener('keydown',function(e){" +
     "/* Focus lives inside this iframe after clicking an element," +
     "   so the parent editor never sees Ctrl+Z / Ctrl+Y. Forward" +
@@ -1732,9 +1902,14 @@
     "redo:hk==='y'||!!e.shiftKey},'*');}catch(err){}return;}}" +
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
     "else if(selected)select(null);return;}" +
-    "/* Arrow keys nudge the selected element: 5px, Shift+arrow 50px (ten presses)." +
-    "   Physical direction (right arrow moves right) even in RTL." +
-    "   Never while editing text, where arrows move the caret. */" +
+    "/* Arrow keys nudge the selected element: 10px per press," +
+    "   Shift+arrow 100px (ten presses). Holding the arrow glides" +
+    "   smoothly after a short delay, like dragging; key-repeat" +
+    "   events are ignored, the glide loop drives the movement," +
+    "   and the whole hold saves once on release. Physical" +
+    "   direction (right arrow moves right) even in RTL. Never" +
+    "   while editing text, where arrows move the caret. */" +
+    "if(e.key==='Shift'){nudgeShift=true;return;}" +
     "if(!selected||drag)return;" +
     "if(e.ctrlKey||e.metaKey||e.altKey)return;" +
     "if(!/^Arrow/.test(e.key))return;" +
@@ -1742,9 +1917,10 @@
     "if(ae&&(ae.isContentEditable||(ae.closest&&ae.closest('[contenteditable]'))))return;" +
     "if(e.target&&e.target.closest&&e.target.closest('[contenteditable]'))return;" +
     "e.preventDefault();e.stopPropagation();" +
-    "nudgeSelected(e.key,!!e.shiftKey);},true);" +
+    "startNudgeHold(e.key,!!e.shiftKey);},true);" +
     "document.addEventListener('keyup',function(e){" +
-    "if(nudgeEl&&/^Arrow/.test(e.key))flushNudge();},true);" +
+    "if(e.key==='Shift')nudgeShift=false;" +
+    "if(/^Arrow/.test(e.key))endNudgeHold(e.key);},true);" +
     "window.addEventListener('resize',function(){placeHandles();});" +
     "setInterval(function(){if(selected&&!drag&&!nudgeEl)placeHandles();},800);" +
     "})();<\/script>";
@@ -2426,6 +2602,7 @@
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
           "ואסור טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו.",
         CHOREOGRAPHY_LINES.join("\n"),
+        LAYERED_SCENE_LINES.join("\n"),
         "החזר אך ורק את " + missing + " תגיות ה־section, בלי מסמך HTML, " +
           "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
           "בלי הסברים ובלי גדרות Markdown."
@@ -2600,6 +2777,41 @@
      count, and must leave design/content it was not asked to
      change untouched. The studio validates count + safety before
      accepting, and a cancelled edit never replaces the deck. */
+  /* Embedded illustrations are data URIs of hundreds of KB each;
+     sending them inside an AI-edit prompt made the request too
+     long for local Codex and huge for Gemini. Before the edit,
+     every long data URI is swapped for a short placeholder
+     (data:image/svg+xml,ps-asset-N, which sanitize keeps as a
+     filled image); after the edit the originals are restored
+     byte-for-byte. The model only ever sees placeholders. */
+  PS.compactScratchAssets = function (html) {
+    var src = String(html || "");
+    var salt = 0;
+    while (src.indexOf("ps-asset-" + (salt ? salt + "-" : "") + "0") >= 0) salt++;
+    var prefix = "ps-asset-" + (salt ? salt + "-" : "");
+    var assets = [];
+    var byValue = {};
+    var out = src.replace(/data:[^\s"')]+/g, function (uri) {
+      if (uri.length < 256) return uri;
+      if (byValue[uri]) return byValue[uri];
+      var token = "data:image/svg+xml," + prefix + assets.length;
+      byValue[uri] = token;
+      assets.push({ token: token, value: uri });
+      return token;
+    });
+    return { html: out, assets: assets,
+      savedBytes: src.length - out.length };
+  };
+  PS.restoreScratchAssets = function (html, assets) {
+    var out = String(html || "");
+    (assets || []).forEach(function (a) {
+      out = out.split(a.token).join(a.value);
+      /* a model may percent-encode the comma in the placeholder */
+      out = out.split(a.token.replace(",", "%2C")).join(a.value);
+    });
+    return out;
+  };
+
   PS.buildScratchEditPrompt = function (deck, instruction, slideIndex) {
     var count = PS.countScratchSlides(deck.html);
     var headings = PS.scratchSlideInfo(deck.html).map(function (s, i) {
@@ -2622,7 +2834,8 @@
       "- שמור על החוזה הטכני: section.slide עם data-slide, שלבי class=\"step\" data-step, הערות aside.notes, window.__PS_GOTO__, postMessage ps-slide, בלי קבצים חיצוניים חוץ מ־Google Fonts, בלי fetch/iframe/טפסים/onclick.",
       "- שמור על הכוריאוגרפיה, ואם השינוי נוגע בתנועה או בחשיפה, יישר אותה לפי הכללים האלה בלי לשנות תוכן שלא התבקש:",
       CHOREOGRAPHY_LINES.join("\n"),
-      "- תמונות קיימות (data-ps-filled או src של data:image) נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
+      LAYERED_SCENE_LINES.join("\n"),
+      "- תמונות קיימות נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. שימו לב: איורים מוטמעים הוחלפו במצייני מקום קצרים מהצורה data:image/svg+xml,ps-asset-N כדי שהבקשה תהיה קטנה; כל מציין כזה הוא תמונה אמיתית במצגת, שמרו את ה־src שלו בדיוק כפי שהוא, אל תשנו, אל תמחקו ואל תמציאו מציינים חדשים, והמערכת תחזיר את התמונה המקורית אחרי העריכה. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
       "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
@@ -2782,8 +2995,15 @@
         return PS.sanitizeScratchHtml(html).html;
       });
     }
+    var compact = PS.compactScratchAssets(deck.html);
+    if (compact.assets.length)
+      onStatus(compact.assets.length + " איורים מוטמעים הוחלפו במצייני מקום " +
+        "קצרים לפני השליחה (הבקשה קטנה ב־" +
+        Math.round(compact.savedBytes / 1024) + "KB) וישוחזרו אחרי העריכה…");
     return chooseProvider().then(function () {
-      var prompt = PS.buildScratchEditPrompt(deck, instruction, opts.slideIndex);
+      var prompt = PS.buildScratchEditPrompt(
+        Object.assign({}, deck, { html: compact.html }),
+        instruction, opts.slideIndex);
       return generate(prompt, plannerLabel === "Codex מקומי"
         ? "Codex מקומי מיישם את השינוי על המצגת הקיימת…"
         : plannerLabel + " מיישם את השינוי על המצגת הקיימת…");
@@ -2811,6 +3031,9 @@
       if (cancelled()) throw cancelError();
       var fillOpts = Object.assign({}, opts, {
         companionAvailable: companionAvailable });
+      /* placeholders back to the original embedded illustrations,
+         byte-for-byte, then the filled-illustration guard */
+      html = PS.restoreScratchAssets(html, compact.assets);
       /* illustrations already filled in the original deck are
          restored if the model emptied them, never regenerated */
       html = PS.restoreFilledIllustrations(deck.html, html);
