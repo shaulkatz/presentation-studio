@@ -63,6 +63,6 @@ assert.ok(app.includes("selectedAiModel()"));
 assert.ok(!app.includes('$("aiModel")'));
 const ai = fs.readFileSync(path.join(root, "js/ai.js"), "utf8");
 assert.ok(ai.includes('model === "gemini-4-hydrogen"'));
-assert.ok(ai.includes('callGeminiOnce(key, "gemini-3.8-flash", prompt)'));
+assert.ok(ai.includes('run("gemini-3.8-flash", prompt, compactPrompt)'));
 
 console.log("model-select tests passed");

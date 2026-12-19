@@ -52,75 +52,113 @@
     } catch (e) { /* storage unavailable */ }
   };
 
-  function buildPrompt(request, slideCount) {
-    var contentCount = Math.max(1, slideCount - 2);
-    return [
-      "אתה בונה מתווה למצגת מקצועית. בקשת המשתמש: \"" + request + "\"",
-      "בנה בדיוק " + contentCount + " שקפי תוכן (בנוסף לשקף שער ושקף סיום שיתווספו אוטומטית),",
-      "כך שבסך הכול יהיו " + slideCount + " שקופיות.",
-      "כתוב בשפת הבקשה (אם הבקשה בעברית, הכול בעברית). תוכן מדויק, נגיש, עם דוגמאות קונקרטיות.",
-      PS.styleGuidePrompt(),
-      "גוון את סוגי השקפים: רובם \"bullets\", אחד או שניים \"section\" לפתיחת פרק,",
-      "אפשר \"stat\" למספר/נוסחה בולטים, \"quote\" לציטוט, \"twoCol\" להשוואה בין שני צדדים,",
-      "ו\"chart\" כשיש נתונים מספריים להשוואה (עם chartType: bar/line/pie ונתונים אמיתיים מהתוכן).",
-      "תכנון ויזואלי חובה לכל שקף תוכן: החזר visualPlan שמסביר את הרעיון בעצמו, לא תמונה יפה ליד טקסט. בחר type לפי ההקשר:",
-      "layered-build כשיש מבנה שנבנה מחלקים (מנוע, תא, בניין, מערכת): 3-4 שלבים, כל שלב מוסיף רכיב אחד על הקודמים, כמו בנייה שכבה על שכבה.",
-      "annotated-diagram כשצריך להכיר חלקים של דבר אחד: איור אחד, ותוויות לחלקים שנחשפות אחת אחת.",
-      "exploded-view כשפירוק החלקים והסדר ביניהם הוא הסיפור.",
-      "process-flow כשיש תהליך או מחזור עם שלבים בזמן. comparison להשוואה לפני/אחרי או שני מצבים. data-story כשמספרים הם הסיפור. hero-image רק כשרגש או אווירה הם הנקודה, לא כברירת מחדל.",
-      "לפחות שליש מהשקפים יהיו layered-build, exploded-view או process-flow כשהנושא מאפשר. אל תבחר hero-image לשני שקפים סמוכים.",
-      "מבנה visualPlan: {\"type\":\"...\",\"baseScene\":\"תיאור באנגלית של הקומפוזיציה המשותפת: אותו נושא, אותה זווית, אותו רקע בכל השכבות\",\"steps\":[{\"title\":\"כותרת שלב קצרה בשפת המצגת\",\"caption\":\"משפט אחד שמסביר את השלב\",\"scene\":\"באנגלית: מה בדיוק נוסף או משתנה בשלב הזה\",\"labels\":[{\"text\":\"שם החלק בשפת המצגת\",\"x\":0.5,\"y\":0.4,\"side\":\"right\"}]}]}",
-      "בכל שלב 0 עד 2 תוויות. x ו-y הם מיקום החלק בתוך האיור, בין 0 ל-1. התוויות יוצגו כטקסט אמיתי עם קו הצבעה, לכן באיור עצמו אין טקסט.",
-      "דוגמה למנוע בעירה: baseScene הוא חתך צד של צילינדר מנוע על רקע נקי. שלב 1 גוף הצילינדר והבוכנה, שלב 2 שסתומי יניקה ופליטה, שלב 3 מצת וניצוץ, שלב 4 גל ארכובה ומוט חיבור, עם תוויות בוכנה, שסתום יניקה, מצת, גל ארכובה במיקומים מתאימים.",
-      "לכל שקף תוכן כתוב גם illustrationPrompt באנגלית: תיאור סצנה ספציפית אחת לאיור חדש שייווצר במיוחד לשקף הזה, קשור ישירות לתוכן שלו. לא אייקון גנרי ולא צורה מופשטת. תאר נושא, פעולה וסביבה קונקרטיים.",
-      "החזר גם visualStyle אחד לכל המצגת: סגנון איור עקבי (למשל flat editorial illustration, muted warm palette, soft consistent shadows). כל האיורים ייווצרו באותו סגנון.",
-      "באיור אין טקסט, אותיות, מספרים או לוגו. הימנע מקלוז-אפ של ידיים ואצבעות ומפרטים שקל לעוות.",
-      "לכל שקף בלי יוצא מן הכלל החזר גם icon מהרשימה הזו: " + PS.ICON_NAMES.join(", ") + ", וגם imageQuery באנגלית (2-4 מילים, ספציפי לתוכן השקף). אלה גיבוי חובה למקרה שיצירת האיור נכשלת, כדי שאף שקף לא יישאר בלי ויזואליה. הם לא יוצגו אם האיור הצליח.",
-      "גיוון פריסות חובה: שני שקפים סמוכים לא יהיו מאותו kind. אל תבנה רצף של bullets בלבד. שלב section, stat, quote, twoCol ו-chart כשהתוכן מזמין, וגוון את מספר הנקודות משקף לשקף.",
-      "לפני שאתה מחזיר את ה-JSON, עשה ביקורת עצמית בשקט מול רשימת סימני ה-AI: כותרות תיאוריות, שלוש נקודות בכל שקף, מקפים ארוכים, סוגריים מתרגמים, חזרות, שני שקפים סמוכים מאותו סוג, סיום גנרי. תקן ורק אז החזר.",
-      "כל שקף bullets: כותרת שהיא טענה, ו-2 עד 5 נקודות באורכים מגוונים (לא בדיוק שלוש בכל שקף).",
-      "לכל שקף כתוב הערות דובר של 2-3 משפטים שמרחיבים על מה שעל השקף, באותו טון אנושי.",
-      "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
-      '{"title":"כותרת המצגת","subtitle":"כותרת משנה","slides":[',
-      '{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר"},',
-      '{"kind":"section","heading":"שם הפרק","notes":"הערות"},',
-      '{"kind":"stat","big":"42%","caption":"הסבר קצר","heading":"הקשר","notes":"הערות"},',
-      '{"kind":"quote","quote":"הציטוט","attribution":"מי אמר","notes":"הערות"},',
-      '{"kind":"twoCol","heading":"השוואה","right":["נקודה","נקודה"],"left":["נקודה","נקודה"],"notes":"הערות"}',
-      "]}"
-    ].join("\n");
+  /* Outline generation is split into small chunks. One giant request
+     for every slide (content + visualPlan + labels + notes) was the
+     root cause of builds hanging: under load the strong model 503s,
+     and the single fallback attempt then had to produce the whole
+     deck inside one timeout. Each chunk asks for at most
+     OUTLINE_CHUNK_SIZE content slides, so every request stays light
+     enough to finish, and progress can be reported per chunk. */
+  var OUTLINE_CHUNK_SIZE = 6;
+  var OUTLINE_TIMEOUT_MS = 120000;
+  PS.OUTLINE_CHUNK_SIZE = OUTLINE_CHUNK_SIZE;
+  PS.OUTLINE_TIMEOUT_MS = OUTLINE_TIMEOUT_MS;
+
+  function outlineChunks(contentCount) {
+    var chunkCount = Math.max(1, Math.ceil(contentCount / OUTLINE_CHUNK_SIZE));
+    var base = Math.floor(contentCount / chunkCount);
+    var extra = contentCount % chunkCount;
+    var chunks = [], startAt = 0;
+    for (var i = 0; i < chunkCount; i++) {
+      var count = base + (i < extra ? 1 : 0);
+      chunks.push({ index: i, total: chunkCount, start: startAt, count: count });
+      startAt += count;
+    }
+    return chunks;
   }
+  PS.outlineChunks = outlineChunks;
 
   function slideHeading(item) {
     if (!item) return "";
     return String(item.heading || item.quote || item.big || item.caption || "").trim();
   }
 
-  /* One follow-up call when the model returned too few content slides:
-     ask for exactly the missing ones, continuing the same outline. */
-  function buildContinuationPrompt(request, data, missing) {
-    var existing = (data.slides || []).map(function (item, i) {
+  var SHORT_STYLE = [
+    "סגנון: כותרת שקף היא טענה, לא תיאור גנרי. כמעט בלי מקף ארוך, בלי אימוג'י, בלי Markdown,",
+    "בלי שלוש נקודות בכל שקף ובלי חשיבות ריקה. דוגמאות קונקרטיות, אורכי נקודות מגוונים,",
+    "שני שקפים סמוכים לא מאותו kind."
+  ].join("\n");
+
+  /* compact=true is the recovery prompt used after a timeout: same
+     slides, far less output per slide (short notes, visualPlan
+     without labels), so the retry can actually finish in time. */
+  function buildChunkPrompt(request, slideCount, chunk, data, visualMode, compact) {
+    var contentCount = Math.max(1, slideCount - 2);
+    var first = chunk.index === 0;
+    var existing = ((data && data.slides) || []).map(function (item, i) {
       return (i + 1) + ". " + (slideHeading(item) || "(ללא כותרת)");
     }).join("\n");
-    return [
-      "אתה ממשיך מתווה מצגת קיים. בקשת המשתמש המקורית: \"" + request + "\"",
-      "כותרת המצגת: \"" + String(data.title || "") + "\"",
-      "השקפים שכבר נבנו:\n" + existing,
-      "חסרים בדיוק " + missing + " שקפי תוכן נוספים כדי להשלים את המצגת.",
-      "בנה בדיוק " + missing + " שקפים חדשים שממשיכים את המתווה באופן טבעי ומעמיקים אותו.",
-      "אל תחזור על כותרות או נקודות מהשקפים הקיימים, ואל תכתוב שקף סיכום או תודה.",
-      "כתוב באותה שפה ובאותו טון כמו השקפים הקיימים. תוכן מדויק, עם דוגמאות קונקרטיות.",
-      PS.styleGuidePrompt(),
-      "גוון סוגים כמו במתווה המקורי: bullets, section, stat, quote, twoCol, chart כשמתאים.",
-      "לכל שקף החזר visualPlan כמו במתווה המקורי: type לפי ההקשר (layered-build למבנה שנבנה שכבה על שכבה, annotated-diagram לתוויות חלקים, exploded-view לפירוק, process-flow לתהליך, comparison להשוואה, data-story לנתונים, hero-image רק לאווירה), baseScene באנגלית לקומפוזיציה משותפת, ו-steps עם title, caption, scene באנגלית לכל שכבה, ו-labels עם text, x, y בין 0 ל-1 ו-side.",
-      "לכל שקף כתוב גם illustrationPrompt באנגלית: סצנה ספציפית אחת לאיור חדש, קשורה ישירות לתוכן השקף, בלי טקסט באיור ובלי קלוז-אפ של ידיים.",
-      "לכל שקף החזר גם icon מהרשימה: " + PS.ICON_NAMES.join(", ") + ", וגם imageQuery ספציפי באנגלית, כגיבוי חובה אם יצירת האיור נכשלת.",
-      "אל תיצור שני שקפים סמוכים מאותו kind, וגוון את מספר הנקודות. לפני הפלט בדוק בשקט מול סימני ה-AI ותקן.",
-      "לכל שקף הערות דובר של 2-3 משפטים.",
+    var lines = [
+      "אתה בונה מתווה למצגת מקצועית. בקשת המשתמש: \"" + request + "\"",
+      "המצגת כולה: " + slideCount + " שקופיות, מהן " + contentCount +
+        " שקפי תוכן (שער וסיום מתווספים אוטומטית).",
+      "עכשיו בנה רק את חלק " + (chunk.index + 1) + " מתוך " + chunk.total +
+        ": בדיוק " + chunk.count + " שקפי תוכן, שהם שקפי התוכן " +
+        (chunk.start + 1) + " עד " + (chunk.start + chunk.count) + " במתווה.",
+      "כתוב בשפת הבקשה (אם הבקשה בעברית, הכול בעברית). תוכן מדויק, נגיש, עם דוגמאות קונקרטיות."
+    ];
+    if (!first) {
+      lines.push("כותרת המצגת: \"" + String((data && data.title) || "") + "\"");
+      if (existing) lines.push("השקפים שכבר נבנו, אל תחזור עליהם:\n" + existing);
+      lines.push("המשך את המתווה באופן טבעי מהנקודה הזו. אל תכתוב שקף סיכום או תודה" +
+        (chunk.index === chunk.total - 1 ? ", אבל כן סגור את הקו המחשבתי." : "."));
+    }
+    lines.push(first && !compact ? PS.styleGuidePrompt() : SHORT_STYLE);
+    lines.push(
+      "גוון את סוגי השקפים: רובם \"bullets\", אפשר \"section\" לפתיחת פרק, \"stat\" למספר בולט,",
+      "\"quote\" לציטוט, \"twoCol\" להשוואה, ו\"chart\" כשיש נתונים מספריים אמיתיים (chartType: bar/line/pie).",
+      "שני שקפים סמוכים לא יהיו מאותו kind. כל שקף bullets: כותרת שהיא טענה, ו-2 עד 5 נקודות באורכים מגוונים."
+    );
+    if (visualMode !== "none") {
+      if (compact) {
+        lines.push(
+          "לכל שקף החזר visualPlan קצר: {\"type\":\"layered-build|annotated-diagram|exploded-view|process-flow|comparison|data-story|hero-image\",\"baseScene\":\"composition in English, same camera and background across steps\",\"steps\":[{\"title\":\"כותרת שלב\",\"caption\":\"משפט אחד\",\"scene\":\"what is added, in English\"}]}. בחר type לפי ההקשר, 2-3 שלבים, בלי labels הפעם.",
+          "לכל שקף גם illustrationPrompt קצר באנגלית (סצנה ספציפית אחת, בלי טקסט באיור), icon אחד מהרשימה: " +
+            PS.ICON_NAMES.join(", ") + ", ו-imageQuery של 2-4 מילים באנגלית."
+        );
+      } else {
+        lines.push(
+          "תכנון ויזואלי חובה לכל שקף תוכן: החזר visualPlan שמסביר את הרעיון בעצמו, לא תמונה יפה ליד טקסט. בחר type לפי ההקשר:",
+          "layered-build כשיש מבנה שנבנה מחלקים: 3-4 שלבים, כל שלב מוסיף רכיב אחד על הקודמים. annotated-diagram להכרת חלקים של דבר אחד עם תוויות. exploded-view כשפירוק החלקים הוא הסיפור. process-flow לתהליך בזמן. comparison להשוואה. data-story כשמספרים הם הסיפור. hero-image רק כשרגש או אווירה הם הנקודה.",
+          "מבנה visualPlan: {\"type\":\"...\",\"baseScene\":\"תיאור באנגלית של הקומפוזיציה המשותפת: אותו נושא, אותה זווית, אותו רקע בכל השכבות\",\"steps\":[{\"title\":\"כותרת שלב קצרה בשפת המצגת\",\"caption\":\"משפט אחד שמסביר את השלב\",\"scene\":\"באנגלית: מה בדיוק נוסף או משתנה בשלב הזה\",\"labels\":[{\"text\":\"שם החלק בשפת המצגת\",\"x\":0.5,\"y\":0.4,\"side\":\"right\"}]}]}",
+          "בכל שלב 0 עד 2 תוויות, x ו-y בין 0 ל-1. התוויות יוצגו כטקסט אמיתי עם קו הצבעה, לכן באיור עצמו אין טקסט, אותיות, מספרים או לוגו. הימנע מקלוז-אפ של ידיים.",
+          "לכל שקף גם illustrationPrompt באנגלית: סצנה ספציפית אחת לאיור חדש שקשור ישירות לתוכן, לא אייקון גנרי ולא צורה מופשטת.",
+          "לכל שקף בלי יוצא מן הכלל החזר גם icon מהרשימה: " + PS.ICON_NAMES.join(", ") +
+            ", וגם imageQuery ספציפי באנגלית (2-4 מילים), כגיבוי חובה אם יצירת האיור נכשלת."
+        );
+      }
+      if (first) lines.push("החזר גם visualStyle אחד לכל המצגת: סגנון איור עקבי באנגלית (למשל flat editorial illustration, muted warm palette, soft consistent shadows).");
+    }
+    lines.push(compact
+      ? "לכל שקף הערות דובר של משפט אחד או שניים."
+      : "לכל שקף כתוב הערות דובר של 2-3 משפטים שמרחיבים על מה שעל השקף, באותו טון אנושי.");
+    if (chunk.index === chunk.total - 1)
+      lines.push("החזר גם closingHeading ו-closingText שסוגרים את המצגת מתוך התוכן שלה, לא שקף תודה גנרי.");
+    lines.push(
       "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
-      '{"slides":[{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English"}]}'
-    ].join("\n");
+      first
+        ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","visualStyle":"consistent illustration style in English","slides":['
+        : '{"slides":[',
+      '{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English","icon":"gear","imageQuery":"engine cutaway","visualPlan":{"type":"layered-build","baseScene":"side cutaway, fixed camera","steps":[{"title":"שלב","caption":"הסבר","scene":"what is added"}]}},',
+      '{"kind":"section","heading":"שם הפרק","notes":"הערות"},',
+      '{"kind":"stat","big":"42%","caption":"הסבר קצר","heading":"הקשר","notes":"הערות"},',
+      '{"kind":"quote","quote":"הציטוט","attribution":"מי אמר","notes":"הערות"},',
+      '{"kind":"twoCol","heading":"השוואה","right":["נקודה","נקודה"],"left":["נקודה","נקודה"],"notes":"הערות"}',
+      "]}"
+    );
+    return lines.join("\n");
   }
+  PS.buildChunkPrompt = buildChunkPrompt;
 
   function extractJson(text) {
     if (!text) throw new Error("empty");
@@ -179,25 +217,33 @@
   }
 
 
+  function timeoutError() {
+    var err = new Error("הבנייה לקחה יותר מדי זמן ועצרה. " +
+      "ההגדרות והבקשה נשמרו: לחצו שוב על כפתור הבנייה כדי לנסות שוב, " +
+      "או בחרו מודל Flash מהתפריט ופחות שקופיות.");
+    err.code = "TIMEOUT";
+    err.isTimeout = true;
+    return err;
+  }
+
   function fetchWithTimeout(url, options, ms) {
     var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var timer = null;
     if (controller) {
       options.signal = controller.signal;
-      timer = setTimeout(function () { controller.abort(); }, ms || 90000);
+      timer = setTimeout(function () { controller.abort(); }, ms || OUTLINE_TIMEOUT_MS);
     }
     return fetch(url, options).then(function (res) {
       if (timer) clearTimeout(timer);
       return res;
     }, function (err) {
       if (timer) clearTimeout(timer);
-      if (err && err.name === "AbortError")
-        throw new Error("הבנייה לקחה יותר מדי זמן ועצרה. נסו שוב, או בחרו פחות שקופיות.");
+      if (err && err.name === "AbortError") throw timeoutError();
       throw new Error("אין חיבור לשרת המודל. בדקו את האינטרנט ונסו שוב.");
     });
   }
 
-  function callGeminiOnce(key, model, prompt) {
+  function callGeminiOnce(key, model, prompt, timeoutMs) {
     return fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/models/" +
         encodeURIComponent(model) + ":generateContent", {
       method: "POST",
@@ -211,7 +257,7 @@
           /gemini-([3-9]|\d{2,})/.test(model)
             ? { thinkingConfig: { thinkingLevel: "low" } } : {})
       })
-    }).then(function (res) {
+    }, timeoutMs).then(function (res) {
       if (!res.ok) throw apiError(res.status, "Google Gemini");
       return res.json();
     }).then(function (data) {
@@ -223,23 +269,7 @@
     });
   }
 
-  function callGemini(key, model, prompt, onStatus, retryDelays) {
-    return PS.withTransientRetry(function () {
-      return callGeminiOnce(key, model, prompt);
-    }, { onRetry: retryStatus(onStatus, "לבנות את המתווה"), delays: retryDelays })
-    .catch(function (err) {
-      /* Still overloaded on the strongest free model: one attempt on
-         the backup model before giving up. */
-      if (err && err.status === 503 && model === "gemini-4-hydrogen") {
-        if (typeof onStatus === "function")
-          onStatus("המודל gemini-4-hydrogen עמוס כרגע, עוברים למודל גיבוי gemini-3.8-flash…");
-        return callGeminiOnce(key, "gemini-3.8-flash", prompt);
-      }
-      throw err;
-    });
-  }
-
-  function callOpenAIOnce(key, model, prompt) {
+  function callOpenAIOnce(key, model, prompt, timeoutMs) {
     return fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
@@ -249,7 +279,7 @@
         response_format: { type: "json_object" },
         temperature: 0.7
       })
-    }).then(function (res) {
+    }, timeoutMs).then(function (res) {
       if (!res.ok) throw apiError(res.status, "OpenAI");
       return res.json();
     }).then(function (data) {
@@ -260,10 +290,72 @@
     });
   }
 
-  function callOpenAI(key, model, prompt, onStatus, retryDelays) {
-    return PS.withTransientRetry(function () {
-      return callOpenAIOnce(key, model, prompt);
-    }, { onRetry: retryStatus(onStatus, "לבנות את המתווה"), delays: retryDelays });
+  /* One model, with recovery: transient overload (429/500/503) gets
+     growing-wait retries; a timeout is NOT retried with the same
+     heavy prompt, it gets one retry with the compact prompt, which
+     asks for far less output per slide and can actually finish. */
+  function callModelWithRecovery(callOnce, prompt, compactPrompt, onStatus, opts) {
+    opts = opts || {};
+    function attempt(text) {
+      return PS.withTransientRetry(function () {
+        return callOnce(text, opts.timeoutMs);
+      }, { onRetry: retryStatus(onStatus, "לבנות את המתווה"), delays: opts.retryDelays });
+    }
+    return attempt(prompt).catch(function (err) {
+      if (err && err.isTimeout && compactPrompt && compactPrompt !== prompt) {
+        if (typeof onStatus === "function")
+          onStatus("הבקשה ארכה מדי, מנסים שוב עם בקשה קלה יותר לאותו חלק…");
+        return attempt(compactPrompt);
+      }
+      throw err;
+    });
+  }
+
+  /* Gemini recovery chain. The old code fell back from an overloaded
+     Hydrogen to exactly ONE Flash attempt with the full-size prompt;
+     when that attempt timed out the whole build died. Now every
+     model in the chain gets its own transient retries, a timeout on
+     the strong model also moves down the chain, and Flash gets a
+     compact-prompt retry after a timeout before 3.6 Flash is tried
+     as a last resort. */
+  function callGemini(key, model, prompt, compactPrompt, onStatus, opts) {
+    opts = opts || {};
+    function run(m, text, compact) {
+      return callModelWithRecovery(function (t, timeoutMs) {
+        return callGeminiOnce(key, m, t, timeoutMs);
+      }, text, compact, onStatus, opts);
+    }
+    function overloadedOrTimeout(err) {
+      return err && (err.status === 503 || err.status === 429 || err.isTimeout);
+    }
+    if (model === "gemini-4-hydrogen") {
+      return run(model, prompt, null).catch(function (err) {
+        if (!overloadedOrTimeout(err)) throw err;
+        if (typeof onStatus === "function")
+          onStatus("המודל gemini-4-hydrogen עמוס כרגע, עוברים למודל גיבוי gemini-3.8-flash…");
+        return run("gemini-3.8-flash", prompt, compactPrompt).catch(function (flashErr) {
+          if (!overloadedOrTimeout(flashErr)) throw flashErr;
+          if (typeof onStatus === "function")
+            onStatus("גם gemini-3.8-flash עמוס, מנסים את gemini-3.6-flash עם בקשה קלה יותר…");
+          return run("gemini-3.6-flash", compactPrompt || prompt, null);
+        });
+      });
+    }
+    if (model === "gemini-3.8-flash") {
+      return run(model, prompt, compactPrompt).catch(function (err) {
+        if (!overloadedOrTimeout(err)) throw err;
+        if (typeof onStatus === "function")
+          onStatus("המודל gemini-3.8-flash עמוס כרגע, מנסים את gemini-3.6-flash עם בקשה קלה יותר…");
+        return run("gemini-3.6-flash", compactPrompt || prompt, null);
+      });
+    }
+    return run(model, prompt, compactPrompt);
+  }
+
+  function callOpenAI(key, model, prompt, compactPrompt, onStatus, opts) {
+    return callModelWithRecovery(function (text, timeoutMs) {
+      return callOpenAIOnce(key, model, text, timeoutMs);
+    }, prompt, compactPrompt, onStatus, opts || {});
   }
 
   /* ---- automatic visuals: icon badge + free photo per slide ---- */
@@ -910,34 +1002,88 @@
     if (!request) return Promise.reject(new Error("כתבו מה לבנות — למשל: מצגת שמסבירה את בסיס החשמל."));
     if (!key) return Promise.reject(new Error("חסר מפתח API. " + info.keyHelp));
     var model = String(opts.model || "").trim() || info.model;
-    var onStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
-    function callModel(prompt) {
+    var rawOnStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
+    /* Heartbeat: a long model call must never look like a frozen
+       screen. While a chunk is in flight the status line keeps
+       updating with elapsed time, on top of the last stage text. */
+    var lastStatus = "";
+    function onStatus(text) { lastStatus = text; rawOnStatus(text); }
+    function withHeartbeat(fn) {
+      var started = Date.now();
+      var timer = setInterval(function () {
+        var secs = Math.max(1, Math.round((Date.now() - started) / 1000));
+        rawOnStatus(lastStatus + " (עדיין עובד, עברו " + secs + " שניות)");
+      }, opts.heartbeatMs || 10000);
+      function done(v) { clearInterval(timer); return v; }
+      return Promise.resolve().then(fn).then(done, function (err) {
+        clearInterval(timer); throw err;
+      });
+    }
+    var callOpts = {
+      retryDelays: opts.retryDelays,
+      timeoutMs: opts.requestTimeoutMs || OUTLINE_TIMEOUT_MS
+    };
+    function callModel(prompt, compactPrompt) {
       return provider === "openai"
-        ? callOpenAI(key, model, prompt, onStatus, opts.retryDelays)
-        : callGemini(key, model, prompt, onStatus, opts.retryDelays);
+        ? callOpenAI(key, model, prompt, compactPrompt, onStatus, callOpts)
+        : callGemini(key, model, prompt, compactPrompt, onStatus, callOpts);
     }
     var visualMode = ["free-ai", "ai", "free", "none"].indexOf(opts.visualMode) >= 0
       ? opts.visualMode : "free-ai";
     var contentCount = Math.max(1, slideCount - 2);
-    onStatus("בונה מתווה של " + slideCount + " שקופיות…");
-    return callModel(buildPrompt(request, slideCount)).then(function (data) {
-      if (!data || typeof data !== "object") data = {};
-      if (!Array.isArray(data.slides)) data.slides = [];
+    var chunks = outlineChunks(contentCount);
+    var data = { slides: [] };
+    var partialWarning = "";
+    function mergeChunk(more) {
+      if (!more || typeof more !== "object") return;
+      ["title", "subtitle", "visualStyle", "closingHeading", "closingText"]
+        .forEach(function (field) {
+          if (!data[field] && more[field]) data[field] = more[field];
+        });
+      if (Array.isArray(more.slides))
+        data.slides = data.slides.concat(more.slides.filter(function (it) {
+          return it && typeof it === "object";
+        }));
+    }
+    onStatus("בונה מתווה של " + slideCount + " שקופיות" +
+      (chunks.length > 1 ? " ב־" + chunks.length + " חלקים" : "") + "…");
+    var chain = Promise.resolve();
+    chunks.forEach(function (chunk) {
+      chain = chain.then(function () {
+        if (partialWarning) return null;
+        onStatus("בונה מתווה: חלק " + (chunk.index + 1) + " מתוך " + chunk.total +
+          " (שקפי תוכן " + (chunk.start + 1) + "–" + (chunk.start + chunk.count) +
+          " מתוך " + contentCount + ")…");
+        var prompt = buildChunkPrompt(request, slideCount, chunk, data, visualMode, false);
+        var compact = buildChunkPrompt(request, slideCount, chunk, data, visualMode, true);
+        return withHeartbeat(function () { return callModel(prompt, compact); })
+          .then(mergeChunk)
+          .catch(function (err) {
+            /* A later chunk failing must not throw away the slides
+               already built: finish from what exists and say so.
+               Only a first-chunk failure stops the build, with the
+               retry path in the error message. */
+            if (chunk.index === 0 || !data.slides.length) throw err;
+            partialWarning = "חלק מהמתווה לא נבנה בגלל עומס בשרת, " +
+              "והמצגת הושלמה מהשקפים שנבנו. אפשר לבנות שוב כדי לקבל גרסה מלאה.";
+            onStatus(partialWarning);
+            return null;
+          });
+      });
+    });
+    return chain.then(function () {
       var missing = contentCount - data.slides.length;
-      if (missing <= 0) return data;
+      if (missing <= 0 || partialWarning) return data;
       onStatus("המודל החזיר " + data.slides.length + " שקפי תוכן מתוך " +
         contentCount + ", משלים עוד " + missing + "…");
-      return callModel(buildContinuationPrompt(request, data, missing))
-        .then(function (more) {
-          var extra = (more && Array.isArray(more.slides)) ? more.slides : [];
-          data.slides = data.slides.concat(extra);
-          if (!data.title && more && more.title) data.title = more.title;
-          if (!data.subtitle && more && more.subtitle) data.subtitle = more.subtitle;
-          if (!data.visualStyle && more && more.visualStyle) data.visualStyle = more.visualStyle;
-          if (!data.closingHeading && more && more.closingHeading) data.closingHeading = more.closingHeading;
-          if (!data.closingText && more && more.closingText) data.closingText = more.closingText;
-          return data;
-        })
+      var fillChunk = {
+        index: chunks.length, total: chunks.length + 1,
+        start: data.slides.length, count: Math.min(missing, OUTLINE_CHUNK_SIZE)
+      };
+      var prompt = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, false);
+      var compact = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, true);
+      return withHeartbeat(function () { return callModel(prompt, compact); })
+        .then(function (more) { mergeChunk(more); return data; })
         .catch(function () { return data; /* smart completion below */ });
     }).then(function (data) {
       if (!data.slides.length)
@@ -959,6 +1105,7 @@
         data: data
       }).then(function (finished) {
         onStatus("נוצרו " + finished.slides.length + " שקופיות" +
+          (partialWarning ? ". " + partialWarning : "") +
           (finished.visualSummary ? ". " + finished.visualSummary :
             finished.visualWarning ? ". " + finished.visualWarning : ""));
         return finished;

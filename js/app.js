@@ -303,11 +303,20 @@
           PS.toast("המצגת נבנתה — " + deck.slides.length + " שקופיות, אפשר לערוך הכול");
         }
       }).catch(function (err) {
+        /* Clear retry path: the request and settings stay filled,
+           the button itself becomes the retry action. */
         errBox.textContent = err && err.message ? err.message : "משהו השתבש בבנייה. נסו שוב.";
         errBox.classList.remove("hidden");
+        if (progress) {
+          progress.textContent = "הבנייה נעצרה. הבקשה וההגדרות נשמרו, אפשר ללחוץ שוב על הכפתור כדי לנסות שוב.";
+          progress.classList.remove("hidden");
+        }
+        btn.dataset.retry = "1";
       }).then(function () {
         btn.disabled = false;
-        btn.textContent = "✨ בנה מצגת עם AI";
+        btn.textContent = btn.dataset.retry
+          ? "🔁 נסה שוב לבנות מצגת" : "✨ בנה מצגת עם AI";
+        delete btn.dataset.retry;
       });
     }
 
