@@ -187,6 +187,7 @@
     /* editor-only artifacts must never be saved into the deck */
     strip(/<script[^>]*data-ps-edit-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "גשר עריכה");
     strip(/<script[^>]*data-ps-drag-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "גשר גרירה");
+    strip(/<script[^>]*data-ps-thumb-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "גשר מיניאטורה");
     strip(/<style[^>]*data-ps-edit-style[^>]*>[\s\S]*?<\/style\s*>/gi, "סגנון עריכה");
     strip(/<style[^>]*data-ps-drag-style[^>]*>[\s\S]*?<\/style\s*>/gi, "סגנון גרירה");
     out = out.replace(/\scontenteditable\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
@@ -1393,24 +1394,24 @@
      holds a little past the capture point so it is felt, then
      releases gradually with no jump and no trap (Alt disables
      the magnet), and the selected element nudges with arrow keys
-     (10px, Shift+arrow 100px; holding an arrow glides smoothly
-     after a short delay, like dragging, and saves once on
+     (10px, Shift+arrow 100px; holding an arrow glides immediately
+     on rAF, transform-only, and saves once on
      release). Undo/redo patches the live DOM in place instead
      of reloading the iframe, so the element simply moves back. */
   var DRAG_STYLE = "<style data-ps-drag-style>" +
     ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important;touch-action:none!important}" +
     ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
-    ".ps-dragging{transition:none!important;animation:none!important;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
-    ".ps-drag-handle{position:fixed;width:14px;height:14px;background:#fff;" +
+    ".ps-dragging{transition:none!important;animation:none!important;will-change:transform;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
+    ".ps-drag-handle{position:fixed;left:0;top:0;width:14px;height:14px;background:#fff;will-change:transform;" +
     "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none}" +
-    ".ps-drag-guide{position:fixed;background:#ff2e88;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.9),0 0 6px rgba(255,46,136,.8)}" +
+    ".ps-drag-guide{position:fixed;left:0;top:0;will-change:transform;background:#ff2e88;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.9),0 0 6px rgba(255,46,136,.8)}" +
     ".ps-drag-center-marker{width:26px;height:26px;border:3px solid #ff2e88;border-radius:50%;background:rgba(255,255,255,.25);box-sizing:border-box;box-shadow:0 0 0 2px rgba(255,255,255,.95),0 0 12px rgba(255,46,136,.95)}" +
     "</style>";
   var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
     "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
     "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null,nudgeBase='',nudgeDx=0,nudgeDy=0;" +
     "var nudgeHeld={},nudgeShift=false,nudgeLoop=null,nudgeHoldStart=0,nudgeLastTick=0;" +
-    "var nudgeRect=null,nudgeStartDx=0,nudgeStartDy=0;" +
+    "var nudgeRect=null,nudgeStartDx=0,nudgeStartDy=0,nudgeCache=null,nudgeSafetyAt=0;" +
     "var SNAP=12,SNAP_PULL=22,SNAP_HOLD=17,SNAP_RELEASE=30;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
@@ -1511,8 +1512,8 @@
     "var pts=[[r.left,r.top],[r.left+r.width/2,r.top],[r.right,r.top]," +
     "[r.right,r.top+r.height/2],[r.right,r.bottom],[r.left+r.width/2,r.bottom]," +
     "[r.left,r.bottom],[r.left,r.top+r.height/2]];" +
-    "handles.forEach(function(h,i){h.style.left=(pts[i][0]-7)+'px';" +
-    "h.style.top=(pts[i][1]-7)+'px';});}" +
+    "handles.forEach(function(h,i){h.style.transform='translate3d('+" +
+    "(pts[i][0]-7)+'px,'+(pts[i][1]-7)+'px,0)';});}" +
     "function ensureGuides(){if(guides.length)return;" +
     "['v','h','c'].forEach(function(k){var g=document.createElement('div');" +
     "g.className='ps-drag-guide'+(k==='c'?' ps-drag-center-marker':'');g.style.display='none';" +
@@ -1528,17 +1529,17 @@
     "var v=guides[0],h=guides[1],m=guides[2];" +
     "var cx=slideRect.left+slideRect.width/2,cy=slideRect.top+slideRect.height/2;" +
     "v.style.display=gx!=null?'block':'none';" +
-    "v.style.left=((gx!=null?gx:cx)-1.5)+'px';" +
+    "v.style.transform='translate3d('+((gx!=null?gx:cx)-1.5)+'px,0,0)';" +
     "v.style.width=(ccx?'5px':gx!=null?'4px':'3px');" +
-    "v.style.height=(window.innerHeight||slideRect.height)+'px';v.style.top='0px';v.style.opacity=gx!=null?'1':'0.55';v.style.zIndex='2147483646';" +
+    "v.style.height=(window.innerHeight||slideRect.height)+'px';v.style.opacity=gx!=null?'1':'0.55';v.style.zIndex='2147483646';" +
     "h.style.display=gy!=null?'block':'none';" +
-    "h.style.top=((gy!=null?gy:cy)-1.5)+'px';" +
+    "h.style.transform='translate3d(0,'+((gy!=null?gy:cy)-1.5)+'px,0)';" +
     "h.style.height=(ccy?'5px':gy!=null?'4px':'3px');" +
-    "h.style.width=(window.innerWidth||slideRect.width)+'px';h.style.left='0px';h.style.opacity=gy!=null?'1':'0.55';h.style.zIndex='2147483646';" +
+    "h.style.width=(window.innerWidth||slideRect.width)+'px';h.style.opacity=gy!=null?'1':'0.55';h.style.zIndex='2147483646';" +
     "/* Center-on-center: a ring marks the exact slide center" +
     "   when the element center coincides with it on both axes. */" +
     "if(m){if(ccx&&ccy){m.style.display='block';" +
-    "m.style.left=(cx-13)+'px';m.style.top=(cy-13)+'px';" +
+    "m.style.transform='translate3d('+(cx-13)+'px,'+(cy-13)+'px,0)';" +
     "m.style.width='26px';m.style.height='26px';m.style.opacity='1';" +
     "m.style.zIndex='2147483647';}else m.style.display='none';}}" +
     "function hideGuides(){guides.forEach(function(g){g.style.display='none';});}" +
@@ -1548,17 +1549,32 @@
     "path:addr.path,tag:addr.tag,occurrence:addr.occurrence,dx:t.x,dy:t.y," +
     "width:el.style.width||'',height:el.style.height||''," +
     "freeze:freezeAddrs(freeze,el),transform:el.style.transform||'',nudge:!!nudge},'*');}catch(e){}}" +
-    "function stopNudgeLoop(){if(nudgeLoop){clearInterval(nudgeLoop);nudgeLoop=null;}" +
-    "nudgeHeld={};}" +
+    "function nowMs(){return (window.performance&&performance.now)?performance.now():Date.now();}" +
+    "function stopNudgeLoop(){if(nudgeLoop!=null){if(window.cancelAnimationFrame)" +
+    "cancelAnimationFrame(nudgeLoop);nudgeLoop=null;}nudgeHeld={};}" +
+    "function postNudgeActive(on){try{parent.postMessage(" +
+    "{type:'ps-nudge-active',active:!!on},'*');}catch(e){}}" +
     "function flushNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
     "stopNudgeLoop();" +
     "if(!nudgeEl)return;var el=nudgeEl,chain=nudgeChain,freeze=nudgeFreeze;" +
+    "var rect=nudgeRect,sdx=nudgeStartDx,sdy=nudgeStartDy,dx=nudgeDx,dy=nudgeDy;" +
     "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;" +
-    "unfreeze(chain,freeze);post(el,freeze,true);placeHandles();}" +
+    "unfreeze(chain,freeze);" +
+    "/* Cache geometry for the next hold on the same element: no" +
+    "   getComputedStyle / rect read (forced style+layout of the" +
+    "   whole scene) before the first frame of movement. */" +
+    "if(rect)nudgeCache={el:el,chain:chain,freeze:freeze,base:nudgeBase," +
+    "dx:dx,dy:dy,transform:el.style.transform||'',rect:{" +
+    "left:rect.left+(dx-sdx),top:rect.top+(dy-sdy)," +
+    "right:rect.right+(dx-sdx),bottom:rect.bottom+(dy-sdy)," +
+    "width:rect.width,height:rect.height}};" +
+    "post(el,freeze,true);postNudgeActive(false);" +
+    "if(rect)placeHandles(nudgeCache.rect);else placeHandles();}" +
     "function cancelNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
-    "stopNudgeLoop();" +
+    "var was=!!nudgeEl;stopNudgeLoop();nudgeCache=null;" +
     "if(nudgeEl)unfreeze(nudgeChain,nudgeFreeze);" +
-    "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;}" +
+    "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;" +
+    "if(was)postNudgeActive(false);}" +
     "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
     "try{parent.postMessage({type:'ps-selection',selected:!!el},'*');}catch(e){}" +
     "if(selected)selected.classList.remove('ps-drag-selected');" +
@@ -1726,7 +1742,15 @@
     "{e.preventDefault();e.stopPropagation();}},true);" +
     "var NUDGE_DIRS={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
     "function ensureNudge(){if(nudgeEl===selected)return true;" +
-    "flushNudge();var f=freezeChain(selected);" +
+    "flushNudge();" +
+    "if(nudgeCache&&nudgeCache.el===selected&&" +
+    "(selected.style.transform||'')===nudgeCache.transform){" +
+    "nudgeEl=selected;nudgeChain=nudgeCache.chain;nudgeFreeze=nudgeCache.freeze;" +
+    "nudgeChain.forEach(function(n){n.classList.add('ps-dragging');});" +
+    "nudgeBase=nudgeCache.base;nudgeDx=nudgeCache.dx;nudgeDy=nudgeCache.dy;" +
+    "nudgeStartDx=nudgeDx;nudgeStartDy=nudgeDy;nudgeRect=nudgeCache.rect;" +
+    "hideGuides();return true;}" +
+    "var f=freezeChain(selected);" +
     "nudgeEl=selected;nudgeChain=f.chain;nudgeFreeze=f.freeze;" +
     "var bp=baseParts(computedTransform(selected),parseTranslate(selected));" +
     "nudgeBase=bp.base;nudgeDx=bp.x;nudgeDy=bp.y;" +
@@ -1740,21 +1764,30 @@
     "right:nudgeRect.right+ox,bottom:nudgeRect.bottom+oy," +
     "width:nudgeRect.width,height:nudgeRect.height});}" +
     "else placeHandles();}" +
-    "function armNudgeSafety(){if(nudgeTimer)clearTimeout(nudgeTimer);" +
+    "function armNudgeSafety(){var now=nowMs();" +
+    "if(nudgeTimer&&now-nudgeSafetyAt<400)return;nudgeSafetyAt=now;" +
+    "if(nudgeTimer)clearTimeout(nudgeTimer);" +
     "nudgeTimer=setTimeout(flushNudge,900);}" +
-    "function nudgeTick(){if(!selected||!nudgeEl){stopNudgeLoop();return;}" +
-    "var now=Date.now(),dt=Math.min(50,now-nudgeLastTick);nudgeLastTick=now;" +
-    "var heldMs=now-nudgeHoldStart;" +
-    "/* Short delay first, so a tap is exactly one 10/100px step" +
-    "   and only a real hold starts gliding, ramping up gently. */" +
-    "if(heldMs<210||dt<=0)return;" +
+    "/* Glide starts on the very next frame, no dead delay: the" +
+    "   initial 10/100px step lands instantly on keydown, then" +
+    "   rAF velocity (transform writes only, cached geometry," +
+    "   no layout reads) takes over from 45% speed and reaches" +
+    "   full speed in 180ms, so direction is obvious at once" +
+    "   and a quick tap released before the first frame is" +
+    "   still exactly one step. */" +
+    "function nudgeTick(ts){nudgeLoop=null;" +
+    "if(!selected||!nudgeEl||!Object.keys(nudgeHeld).length)return;" +
+    "var now=(typeof ts==='number'&&ts)?ts:nowMs();" +
+    "var dt=Math.min(50,Math.max(0,now-nudgeLastTick));nudgeLastTick=now;" +
+    "var heldMs=Math.max(0,now-nudgeHoldStart);" +
     "var vx=0,vy=0;for(var k in nudgeHeld){vx+=NUDGE_DIRS[k][0];vy+=NUDGE_DIRS[k][1];}" +
-    "if(!vx&&!vy)return;" +
-    "var len=Math.sqrt(vx*vx+vy*vy);" +
-    "var ramp=Math.min(1,(heldMs-210)/320);ramp=ramp*ramp*(3-2*ramp);" +
-    "var speed=(nudgeShift?2100:400)*ramp;" +
+    "if((vx||vy)&&dt>0){var len=Math.sqrt(vx*vx+vy*vy);" +
+    "var ramp=Math.min(1,heldMs/180);ramp=ramp*ramp*(3-2*ramp);" +
+    "var speed=(nudgeShift?2200:560)*(0.45+0.55*ramp);" +
     "nudgeDx+=vx/len*speed*dt/1000;nudgeDy+=vy/len*speed*dt/1000;" +
     "applyNudgeVisual();}" +
+    "nudgeLoop=window.requestAnimationFrame?requestAnimationFrame(nudgeTick):" +
+    "setTimeout(function(){nudgeTick(nowMs());},16);}" +
     "function startNudgeHold(key,shift){if(!NUDGE_DIRS[key]||!selected||drag)return false;" +
     "ensureNudge();nudgeShift=!!shift;armNudgeSafety();" +
     "if(nudgeHeld[key])return true; /* key repeat: loop drives it */" +
@@ -1763,8 +1796,11 @@
     "var step=shift?100:10;" +
     "nudgeDx+=NUDGE_DIRS[key][0]*step;nudgeDy+=NUDGE_DIRS[key][1]*step;" +
     "applyNudgeVisual();" +
-    "if(first){nudgeHoldStart=Date.now();nudgeLastTick=nudgeHoldStart;" +
-    "if(!nudgeLoop)nudgeLoop=setInterval(nudgeTick,16);}" +
+    "if(first){nudgeHoldStart=nowMs();nudgeLastTick=nudgeHoldStart;" +
+    "postNudgeActive(true);" +
+    "if(nudgeLoop==null)nudgeLoop=window.requestAnimationFrame?" +
+    "requestAnimationFrame(nudgeTick):" +
+    "setTimeout(function(){nudgeTick(nowMs());},16);}" +
     "return true;}" +
     "function endNudgeHold(key){if(key)delete nudgeHeld[key];else nudgeHeld={};" +
     "if(!Object.keys(nudgeHeld).length)flushNudge();}" +
@@ -1855,7 +1891,7 @@
     "root.querySelectorAll?root.querySelectorAll('script'):[])" +
     ".filter(function(s){return !isBridgeNode(s);})" +
     ".map(function(s){return s.textContent||'';}).join('\\n');}" +
-    "function patchDeckHtml(html,prevHtml){var ok=false,changed=[];" +
+    "function patchDeckHtml(html,prevHtml){var ok=false,changed=[];nudgeCache=null;" +
     "try{cancelNudge();" +
     "var parser=new DOMParser();" +
     "var prevDoc=parser.parseFromString(String(prevHtml||''),'text/html');" +
@@ -1904,7 +1940,7 @@
     "else if(selected)select(null);return;}" +
     "/* Arrow keys nudge the selected element: 10px per press," +
     "   Shift+arrow 100px (ten presses). Holding the arrow glides" +
-    "   smoothly after a short delay, like dragging; key-repeat" +
+    "   immediately on rAF, like dragging; key-repeat" +
     "   events are ignored, the glide loop drives the movement," +
     "   and the whole hold saves once on release. Physical" +
     "   direction (right arrow moves right) even in RTL. Never" +
@@ -1925,6 +1961,35 @@
     "setInterval(function(){if(selected&&!drag&&!nudgeEl)placeHandles();},800);" +
     "})();<\/script>";
   PS.scratchEditBridgeHtml = function () { return DRAG_STYLE + DRAG_BRIDGE + EDIT_STYLE + EDIT_BRIDGE; };
+
+  /* Thumbnail previews used to reload the ENTIRE deck HTML into
+     a fresh iframe after every nudge/drag save: parsing MBs of
+     embedded illustrations on the main thread, flickering the
+     rail and delaying the next arrow hold. Instead the existing
+     thumbnail iframe gets a tiny bridge and the parent posts the
+     same element address + transform; the preview moves the one
+     element, transform-only, with no reload and no re-render. */
+  var THUMB_BRIDGE = "<script data-ps-thumb-bridge>(function(){" +
+    "function slides(){return [].slice.call(" +
+    "document.querySelectorAll('section.slide,[data-slide]'));}" +
+    "function locate(addr){var sec=slides()[addr.slideIndex];if(!sec)return null;" +
+    "var el=sec,path=addr.path||[];" +
+    "for(var i=0;i<path.length;i++){el=el&&el.children[path[i]];if(!el)break;}" +
+    "var tag=String(addr.tag||'').toUpperCase();" +
+    "if(!el||el===sec||el.tagName!==tag){" +
+    "el=sec.querySelectorAll(tag)[addr.occurrence||0]||null;}" +
+    "return el;}" +
+    "window.addEventListener('message',function(e){var d=e.data||{};" +
+    "if(d.type!=='ps-thumb-transform')return;var el=locate(d);if(!el)return;" +
+    "if(d.transform)el.style.transform=d.transform;" +
+    "if(d.width){el.style.width=d.width;el.style.maxWidth='none';}" +
+    "if(d.height)el.style.height=d.height;" +
+    "(d.freeze||[]).forEach(function(a){var f=locate({slideIndex:d.slideIndex," +
+    "path:a.path,tag:a.tag,occurrence:a.occurrence});if(!f)return;" +
+    "f.style.animation='none';" +
+    "if(a.transform&&f!==el)f.style.transform=a.transform;});});" +
+    "})();<\/script>";
+  PS.scratchThumbBridgeHtml = function () { return THUMB_BRIDGE; };
 
   function decodeEntities(t) {
     return String(t || "")
@@ -2162,6 +2227,13 @@
       html = /<\/body\s*>/i.test(html)
         ? html.replace(/<\/body\s*>/i, bridges + "</body>")
         : html + bridges;
+    }
+    /* Thumbnail only: transform-patch bridge so a nudge/drag save
+       updates the preview in place instead of reloading it. */
+    if (opts && opts.thumb && html.indexOf("data-ps-thumb-bridge") < 0) {
+      html = /<\/body\s*>/i.test(html)
+        ? html.replace(/<\/body\s*>/i, THUMB_BRIDGE + "</body>")
+        : html + THUMB_BRIDGE;
     }
     return html;
   };

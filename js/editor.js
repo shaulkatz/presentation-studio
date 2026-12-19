@@ -13,14 +13,14 @@
      not persist), otherwise the moved element stays on screen
      and undo looks like it did nothing. */
   PS.invalidateScratchStage = function () { stageFrameHtml = null; };
-  var thumbKey = null;
-  var thumbRefreshTimer = null, thumbRefreshSlides = {}, thumbRefreshKey = null;
+  /* Identity, not a hash: hashing MBs of deck HTML on every save
+     was main-thread work right when the next arrow press lands.
+     The html string is immutable, so === is an exact change test
+     for every path that replaces it. */
+  var thumbHtmlRef = null;
+  var thumbRefreshTimer = null, thumbRefreshSlides = {}, thumbRefreshHtml = null;
+  var scratchNudging = false;
   var patchAckTimer = null, patchAckHtml = null;
-  function htmlKey(html) {
-    var h = 5381, str = String(html || "");
-    for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
-    return str.length + ":" + h;
-  }
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
@@ -32,9 +32,7 @@
      the movement stops, double-buffered: the new iframe loads
      hidden on top of the old one and swaps in only once painted,
      so nothing flickers and the panel is never re-rendered. */
-  function currentThumbKey() {
-    return htmlKey(PS.state.deck.html) + ":" + PS.state.deck.slides.length;
-  }
+  function markThumbsCurrent() { thumbHtmlRef = PS.state.deck.html; }
   function refreshThumbSeamless(i) {
     var wrap = $("thumbs");
     var thumb = wrap && wrap.children[i];
@@ -42,7 +40,7 @@
     var frame = thumb.querySelector(".thumb-frame");
     var old = frame && frame.querySelector(".thumb-scratch-frame");
     if (!frame || !old) return;
-    var keyAtStart = currentThumbKey();
+    var htmlAtStart = PS.state.deck.html;
     var node = document.createElement("iframe");
     node.className = "scratch-frame thumb-scratch-frame";
     if (PS.scratchDeckBackground)
@@ -50,7 +48,7 @@
     node.setAttribute("sandbox", "allow-scripts");
     node.setAttribute("tabindex", "-1");
     node.setAttribute("aria-hidden", "true");
-    node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i);
+    node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i, { thumb: true });
     node.style.width = PS.W + "px";
     node.style.height = PS.H + "px";
     node.style.transform = old.style.transform;
@@ -62,7 +60,7 @@
       requestAnimationFrame(function () {
         node.style.visibility = "";
         if (old.parentNode === frame) frame.removeChild(old);
-        if (currentThumbKey() !== keyAtStart) scheduleThumbRefresh([i]);
+        if (PS.state.deck.html !== htmlAtStart) scheduleThumbRefresh([i]);
       });
     };
     frame.appendChild(node);
@@ -70,23 +68,61 @@
       if (!swapped && node.parentNode === frame) frame.removeChild(node);
     }, 6000);
   }
+  /* Full-preview refresh (text edit / undo) is deferred until
+     the user has been idle for a while and the browser is idle:
+     reloading a thumbnail iframe parses the whole deck, and
+     doing that 550ms after every arrow release is exactly the
+     flicker + delay the user felt. Transform saves never come
+     here at all (patchThumbTransform moves the preview in
+     place). A new hold cancels the pending refresh outright. */
   function scheduleThumbRefresh(indexes) {
     if (!isHtml()) return;
-    /* Mark the rail current so renderThumbs only moves the ring
-       instead of rebuilding every thumbnail iframe. */
-    thumbKey = currentThumbKey();
-    thumbRefreshKey = thumbKey;
+    markThumbsCurrent();
+    thumbRefreshHtml = PS.state.deck.html;
     (indexes || []).forEach(function (i) {
       if (typeof i === "number" && i >= 0) thumbRefreshSlides[i] = true;
     });
     if (thumbRefreshTimer) clearTimeout(thumbRefreshTimer);
     thumbRefreshTimer = setTimeout(function () {
       thumbRefreshTimer = null;
+      if (scratchNudging) { scheduleThumbRefresh([]); return; }
       var slides = Object.keys(thumbRefreshSlides);
       thumbRefreshSlides = {};
-      if (thumbRefreshKey !== currentThumbKey()) return;
-      slides.forEach(function (i) { refreshThumbSeamless(+i); });
-    }, 550);
+      if (thumbRefreshHtml !== PS.state.deck.html) return;
+      var run = function () {
+        if (scratchNudging || thumbRefreshHtml !== PS.state.deck.html) {
+          slides.forEach(function (i) { thumbRefreshSlides[i] = true; });
+          scheduleThumbRefresh([]);
+          return;
+        }
+        slides.forEach(function (i) { refreshThumbSeamless(+i); });
+      };
+      if (window.requestIdleCallback)
+        requestIdleCallback(run, { timeout: 4000 });
+      else run();
+    }, 2500);
+  }
+  function cancelThumbRefresh() {
+    if (thumbRefreshTimer) { clearTimeout(thumbRefreshTimer); thumbRefreshTimer = null; }
+  }
+  /* Nudge/drag save: move the one element inside the existing
+     thumbnail iframe. No srcdoc reload, no rail rebuild, no
+     panel render, nothing on the main thread but a postMessage. */
+  function patchThumbTransform(d) {
+    markThumbsCurrent();
+    var wrap = $("thumbs");
+    var thumb = wrap && wrap.children[d.slideIndex || 0];
+    var frame = thumb && thumb.querySelector(".thumb-scratch-frame");
+    if (!frame || !frame.contentWindow) {
+      scheduleThumbRefresh([d.slideIndex || 0]);
+      return;
+    }
+    frame.contentWindow.postMessage({
+      type: "ps-thumb-transform", slideIndex: d.slideIndex || 0,
+      path: d.path, tag: d.tag, occurrence: d.occurrence,
+      transform: d.transform || "", width: d.width || "",
+      height: d.height || "", freeze: d.freeze || []
+    }, "*");
   }
 
   /* Undo/redo without re-rendering the slide: the stage iframe
@@ -103,7 +139,7 @@
     if (prevDeck.slides.length !== nextDeck.slides.length) return false;
     if (stageFrameHtml !== prevDeck.html) return false;
     stageFrameHtml = nextDeck.html;
-    thumbKey = currentThumbKey();
+    markThumbsCurrent();
     /* title/notes sync in place, no panel rebuild */
     if ($("deckTitle").value !== nextDeck.title)
       $("deckTitle").value = nextDeck.title;
@@ -145,8 +181,8 @@
   PS.renderThumbs = function () {
     var wrap = $("thumbs");
     if (isHtml()) {
-      var key = htmlKey(PS.state.deck.html) + ":" + PS.state.deck.slides.length;
-      if (thumbKey === key && wrap.children.length === PS.state.deck.slides.length) {
+      if (thumbHtmlRef === PS.state.deck.html &&
+          wrap.children.length === PS.state.deck.slides.length) {
         /* same deck: only move the active ring and rescale previews,
            never reload the thumbnail iframes */
         Array.prototype.forEach.call(wrap.children, function (thumb, i) {
@@ -158,8 +194,8 @@
         });
         return;
       }
-      thumbKey = key;
-    } else thumbKey = null;
+      markThumbsCurrent();
+    } else thumbHtmlRef = null;
     wrap.innerHTML = "";
     PS.state.deck.slides.forEach(function (slide, i) {
       var thumb = document.createElement("div");
@@ -184,7 +220,7 @@
         node.setAttribute("tabindex", "-1");
         node.setAttribute("aria-hidden", "true");
         node.setAttribute("title", slide.heading || ("שקופית " + (i + 1)));
-        node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i);
+        node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i, { thumb: true });
         node.style.width = PS.W + "px";
         node.style.height = PS.H + "px";
         frame.appendChild(node);
@@ -1083,6 +1119,8 @@
     if (isHtml() && scratchSelected && /^Arrow/.test(e.key) &&
         !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
+      scratchNudging = true;
+      cancelThumbRefresh();
       if (stageFrame && stageFrame.contentWindow)
         stageFrame.contentWindow.postMessage(
           { type: "ps-nudge", key: e.key, shift: !!e.shiftKey }, "*");
@@ -1126,6 +1164,13 @@
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
     var d = e.data || {};
     if (d.type === "ps-selection") { scratchSelected = !!d.selected; return; }
+    if (d.type === "ps-nudge-active") {
+      scratchNudging = !!d.active;
+      /* Nothing renders while an arrow is held: a pending
+         thumbnail refresh is cancelled, not just postponed. */
+      if (scratchNudging) cancelThumbRefresh();
+      return;
+    }
     if (d.type === "ps-patch-done") {
       if (patchAckTimer) { clearTimeout(patchAckTimer); patchAckTimer = null; }
       var ackHtml = patchAckHtml;
@@ -1161,10 +1206,12 @@
       PS.pushHistory();
       PS.state.deck.html = moved;
       stageFrameHtml = moved;
-      /* No rail rebuild per press: only this slide's preview
-         refreshes seamlessly once the movement stops. */
-      scheduleThumbRefresh([d.slideIndex || 0]);
-      PS.flushAutosave();
+      /* Preview moves in place (transform-only postMessage);
+         the rail and panel are never re-rendered for a nudge.
+         One debounced save for the whole hold/burst instead of
+         an immediate IndexedDB write of the full deck. */
+      patchThumbTransform(d);
+      PS.autosave();
       if (!d.nudge) PS.toast("המיקום והגודל נשמרו במצגת. Ctrl+Z לביטול");
       return;
     }

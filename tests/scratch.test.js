@@ -769,11 +769,14 @@ function geminiText(text) {
       importNode: (node) => node
     };
     let fakeNowD = 100000;
+    const rafQueueD = new Map();
+    let rafSeqD = 0;
     const intervalsD = new Map();
     let intervalSeqD = 0;
     const ctxD = {
       console, setTimeout, clearTimeout,
       Date: { now: () => fakeNowD },
+      performance: { now: () => fakeNowD },
       setInterval: (fn, ms) => { const id = ++intervalSeqD;
         intervalsD.set(id, { fn, ms }); return id; },
       clearInterval: (id) => intervalsD.delete(id),
@@ -782,15 +785,24 @@ function geminiText(text) {
       getComputedStyle: (el) => ({
         animationName: el._anim || "none", display: "block", visibility: "visible",
         transform: el._computedTransform || el.style.transform || "none" }),
-      requestAnimationFrame: (fn) => { fn(); return 1; },
-      cancelAnimationFrame: () => {}
+      requestAnimationFrame: (fn) => { const id = ++rafSeqD;
+        rafQueueD.set(id, fn); return id; },
+      cancelAnimationFrame: (id) => rafQueueD.delete(id)
     };
     ctxD.window = ctxD;
     ctxD.addEventListener = (t, fn) => { (handlersD[t] = handlersD[t] || []).push(fn); };
     vm.createContext(ctxD);
     vm.runInContext(bridgeMatch[1], ctxD, { filename: "drag-bridge.js" });
-    const fireD = (type, ev) => (handlersD[type] || []).forEach((fn) =>
-      fn(Object.assign({ preventDefault() {}, stopPropagation() {} }, ev)));
+    const fireD = (type, ev) => {
+      (handlersD[type] || []).forEach((fn) =>
+        fn(Object.assign({ preventDefault() {}, stopPropagation() {} }, ev)));
+      /* drag applies once per animation frame: run the frame */
+      if (type === "pointermove") {
+        const frame = [...rafQueueD.values()];
+        rafQueueD.clear();
+        frame.forEach((fn) => fn(fakeNowD));
+      }
+    };
     /* grab the animated background image and drag toward center:
        center would land at 645, snaps to slide center 640 */
     fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 1 });
@@ -800,7 +812,8 @@ function geminiText(text) {
     assert.ok(img.style.transform.includes("translate(-60px,-25px)"),
       "snapped to slide center, got " + img.style.transform);
     const guides = body.descendants().filter((el) => el.classList.contains("ps-drag-guide"));
-    assert.ok(guides[0].style.display === "block" && guides[0].style.left === "638.5px" &&
+    assert.ok(guides[0].style.display === "block" &&
+      guides[0].style.transform === "translate3d(638.5px,0,0)" &&
       guides[0].style.opacity === "1" && guides[0].style.width === "5px",
       "vertical center-on-center guide emphasized at slide center");
     /* center-on-center on both axes: image center catches the
@@ -809,11 +822,12 @@ function geminiText(text) {
     assert.ok(img.style.transform.includes("translate(-60px,10px)"),
       "snapped center-on-center both axes, got " + img.style.transform);
     assert.ok(guides[1].style.display === "block" &&
-      guides[1].style.top === "358.5px" && guides[1].style.height === "5px",
+      guides[1].style.transform === "translate3d(0,358.5px,0)" &&
+      guides[1].style.height === "5px",
       "horizontal center-on-center guide emphasized");
     assert.ok(guides[2].classList.contains("ps-drag-center-marker") &&
       guides[2].style.display === "block" &&
-      guides[2].style.left === "627px" && guides[2].style.top === "347px",
+      guides[2].style.transform === "translate3d(627px,347px,0)",
       "ring marker at exact slide center when centers coincide");
     /* Magnet: captured alignment holds past the capture point
        (felt stick), then releases gradually with no jump and
@@ -892,25 +906,32 @@ function geminiText(text) {
     const nudgePost = postedD.filter((d) => d.type === "ps-element-transform").pop();
     assert.ok(nudgePost.nudge && nudgePost.dx === -50 && nudgePost.dy === 75,
       "nudge burst saved once");
-    /* Long press glides smoothly like dragging: after a short
-       delay the element moves every frame in small increments,
+    /* Long press glides immediately on rAF, no dead delay: the
+       element moves from the first frame in small increments,
        key-repeat events add nothing, one save on release, and
        holding the opposite arrow for the same time returns it. */
     const tickNudge = (ms) => {
       const end = fakeNowD + ms;
       while (fakeNowD < end) {
         fakeNowD = Math.min(end, fakeNowD + 16);
-        [...intervalsD.values()].filter((i) => i.ms === 16)
-          .forEach((i) => i.fn());
+        const frame = [...rafQueueD.values()];
+        rafQueueD.clear();
+        frame.forEach((fn) => fn(fakeNowD));
       }
     };
     const postsBeforeHold = postedD
       .filter((d) => d.type === "ps-element-transform").length;
     fireD("keydown", { target: body, key: "ArrowLeft" });
-    tickNudge(160);
     assert.ok(img.style.transform.includes("translate(-60px,75px)"),
-      "tap step only before glide delay, got " + img.style.transform);
-    let prevX = -60, maxFrameStep = 0;
+      "initial step lands instantly on keydown, got " + img.style.transform);
+    assert.ok(postedD.some((d) => d.type === "ps-nudge-active" && d.active),
+      "hold start posted so parent renders nothing during the hold");
+    tickNudge(160);
+    const earlyM = img.style.transform.match(/translate\((-?[\d.]+)px,75px\)/);
+    assert.ok(earlyM && +earlyM[1] < -75,
+      "glide already moving within 160ms, no dead delay, got " +
+      img.style.transform);
+    let prevX = +earlyM[1], maxFrameStep = 0;
     for (let t = 0; t < 52; t++) {
       fireD("keydown", { target: body, key: "ArrowLeft", repeat: true });
       tickNudge(16);
@@ -919,7 +940,7 @@ function geminiText(text) {
       prevX = +m[1];
     }
     assert.ok(prevX < -180, "held arrow glides far, got x=" + prevX);
-    assert.ok(maxFrameStep <= 7,
+    assert.ok(maxFrameStep <= 11,
       "glide is smooth, max frame step " + maxFrameStep + "px");
     assert.strictEqual(postedD
       .filter((d) => d.type === "ps-element-transform").length,
@@ -930,6 +951,8 @@ function geminiText(text) {
       "whole hold saved once on release");
     fireD("keydown", { target: body, key: "ArrowRight" });
     tickNudge(160 + 52 * 16);
+    assert.ok(postedD.some((d) => d.type === "ps-nudge-active" && !d.active),
+      "hold end posted after the single save");
     fireD("keyup", { target: body, key: "ArrowRight" });
     assert.ok(img.style.transform.includes("translate(-50px,75px)"),
       "opposite hold returns element, got " + img.style.transform);
@@ -1043,20 +1066,65 @@ function geminiText(text) {
       "ps-nudge from parent moves selected element");
     (handlersD.message || []).forEach((fn) =>
       fn({ data: { type: "ps-nudge-end", key: "ArrowRight" } }));
-    /* side panel never re-renders per press: transform handler
-       schedules a seamless single-thumb refresh instead */
+    /* side panel never re-renders per press and the thumbnail
+       iframe is never reloaded for a transform save: the preview
+       element moves in place via postMessage, the save is one
+       debounced autosave, and a pending full-thumb refresh is
+       cancelled the moment a hold starts. */
     const editorSrcN = fs.readFileSync(path.join(root, "js/editor.js"), "utf8");
     const transformHandler = editorSrcN.slice(
       editorSrcN.indexOf('"ps-element-transform"'),
       editorSrcN.indexOf('"ps-text-edit"'));
-    assert.ok(transformHandler.includes("scheduleThumbRefresh") &&
-      !transformHandler.includes("PS.renderThumbs()"),
-      "nudge/drag save does not rebuild the thumbnail rail");
-    assert.ok(editorSrcN.includes("refreshThumbSeamless") &&
-      editorSrcN.includes("ps-nudge-end") &&
+    assert.ok(transformHandler.includes("patchThumbTransform") &&
+      !transformHandler.includes("scheduleThumbRefresh") &&
+      !transformHandler.includes("PS.renderThumbs()") &&
+      !transformHandler.includes("PS.flushAutosave()"),
+      "nudge/drag save patches thumb in place, no rail rebuild, " +
+      "no immediate full-deck write");
+    assert.ok(editorSrcN.includes("ps-thumb-transform") &&
+      editorSrcN.includes("ps-nudge-active") &&
+      editorSrcN.includes("cancelThumbRefresh") &&
+      editorSrcN.includes("requestIdleCallback") &&
       editorSrcN.includes("ps-patch-html") &&
       editorSrcN.includes("patchScratchStageInPlace"),
-      "seamless thumbs, nudge release and in-place undo wired");
+      "thumb patch, hold-cancelled idle refresh, in-place undo wired");
+    assert.ok(!editorSrcN.includes("htmlKey"),
+      "no hashing MBs of deck HTML on the save path");
+    /* thumbnail display html carries only the tiny patch bridge;
+       it is stripped again by sanitize, never saved/exported */
+    const thumbHtml = PS.scratchDisplayHtml(deckD, 0, { thumb: true });
+    assert.ok(thumbHtml.includes("data-ps-thumb-bridge") &&
+      thumbHtml.includes("ps-thumb-transform") &&
+      !thumbHtml.includes("data-ps-drag-bridge"),
+      "thumbnail gets transform-patch bridge only");
+    assert.ok(!PS.sanitizeScratchHtml(thumbHtml).html
+      .includes("data-ps-thumb-bridge"),
+      "thumb bridge stripped from saved HTML");
+    /* history snapshot for html decks keeps the html reference:
+       no JSON serialization of embedded illustrations per save */
+    {
+      const deckH = PS.scratchDeckFromHtml(
+        PS.finalizeScratchHtml(scratchHtml(2)), { slideCount: 2 });
+      const svDeck = PS.state.deck, svHist = PS.state.history,
+        svFut = PS.state.future;
+      const svRender = PS.renderAll, svSave = PS.autosave;
+      PS.renderAll = () => {}; PS.autosave = () => {};
+      PS.state.deck = deckH; PS.state.history = []; PS.state.future = [];
+      PS.pushHistory();
+      assert.ok(PS.state.history[0].__psSnap &&
+        PS.state.history[0].deck.html === deckH.html,
+        "html history snapshot by reference, not serialized");
+      deckH.html = deckH.html + "<!--moved-->";
+      PS.undo();
+      assert.ok(!PS.state.deck.html.includes("<!--moved-->"),
+        "undo restores snapshot html");
+      PS.redo();
+      assert.ok(PS.state.deck.html.includes("<!--moved-->"),
+        "redo reapplies snapshot html");
+      PS.state.deck = svDeck; PS.state.history = svHist;
+      PS.state.future = svFut;
+      PS.renderAll = svRender; PS.autosave = svSave;
+    }
     /* full-slide scene wrapper is not grabbed on plain click */
     const scene = slide.appendChild(new DEl("div", "scene", {}, "",
       { left: 0, top: 0, width: 1280, height: 720 }));

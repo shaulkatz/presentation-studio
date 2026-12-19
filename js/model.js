@@ -66,8 +66,32 @@
 
   /* ---- history (snapshot based) ---- */
   var HISTORY_CAP = 70;
+  /* Snapshot without serializing MBs of embedded illustrations
+     on every nudge release: for an html deck the html string is
+     immutable, so the snapshot keeps the reference and only the
+     small slide metadata is copied. Template decks keep the
+     JSON snapshot (their elements mutate in place). */
+  function snapshotDeck() {
+    var deck = PS.state.deck;
+    if (deck && deck.kind === "html" && typeof deck.html === "string") {
+      var copy = {};
+      for (var k in deck) copy[k] = deck[k];
+      copy.slides = JSON.parse(JSON.stringify(deck.slides || []));
+      return { __psSnap: 1, deck: copy };
+    }
+    return JSON.stringify(deck);
+  }
+  function restoreDeck(entry) {
+    if (entry && entry.__psSnap) {
+      var copy = {};
+      for (var k in entry.deck) copy[k] = entry.deck[k];
+      copy.slides = JSON.parse(JSON.stringify(entry.deck.slides || []));
+      return copy;
+    }
+    return JSON.parse(entry);
+  }
   PS.pushHistory = function () {
-    PS.state.history.push(JSON.stringify(PS.state.deck));
+    PS.state.history.push(snapshotDeck());
     if (PS.state.history.length > HISTORY_CAP) PS.state.history.shift();
     PS.state.future = [];
     PS.refreshHistoryButtons();
@@ -78,9 +102,9 @@
       PS.refreshHistoryButtons();
       return false;
     }
-    PS.state.future.push(JSON.stringify(PS.state.deck));
+    PS.state.future.push(snapshotDeck());
     var prevUndo = PS.state.deck;
-    PS.state.deck = JSON.parse(PS.state.history.pop());
+    PS.state.deck = restoreDeck(PS.state.history.pop());
     PS.afterDeckReplace(prevUndo);
     if (PS.toast) PS.toast("בוטל. Ctrl+Y או כפתור שחזור מחזירים");
     return true;
@@ -91,9 +115,9 @@
       PS.refreshHistoryButtons();
       return false;
     }
-    PS.state.history.push(JSON.stringify(PS.state.deck));
+    PS.state.history.push(snapshotDeck());
     var prevRedo = PS.state.deck;
-    PS.state.deck = JSON.parse(PS.state.future.pop());
+    PS.state.deck = restoreDeck(PS.state.future.pop());
     PS.afterDeckReplace(prevRedo);
     if (PS.toast) PS.toast("שוחזר");
     return true;
@@ -207,14 +231,20 @@
     return idbTx("readwrite", function (store) { store.put(record); })
       .then(function (v) {
         if (v === null && typeof indexedDB === "undefined") throw new Error("no-idb");
-        /* prune old records beyond the cap */
-        return PS.listRecentDecks().then(function (list) {
-          var extra = list.slice(RECENT_CAP);
-          if (!extra.length) return true;
-          return idbTx("readwrite", function (store) {
-            extra.forEach(function (r) { store.delete(r.id); });
-          }).then(function () { return true; });
-        });
+        /* Prune only when over the cap: listRecentDecks() reads
+           every stored deck (MBs of illustrations each) and that
+           ran on EVERY autosave, right after each arrow hold. */
+        return idbTx("readonly", function (store) { return store.count(); })
+          .then(function (count) {
+            if (typeof count === "number" && count <= RECENT_CAP) return true;
+            return PS.listRecentDecks().then(function (list) {
+              var extra = list.slice(RECENT_CAP);
+              if (!extra.length) return true;
+              return idbTx("readwrite", function (store) {
+                extra.forEach(function (r) { store.delete(r.id); });
+              }).then(function () { return true; });
+            });
+          });
       })
       .catch(function (idbErr) {
         /* Fallback: localStorage library. Quota errors surface. */
