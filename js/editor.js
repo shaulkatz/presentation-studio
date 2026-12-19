@@ -7,6 +7,30 @@
      postMessage) so text editing and step state are not reset by
      every renderAll; thumbnails are reused the same way. */
   var stageFrame = null, stageFrameHtml = null, scratchSelected = false;
+  /* Element selected inside the scratch iframe (address +
+     descriptor from the edit bridge). AI edit sends only this
+     element; without a selection it edits one slide, and only an
+     explicitly deck-wide request touches the whole deck. */
+  var scratchAiSelection = null;
+  function aiEditScopeText() {
+    if (scratchAiSelection && scratchAiSelection.descriptor) {
+      var d = scratchAiSelection.descriptor;
+      var name = d.alt || d.label || d.id ||
+        (d.className ? d.className.split(/\s+/)[0] : "") ||
+        (d.text ? d.text.slice(0, 32) : "");
+      return "העריכה תתמקד באלמנט הנבחר בלבד: " +
+        String(d.tag || "element").toLowerCase() +
+        (name ? " (" + name + ")" : "") + ", שקופית " +
+        (scratchAiSelection.slideIndex + 1) +
+        ". שאר המצגת לא תישלח ולא תשתנה.";
+    }
+    return "בלי בחירת אלמנט, העריכה מתמקדת בשקופית הנוכחית או באלמנט " +
+      "שהבקשה מזכירה. לחצו על אלמנט כדי לערוך רק אותו.";
+  }
+  function updateAiEditScopeHint() {
+    var el = $("aiEditScope");
+    if (el) el.textContent = aiEditScopeText();
+  }
   var pendingStageFrame = null;
   /* Undo/redo replaces the deck: force the stage iframe to reload
      from the restored HTML even when the string compares equal
@@ -673,6 +697,7 @@
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
         "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
         '<div class="ai-edit-box"><b>עריכה עם AI</b>' +
+        '<p class="modal-hint" id="aiEditScope"></p>' +
         '<textarea id="aiEditRequest" rows="3" dir="auto" ' +
         'placeholder="למשל: בשקף הזה הגדל את התרשים, החלף את הכותרת, והוסף דוגמה מהחיים"></textarea>' +
         '<button type="button" id="aiEditBtn" class="btn btn-primary">יישם שינוי עם AI</button> ' +
@@ -712,6 +737,7 @@
       });
       var aiBtn = $("aiEditBtn"), aiCancel = $("aiEditCancel"),
         aiStatus = $("aiEditStatus"), aiText = $("aiEditRequest");
+      updateAiEditScopeHint();
       if (aiBtn) aiBtn.addEventListener("click", function () {
         var instruction = aiText.value.trim();
         if (!instruction) { PS.toast("כתבו מה לשנות במצגת"); aiText.focus(); return; }
@@ -743,6 +769,7 @@
           deck: PS.state.deck,
           instruction: instruction,
           slideIndex: PS.state.slideIndex,
+          elementAddress: scratchAiSelection,
           planner: planner,
           provider: provider,
           apiKey: PS.aiLoadKey ? PS.aiLoadKey(provider) : "",
@@ -1231,6 +1258,7 @@
 
   PS.gotoSlide = function (i) {
     scratchSelected = false;
+    scratchAiSelection = null;
     var n = PS.state.deck.slides.length;
     PS.state.slideIndex = Math.max(0, Math.min(n - 1, i));
     PS.state.previewStep = null;
@@ -1250,7 +1278,16 @@
       return;
     }
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
-    if (d.type === "ps-selection") { scratchSelected = !!d.selected; return; }
+    if (d.type === "ps-selection") {
+      /* drag selection also arms arrow nudging; a text selection
+         only scopes AI edit, arrows stay with the caret/slides */
+      scratchSelected = !!d.selected && d.kind !== "text";
+      scratchAiSelection = d.selected && d.address
+        ? Object.assign({}, d.address, { descriptor: d.descriptor || null })
+        : null;
+      updateAiEditScopeHint();
+      return;
+    }
     if (d.type === "ps-nudge-active") {
       scratchNudging = !!d.active;
       /* Nothing renders while an arrow is held: a pending
@@ -1260,6 +1297,7 @@
     }
     if (d.type === "ps-history") {
       scratchSelected = false;
+      scratchAiSelection = null;
       if (d.redo) PS.redo(); else PS.undo();
       return;
     }

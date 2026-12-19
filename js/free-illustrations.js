@@ -249,11 +249,17 @@
   };
 
   /* Ask local Codex to build the whole deck from scratch as one
-     standalone HTML document. Resolves with the HTML text. */
+     standalone HTML document, or (mode "element"/"slide") to
+     apply a scoped edit and return only that fragment, so a
+     one-element change does not re-emit the whole deck.
+     Resolves with the HTML text. */
   PS.buildHtmlWithCodex = function (prompt, opts) {
     opts = opts || {};
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
     var body = typeof prompt === "string" ? { prompt: prompt } : (prompt || {});
+    if (opts.mode) body = Object.assign({}, body, { mode: opts.mode });
+    if (opts.effort) body = Object.assign({}, body, { effort: opts.effort });
+    var fragment = body.mode === "element" || body.mode === "slide";
     return fetchWithTimeout(base + "/build-html", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -263,7 +269,7 @@
       .then(function (res) {
         return res.json().catch(function () { return null; }).then(function (data) {
           if (!res.ok || !data || !data.ok || typeof data.html !== "string" ||
-              data.html.length < 200) {
+              data.html.length < (fragment ? 10 : 200)) {
             throw providerError(
               (data && data.error) ||
                 (res.status === 404

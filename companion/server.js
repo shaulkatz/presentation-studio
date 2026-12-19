@@ -299,7 +299,7 @@ function quickHealth() {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, plan: true, buildHtml: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -349,7 +349,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, plan: true, buildHtml: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -751,6 +751,20 @@ function extractHtmlDocument(text) {
   return html.trim();
 }
 
+/* Scoped AI edit: the studio sends one element (or one slide)
+   and expects only that fragment back. Forcing a full document
+   here made a one-element change re-emit the whole deck and
+   take minutes. Fragment mode returns the fragment as-is; the
+   studio validates and splices it byte-for-byte. */
+function extractHtmlFragment(text) {
+  const cleaned = String(text || "").replace(/```(?:html)?/gi, "").trim();
+  const doc = extractHtmlDocument(cleaned);
+  if (doc) return doc; /* studio lifts the addressed fragment out */
+  const start = cleaned.search(/<[a-zA-Z][\w:-]*(?:\s|>|\/>)/);
+  if (start < 0) return "";
+  return cleaned.slice(start).trim();
+}
+
 function buildHtmlPromptFromFields(body) {
   const slideCount = Math.max(4, Math.min(40, parseInt(body.slideCount, 10) || 12));
   const lines = [
@@ -795,10 +809,23 @@ async function buildHtmlWithCodex(body) {
     err.status = 400; err.code = "BUILD_PROMPT_TOO_LONG";
     throw err;
   }
-  const instruction = [
+  const mode = ["element", "slide"].includes(body.mode)
+    ? body.mode : "document";
+  const effort = ["low", "medium", "high"].includes(body.effort)
+    ? body.effort
+    : (process.env.PRESENTATION_STUDIO_BUILD_EFFORT || "medium");
+  const instruction = mode === "document" ? [
     "Build a complete presentation as one standalone HTML document, exactly as the brief asks.",
     "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",
     "Return ONLY the HTML document, from <!DOCTYPE html> to </html>, with no Markdown fences and no explanation before or after it.",
+    "",
+    prompt
+  ].join("\n") : [
+    "Apply the scoped edit in the brief exactly as asked. Change only what the brief asks; nothing else.",
+    "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",
+    mode === "element"
+      ? "Return ONLY the one replacement element (optionally preceded by one scoped <style>), with no HTML document, no section.slide, no Markdown fences and no explanation before or after it."
+      : "Return ONLY the one replacement <section class=\"slide\" data-slide>...</section>, with no HTML document, no other slides, no Markdown fences and no explanation before or after it.",
     "",
     prompt
   ].join("\n");
@@ -812,16 +839,17 @@ async function buildHtmlWithCodex(body) {
       "--sandbox", "read-only",
       "--cd", workDir,
       "-c", "project_doc_max_bytes=0",
-      "-c", 'model_reasoning_effort="' +
-        (process.env.PRESENTATION_STUDIO_BUILD_EFFORT || "medium") + '"',
+      "-c", 'model_reasoning_effort="' + effort + '"',
       "-o", lastMessage,
       "-"
     ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS });
     const combined = result.stdout + "\n" + result.stderr;
     let lastText = "";
     try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
-    const html = extractHtmlDocument(lastText) || extractHtmlDocument(result.stdout);
-    if (html && html.length > 200) return html;
+    const html = mode === "document"
+      ? (extractHtmlDocument(lastText) || extractHtmlDocument(result.stdout))
+      : (extractHtmlFragment(lastText) || extractHtmlFragment(result.stdout));
+    if (html && html.length > (mode === "document" ? 200 : 10)) return html;
     if (result.code !== 0) {
       const failure = classifyCodexFailure(combined, result.code);
       const err = new Error(failure.code === "CODEX_FAILED"
@@ -832,7 +860,7 @@ async function buildHtmlWithCodex(body) {
       err.code = failure.code;
       throw err;
     }
-    const err = new Error("Codex החזיר בנייה שאינה HTML תקין. אפשר לנסות שוב, או לבנות ב־Gemini.");
+    const err = new Error(mode === "document" ? "Codex החזיר בנייה שאינה HTML תקין. אפשר לנסות שוב, או לבנות ב־Gemini." : "Codex החזיר עריכה שאינה פרגמנט HTML תקין. אפשר לנסות שוב, או לערוך ב־Gemini.");
     err.status = 502; err.code = "CODEX_BAD_HTML";
     throw err;
   } catch (err) {
@@ -1088,6 +1116,7 @@ module.exports = {
   buildHtmlWithCodex,
   buildHtmlPromptFromFields,
   extractHtmlDocument,
+  extractHtmlFragment,
   buildPlanPromptFromFields,
   extractPlanJson,
   generateWithCloudflare,

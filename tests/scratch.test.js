@@ -546,15 +546,16 @@ function geminiText(text) {
   {
     const deck = PS.scratchDeckFromHtml(
       PS.finalizeScratchHtml(scratchHtml(8)), { slideCount: 8 });
-    let promptSeen = "";
+    let promptSeen = "", bodySeen = null;
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
       if (u.endsWith("/build-html")) {
-        promptSeen = JSON.parse(options.body).prompt;
+        bodySeen = JSON.parse(options.body);
+        promptSeen = bodySeen.prompt;
         return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex",
-          html: scratchHtml(8).replace("שקופית 1 על מזגן", "כותרת שהוחלפה בעריכת AI") }) };
+          html: "<h1>כותרת שהוחלפה בעריכת AI</h1>" }) };
       }
       throw new Error("unexpected fetch " + u);
     };
@@ -562,9 +563,16 @@ function geminiText(text) {
       deck, instruction: "החלף את כותרת השקף הראשון", slideIndex: 0,
       planner: "codex", provider: "gemini", apiKey: "",
       visualMode: "none", onStatus: () => {} });
-    assert.ok(promptSeen.includes("עריכה, לא בנייה מחדש"), "edit prompt");
+    assert.ok(promptSeen.includes("עורך אלמנט אחד בלבד"), "edit prompt");
     assert.ok(promptSeen.includes("החלף את כותרת"), "instruction in prompt");
-    assert.ok(promptSeen.includes(deck.html.slice(0, 80)), "existing html sent");
+    assert.ok(promptSeen.includes("שקופית 1 על מזגן"), "element sent");
+    assert.ok(!promptSeen.includes("שקופית 2 על מזגן"),
+      "other slides are not sent");
+    assert.strictEqual(bodySeen.mode, "element", "fragment mode to companion");
+    assert.strictEqual(bodySeen.effort, "low", "small edit, low effort");
+    assert.strictEqual(
+      edited.html.replace("כותרת שהוחלפה בעריכת AI", "שקופית 1 על מזגן"),
+      deck.html, "rest of deck byte-for-byte identical");
     assert.strictEqual(edited.slides.length, 8, "count preserved");
     assert.strictEqual(edited.id, deck.id, "same deck identity");
     assert.ok(edited.html.includes("כותרת שהוחלפה בעריכת AI"), "change applied");
@@ -590,12 +598,13 @@ function geminiText(text) {
     failure = null;
     try {
       await PS.aiEditScratchDeck({
-        deck, instruction: "הגדל את התרשים", planner: "codex",
+        deck, instruction: "בנה מחדש את כל המצגת בעיצוב אחר",
+        planner: "codex",
         provider: "gemini", apiKey: "", visualMode: "none",
         onStatus: () => {} });
     } catch (err) { failure = err; }
     assert.ok(failure && failure.message.includes("לא התקבלה"),
-      "count-changing edit rejected, original kept");
+      "count-changing deck edit rejected, original kept");
     console.log("✓ עריכת AI: שינוי על HTML קיים, מספר ועיצוב נשמרים, ביטול עובד");
   }
 
@@ -1511,7 +1520,8 @@ function geminiText(text) {
           editPromptSeen = JSON.parse(options.body).prompt;
           return { ok: true, status: 200, json: async () => ({
             ok: true, provider: "codex",
-            html: compact.html.replace("שקופית 1 על מזגן", "ירח אדום") }) };
+            html: '<img src="data:image/svg+xml,ps-asset-0" alt="ירח אדום" ' +
+              'data-ps-filled="codex" style="border:6px solid red">' }) };
         }
         throw new Error("unexpected fetch " + u);
       };
@@ -1531,6 +1541,116 @@ function geminiText(text) {
         "illustration restored after edit, change applied");
     }
     console.log("✓ ניתוב עריכת AI: Codex קודם, קטן לפלאש, גדול לחזק, סיבת נפילה גלויה");
+  }
+
+  /* 13d. Scoped AI edit: selected/mentioned element only, else
+        one slide, whole deck only when explicitly deck-wide.
+        Outside the scope the deck is byte-for-byte identical. */
+  {
+    const heartHtml = scratchHtml(8).replace("</h1>",
+      '</h1><svg class="heart" aria-label="heart" style="width:300px">' +
+      '<path d="M0 0"/></svg>');
+    const deckS = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(heartHtml), { slideCount: 8 });
+    /* the exact 277-second case: replace the heart on slide 1 */
+    const scopeHeart = PS.resolveScratchEditScope(deckS,
+      "תחליף את הלב בשקף פתיחה ללב אנטומי ריאליסטי", { slideIndex: 3 });
+    assert.strictEqual(scopeHeart.kind, "element", "heart = element scope");
+    assert.strictEqual(scopeHeart.slideIndex, 0, "opening slide");
+    assert.strictEqual(scopeHeart.descriptor.className, "heart");
+    let bodyS = null;
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        bodyS = JSON.parse(options.body);
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: '<svg aria-label="anatomical heart">' +
+            '<path d="M9 9" fill="#8c2f39"/></svg>' }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedS = await PS.aiEditScratchDeck({
+      deck: deckS,
+      instruction: "תחליף את הלב בשקף פתיחה ללב אנטומי ריאליסטי",
+      slideIndex: 3, planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "none", onStatus: () => {} });
+    assert.strictEqual(bodyS.mode, "element");
+    assert.ok(bodyS.prompt.includes('class="heart"'), "only heart sent");
+    assert.ok(!bodyS.prompt.includes("שקופית 2 על מזגן"),
+      "no other slide in prompt");
+    assert.ok(bodyS.prompt.length < deckS.html.length / 2,
+      "prompt far smaller than deck");
+    assert.ok(editedS.html.includes("anatomical heart"), "heart replaced");
+    assert.ok(editedS.html.includes('class="heart"'),
+      "original class preserved by merge");
+    assert.ok(editedS.html.includes("width:300px"),
+      "original size preserved by merge");
+    const originalHeart = PS.scratchElementHtml(deckS.html, scopeHeart.address);
+    const mergedHeart = PS.scratchElementHtml(editedS.html, scopeHeart.address);
+    assert.strictEqual(
+      editedS.html.replace(mergedHeart, originalHeart), deckS.html,
+      "outside the element: byte-for-byte identical");
+    /* selected element wins over wording */
+    const scopeSel = PS.resolveScratchEditScope(deckS, "עשה את זה אדום",
+      { slideIndex: 0, elementAddress: scopeHeart.address });
+    assert.strictEqual(scopeSel.kind, "element");
+    assert.strictEqual(scopeSel.selected, true);
+    /* no named element: one slide only */
+    const scopeSlide = PS.resolveScratchEditScope(deckS,
+      "שנה את צבע הרכב לכחול", { slideIndex: 2 });
+    assert.strictEqual(scopeSlide.kind, "slide");
+    assert.strictEqual(scopeSlide.slideIndex, 2);
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        bodyS = JSON.parse(options.body);
+        const slide = PS.scratchSlideHtml(deckS.html, 2)
+          .replace("שקופית 3 על מזגן", "רכב כחול");
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html: slide }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedSlide = await PS.aiEditScratchDeck({
+      deck: deckS, instruction: "שנה את צבע הרכב לכחול", slideIndex: 2,
+      planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "none", onStatus: () => {} });
+    assert.strictEqual(bodyS.mode, "slide");
+    assert.ok(!bodyS.prompt.includes("שקופית 4 על מזגן"),
+      "slide prompt has no neighbour slides");
+    assert.strictEqual(
+      editedSlide.html.replace(
+        PS.scratchSlideHtml(editedSlide.html, 2),
+        PS.scratchSlideHtml(deckS.html, 2)),
+      deckS.html, "outside the slide: byte-for-byte identical");
+    /* explicit deck-wide stays deck scope */
+    assert.strictEqual(PS.resolveScratchEditScope(deckS,
+      "שנה את צבע הרכב בכל המצגת", { slideIndex: 0 }).kind, "deck");
+    assert.strictEqual(PS.resolveScratchEditScope(deckS,
+      "הוסף שקופית על אבחון", { slideIndex: 0 }).kind, "deck");
+    /* invalid scoped output: rejected, deck unchanged */
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html"))
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: "הנה ההסבר שלי בלי קוד בכלל" }) };
+      throw new Error("unexpected fetch " + u);
+    };
+    let failureS = null;
+    try {
+      await PS.aiEditScratchDeck({
+        deck: deckS, instruction: "תחליף את הלב בשקף פתיחה",
+        slideIndex: 0, planner: "codex", provider: "gemini", apiKey: "",
+        visualMode: "none", onStatus: () => {} });
+    } catch (err) { failureS = err; }
+    assert.ok(failureS && failureS.message.includes("לא שונתה"),
+      "invalid fragment rejected, original kept");
+    console.log("✓ עריכה ממוקדת: אלמנט/שקף בלבד, השאר זהה בייט־לבית");
   }
 
   /* 14. Presenter anchoring: fixed 1280x720 iframe scaled inside a

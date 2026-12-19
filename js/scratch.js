@@ -1559,6 +1559,11 @@
     "function startEdit(el){if(editing&&editing.el===el)return;" +
     "finish(true);var addr=address(el);if(!addr)return;clearHover();" +
     "editing={el:el,oldText:norm(el.textContent),addr:addr};" +
+    "try{parent.postMessage({type:'ps-selection',selected:true,kind:'text'," +
+    "address:addr,descriptor:{tag:el.tagName,id:el.id||''," +
+    "className:String(el.className||'').replace(/ps-editing/g,'').trim()," +
+    "alt:'',label:''," +
+    "text:(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,80)}},'*');}catch(e){}" +
     "try{window.__PS_TEXT_EDITING__=true;}catch(e){}" +
     "try{el.contentEditable='plaintext-only';}catch(e){el.contentEditable='true';}" +
     "if(el.contentEditable!=='plaintext-only'&&el.contentEditable!=='true')" +
@@ -1811,7 +1816,14 @@
     "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;" +
     "if(was)postNudgeActive(false);}" +
     "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
-    "try{parent.postMessage({type:'ps-selection',selected:!!el},'*');}catch(e){}" +
+    "try{var addr=el?address(el):null;" +
+    "parent.postMessage({type:'ps-selection',selected:!!el,address:addr," +
+    "descriptor:el?{tag:el.tagName,id:el.id||''," +
+    "className:String(el.className&&el.className.baseVal!==undefined?" +
+    "el.className.baseVal:(el.className||'')).replace(/ps-drag-selected/g,'').trim()," +
+    "alt:(el.getAttribute&&el.getAttribute('alt'))||''," +
+    "label:(el.getAttribute&&el.getAttribute('aria-label'))||''," +
+    "text:(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,80)}:null},'*');}catch(e){}" +
     "if(selected)selected.classList.remove('ps-drag-selected');" +
     "selected=el;try{window.__PS_EDIT_SELECTED__=!!el;}catch(e){}" +
     "if(selected){selected.classList.add('ps-drag-selected');placeHandles();}" +
@@ -2181,7 +2193,8 @@
       input:1, link:1, meta:1, param:1, source:1, track:1, wbr:1,
       path:1, circle:1, rect:1, line:1, polyline:1, polygon:1,
       ellipse:1, use:1, stop:1 };
-    var root = { tag: "#root", attrs: "", children: [],
+    var root = { tag: "#root", attrs: "", children: [], parent: null,
+      tagStart: 0, tagEnd: 0, outerEnd: html.length,
       innerStart: 0, innerEnd: html.length };
     var stack = [root];
     var re = /<!--[\s\S]*?-->|<![^>]*>|<\/?[a-zA-Z][\w:-]*(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*?)?\/?>/g;
@@ -2197,6 +2210,7 @@
         for (var i = stack.length - 1; i > 0; i--) {
           if (stack[i].tag === name) {
             stack[i].innerEnd = m.index;
+            stack[i].outerEnd = m.index + tagText.length;
             stack.length = i;
             break;
           }
@@ -2204,7 +2218,9 @@
         continue;
       }
       var node = { tag: name, attrs: tagText, children: [],
+        parent: stack[stack.length - 1],
         tagStart: m.index, tagEnd: m.index + tagText.length,
+        outerEnd: m.index + tagText.length,
         innerStart: m.index + tagText.length, innerEnd: m.index + tagText.length };
       stack[stack.length - 1].children.push(node);
       var selfClose = /\/>$/.test(tagText) || VOID[name];
@@ -2212,10 +2228,13 @@
       if (name === "script" || name === "style" ||
           name === "textarea" || name === "title") {
         var closeAt = html.toLowerCase().indexOf("</" + name, re.lastIndex);
-        if (closeAt < 0) { node.innerEnd = html.length; break; }
+        if (closeAt < 0) {
+          node.innerEnd = html.length; node.outerEnd = html.length; break;
+        }
         node.innerEnd = closeAt;
         var gt = html.indexOf(">", closeAt);
-        re.lastIndex = gt >= 0 ? gt + 1 : html.length;
+        node.outerEnd = gt >= 0 ? gt + 1 : html.length;
+        re.lastIndex = node.outerEnd;
         continue;
       }
       stack.push(node);
@@ -2241,6 +2260,342 @@
     });
     return out;
   }
+
+  /* ---------- scoped AI edit: one element or one slide ----------
+     A simple edit ("replace the heart on the opening slide")
+     used to send and return the WHOLE deck, so local Codex spent
+     minutes re-emitting slides nobody asked to change, and could
+     quietly change them. Scoped editing extracts exactly the
+     selected/mentioned element (or, failing that, the one slide),
+     sends it with minimal context (deck title, slide heading,
+     parent chain, only the CSS rules that match it), asks for
+     only that fragment back, and splices it into the saved HTML
+     at the exact byte range it came from. Everything outside the
+     fragment stays byte-for-byte identical: no finalize pass, no
+     global contrast fix, no illustration refill elsewhere. */
+  function nodeOuter(src, node) {
+    return src.slice(node.tagStart, node.outerEnd);
+  }
+  function attrOf(node, name) {
+    var m = String(node && node.attrs || "").match(new RegExp(
+      "\\s" + name + "\\s*=\\s*([\"'])([\\s\\S]*?)\\1", "i"));
+    return m ? m[2] : "";
+  }
+  function classListOf(node) {
+    return attrOf(node, "class").split(/\s+/).filter(Boolean);
+  }
+  function addressForNode(slides, slide, node) {
+    var path = [], n = node;
+    while (n && n !== slide) {
+      if (!n.parent) return null;
+      path.unshift(n.parent.children.indexOf(n));
+      n = n.parent;
+    }
+    if (n !== slide) return null;
+    var same = collectByTag(slide, node.tag, []);
+    return { slideIndex: slides.indexOf(slide), path: path,
+      tag: node.tag.toUpperCase(), occurrence: same.indexOf(node) };
+  }
+  function locateScratchAddress(src, address) {
+    if (!address) return null;
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    var slide = slides[address.slideIndex];
+    if (!slide) return null;
+    var target = slide;
+    var path = Array.isArray(address.path) ? address.path : [];
+    for (var i = 0; i < path.length; i++) {
+      target = target && target.children[path[i]];
+      if (!target) break;
+    }
+    var tag = String(address.tag || "").toLowerCase();
+    if (!target || target === slide || (tag && target.tag !== tag)) {
+      var candidates = tag ? collectByTag(slide, tag, []) : [];
+      target = candidates[address.occurrence || 0] || null;
+    }
+    if (!target || target === slide) return null;
+    return { root: root, slides: slides, slide: slide, target: target,
+      address: addressForNode(slides, slide, target) };
+  }
+  function scratchNodeDescriptor(src, node) {
+    if (!node) return null;
+    var text = normText(src.slice(node.innerStart, node.innerEnd));
+    return { tag: node.tag.toUpperCase(), id: attrOf(node, "id"),
+      className: classListOf(node).filter(function (c) {
+        return c.indexOf("ps-drag-") !== 0 && c !== "ps-editing" &&
+          c !== "ps-edit-hover";
+      }).join(" "),
+      alt: attrOf(node, "alt"),
+      label: attrOf(node, "aria-label") || attrOf(node, "data-name") ||
+        attrOf(node, "title"),
+      text: text.slice(0, 80) };
+  }
+  function descriptorLabel(d) {
+    if (!d) return "אלמנט";
+    var name = d.alt || d.label || d.id ||
+      (d.className ? d.className.split(/\s+/)[0] : "") ||
+      (d.text ? d.text.slice(0, 32) : "");
+    return name ? d.tag.toLowerCase() + " (" + name + ")" : d.tag.toLowerCase();
+  }
+  PS.scratchElementDescriptor = function (html, address) {
+    var found = locateScratchAddress(String(html || ""), address);
+    return found ? scratchNodeDescriptor(String(html), found.target) : null;
+  };
+
+  /* Only the CSS that can affect the fragment: rules matching its
+     classes/ids/tags (plus ancestors and the slide), :root vars,
+     and the @keyframes those rules reference. The rest of the
+     deck stylesheet never leaves the studio. */
+  function splitCssRules(css) {
+    var rules = [], i = 0, n = css.length;
+    while (i < n) {
+      while (i < n && /\s/.test(css[i])) i++;
+      if (i >= n) break;
+      var start = i, depth = 0, seenBrace = false;
+      while (i < n) {
+        var c = css[i];
+        if (c === "{") { depth++; seenBrace = true; }
+        else if (c === "}") {
+          depth--;
+          if (seenBrace && depth === 0) { i++; break; }
+        } else if (c === ";" && !seenBrace) { i++; break; }
+        i++;
+      }
+      var text = css.slice(start, i).trim();
+      if (text) rules.push(text);
+    }
+    return rules;
+  }
+  function cssRuleParts(rule) {
+    var open = rule.indexOf("{");
+    if (open < 0) return { prelude: rule.trim(), body: "" };
+    return { prelude: rule.slice(0, open).trim(),
+      body: rule.slice(open + 1, rule.lastIndexOf("}")) };
+  }
+  PS.scratchRelevantCss = function (html, fragmentHtml, extraHtml) {
+    var src = String(html || "");
+    var probe = String(fragmentHtml || "") + "\n" + String(extraHtml || "");
+    var classes = {}, ids = {}, tags = {};
+    var m;
+    var classRe = /\bclass\s*=\s*(["'])([\s\S]*?)\1/gi;
+    while ((m = classRe.exec(probe)) !== null)
+      m[2].split(/\s+/).forEach(function (c) { if (c) classes[c] = 1; });
+    var idRe = /\bid\s*=\s*(["'])([\s\S]*?)\1/gi;
+    while ((m = idRe.exec(probe)) !== null) if (m[2]) ids[m[2]] = 1;
+    var tagRe = /<([a-zA-Z][\w:-]*)\b/g;
+    while ((m = tagRe.exec(probe)) !== null) tags[m[1].toLowerCase()] = 1;
+    classes.slide = 1; tags.section = 1;
+    function selectorRelevant(sel) {
+      sel = sel.trim();
+      if (!sel) return false;
+      if (/^(:root|html|body|\*)$/.test(sel)) return true;
+      var cm, found = false;
+      var cre = /\.(-?[_a-zA-Z][\w-]*)/g;
+      while ((cm = cre.exec(sel)) !== null)
+        if (classes[cm[1]]) found = true;
+      var ire = /#([\w-]+)/g;
+      while ((cm = ire.exec(sel)) !== null)
+        if (ids[cm[1]]) found = true;
+      if (found) return true;
+      /* bare tag selectors for tags inside the fragment */
+      var parts = sel.split(/[\s>+~]+/);
+      return parts.some(function (p) {
+        var tm = p.match(/^([a-zA-Z][\w-]*)/);
+        return !!(tm && tags[tm[1].toLowerCase()] &&
+          !/[.#]/.test(p));
+      });
+    }
+    function filterRules(css, animNames) {
+      var kept = [];
+      splitCssRules(css).forEach(function (rule) {
+        var parts = cssRuleParts(rule);
+        var pre = parts.prelude;
+        if (/^@(-webkit-)?keyframes\b/i.test(pre)) return; /* pass 2 */
+        if (/^@(media|supports|layer)\b/i.test(pre)) {
+          var inner = filterRules(parts.body, animNames);
+          if (inner.length) kept.push(pre + "{" + inner.join("\n") + "}");
+          return;
+        }
+        if (/^@font-face\b/i.test(pre)) { kept.push(rule); return; }
+        if (pre.charAt(0) === "@") return;
+        var sels = pre.split(",");
+        if (!sels.some(selectorRelevant)) return;
+        kept.push(rule);
+        var decls = parseDecls(parts.body);
+        ["animation", "animation-name"].forEach(function (prop) {
+          String(decls[prop] || "").split(/[\s,]+/).forEach(function (w) {
+            if (/^-?[_a-zA-Z][\w-]*$/.test(w) &&
+                !/^(none|ease|linear|infinite|both|forwards|backwards|alternate|running|paused|normal|reverse)$/.test(w))
+              animNames[w] = 1;
+          });
+        });
+      });
+      return kept;
+    }
+    var styleBodies = [];
+    (function walk(node) {
+      node.children.forEach(function (child) {
+        if (child.tag === "style" &&
+            !/data-ps-(guard|edit-style|drag-style)/.test(child.attrs))
+          styleBodies.push(src.slice(child.innerStart, child.innerEnd));
+        walk(child);
+      });
+    })(parseTagTree(src));
+    var animNames = {};
+    var inlineAnim = probe.match(/animation(?:-name)?\s*:\s*([^;"']+)/gi) || [];
+    inlineAnim.forEach(function (decl) {
+      decl.replace(/^[^:]*:/, "").split(/[\s,]+/).forEach(function (w) {
+        if (/^-?[_a-zA-Z][\w-]*$/.test(w)) animNames[w] = 1;
+      });
+    });
+    var kept = [];
+    styleBodies.forEach(function (css) {
+      kept = kept.concat(filterRules(
+        css.replace(/\/\*[\s\S]*?\*\//g, ""), animNames));
+    });
+    /* pass 2: keyframes referenced by kept rules / inline style */
+    styleBodies.forEach(function (css) {
+      splitCssRules(css.replace(/\/\*[\s\S]*?\*\//g, ""))
+        .forEach(function (rule) {
+          var km = rule.match(/^@(?:-webkit-)?keyframes\s+([\w-]+)/i);
+          if (km && animNames[km[1]]) kept.push(rule);
+        });
+    });
+    return kept.join("\n");
+  };
+
+  /* Merge layout-critical attributes of the original element into
+     the model's replacement, so a returned fragment that forgot
+     its positioning class / step / size cannot break the slide.
+     New values win where the model actually set them. */
+  function mergeOpeningAttrs(originalNode, replacementHtml) {
+    var root = parseTagTree(replacementHtml);
+    var main = null;
+    root.children.forEach(function (child) {
+      if (!main && child.tag !== "style") main = child;
+    });
+    if (!main) return replacementHtml;
+    var opening = replacementHtml.slice(main.tagStart, main.tagEnd);
+    function setAttr(tag, name, value) {
+      var re = new RegExp("\\s" + name + "\\s*=\\s*([\"'])[\\s\\S]*?\\1", "i");
+      var safe = String(value).replace(/"/g, "&quot;");
+      if (re.test(tag)) return tag.replace(re, " " + name + '="' + safe + '"');
+      return tag.replace(/\s*\/?>$/,
+        " " + name + '="' + safe + '"' + (tag.endsWith("/>") ? "/>" : ">"));
+    }
+    var origClasses = classListOf(originalNode);
+    var newClasses = classListOf(main);
+    var mergedClasses = origClasses.slice();
+    newClasses.forEach(function (c) {
+      if (mergedClasses.indexOf(c) < 0) mergedClasses.push(c);
+    });
+    if (mergedClasses.length)
+      opening = setAttr(opening, "class", mergedClasses.join(" "));
+    ["id", "data-slide", "data-step", "role", "aria-label", "alt",
+     "viewBox", "width", "height"].forEach(function (name) {
+      var orig = attrOf(originalNode, name);
+      if (orig && !attrOf(main, name)) opening = setAttr(opening, name, orig);
+    });
+    if (originalNode.tag === "section" &&
+        mergedClasses.indexOf("slide") < 0)
+      opening = setAttr(opening, "class",
+        mergedClasses.concat(["slide"]).join(" "));
+    var origStyle = attrOf(originalNode, "style");
+    var newStyle = attrOf(main, "style");
+    if (origStyle && newStyle) {
+      var decls = parseDecls(origStyle);
+      var over = parseDecls(newStyle);
+      Object.keys(over).forEach(function (k) { decls[k] = over[k]; });
+      opening = setAttr(opening, "style", Object.keys(decls).map(
+        function (k) { return k + ":" + decls[k]; }).join(";"));
+    } else if (origStyle && !newStyle) {
+      opening = setAttr(opening, "style", origStyle);
+    }
+    return replacementHtml.slice(0, main.tagStart) + opening +
+      replacementHtml.slice(main.tagEnd);
+  }
+
+  /* Extract exactly one replacement element from model output.
+     Accepts a bare fragment (the scoped contract), a lone
+     <style> + element, or, as a safety net, a full slide/deck
+     from which the addressed element is lifted. Anything else is
+     invalid and the edit is rejected, deck untouched. */
+  PS.extractScratchElementReplacement = function (text, address) {
+    var raw = String(text || "").replace(/```(?:html)?/gi, "").trim();
+    if (!raw) return "";
+    var doc = PS.extractHtmlDocument(raw);
+    if (doc) {
+      var found = locateScratchAddress(doc, address);
+      if (found) return nodeOuter(doc, found.target);
+      /* a lone returned slide: address is relative to it */
+      var rel = Object.assign({}, address, { slideIndex: 0 });
+      found = locateScratchAddress(doc, rel);
+      return found ? nodeOuter(doc, found.target) : "";
+    }
+    var root = parseTagTree(raw);
+    var slides = collectSlides(root, []);
+    if (slides.length === 1) {
+      var rel2 = Object.assign({}, address, { slideIndex: 0 });
+      var inSlide = locateScratchAddress(raw, rel2);
+      if (inSlide) return nodeOuter(raw, inSlide.target);
+    }
+    if (slides.length > 1) return "";
+    var elements = root.children.filter(function (c) {
+      return c.tag !== "script";
+    });
+    var main = elements.filter(function (c) { return c.tag !== "style"; });
+    if (main.length !== 1) return "";
+    if (main[0].tag === "section") return "";
+    return raw.slice(elements[0].tagStart,
+      elements[elements.length - 1].outerEnd).trim();
+  };
+  PS.extractScratchSlideReplacement = function (text, slideIndex,
+      originalCount) {
+    var raw = String(text || "").replace(/```(?:html)?/gi, "").trim();
+    if (!raw) return "";
+    var root = parseTagTree(raw);
+    var slides = collectSlides(root, []);
+    if (slides.length === 1) return nodeOuter(raw, slides[0]);
+    if (slides.length === originalCount && slides[slideIndex])
+      return nodeOuter(raw, slides[slideIndex]);
+    return "";
+  };
+
+  /* Surgical splice: replace exactly the addressed element's byte
+     range. Prefix and suffix of the deck are returned untouched,
+     so the rest of the deck is byte-for-byte identical. */
+  PS.replaceScratchElementHtml = function (html, address, replacement) {
+    var src = String(html || "");
+    var found = locateScratchAddress(src, address);
+    if (!found || !replacement) return null;
+    var clean = PS.sanitizeScratchHtml(String(replacement)).html.trim();
+    if (!clean) return null;
+    clean = mergeOpeningAttrs(found.target, clean);
+    return src.slice(0, found.target.tagStart) + clean +
+      src.slice(found.target.outerEnd);
+  };
+  PS.replaceScratchSlideHtml = function (html, slideIndex, replacement) {
+    var src = String(html || "");
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    var slide = slides[slideIndex];
+    if (!slide || !replacement) return null;
+    var clean = PS.sanitizeScratchHtml(String(replacement)).html.trim();
+    if (!clean) return null;
+    clean = mergeOpeningAttrs(slide, clean);
+    return src.slice(0, slide.tagStart) + clean +
+      src.slice(slide.outerEnd);
+  };
+  PS.scratchSlideHtml = function (html, slideIndex) {
+    var src = String(html || "");
+    var slides = collectSlides(parseTagTree(src), []);
+    return slides[slideIndex] ? nodeOuter(src, slides[slideIndex]) : "";
+  };
+  PS.scratchElementHtml = function (html, address) {
+    var src = String(html || "");
+    var found = locateScratchAddress(src, address);
+    return found ? nodeOuter(src, found.target) : "";
+  };
 
   /* Apply one direct text edit to the saved deck HTML. The address
      is verified against the old text; if the deck's own JS moved
@@ -3052,6 +3407,237 @@
     return out;
   };
 
+  /* ---- edit scope resolution: element > slide > deck ----
+     Control requirement: an AI edit changes only what was asked.
+     A selected element is edited alone; an element the request
+     names ("הלב בשקף פתיחה") is found on that slide and edited
+     alone; anything else focused edits one slide. Only an
+     explicitly deck-wide or slide-count-changing request sends
+     the whole deck. Outside the scope the saved HTML is spliced
+     byte-for-byte, so the model physically cannot change it. */
+  var EDIT_SYNONYMS = {
+    "לב": ["heart"], "רכב": ["car"], "מכונית": ["car"],
+    "ירח": ["moon"], "כביש": ["road"], "עץ": ["tree"],
+    "תרשים": ["diagram", "chart"], "גרף": ["chart", "graph"],
+    "תמונה": ["image", "picture", "photo"], "איור": ["illustration"],
+    "כותרת": ["title", "heading", "headline"],
+    "רקע": ["background", "bg"], "בלון": ["balloon"],
+    "צנתר": ["catheter"], "עורק": ["artery"],
+    "פלאק": ["plaque"], "קריש": ["clot", "thrombus"],
+    "בוכנה": ["piston"], "מנוע": ["engine"],
+    "מזגן": ["air", "conditioner", "ac"], "עין": ["eye"],
+    "מוח": ["brain"], "ריאה": ["lung"], "כליה": ["kidney"],
+    "כבד": ["liver"], "עצם": ["bone"], "שן": ["tooth"],
+    "יד": ["hand"], "רגל": ["leg", "foot"], "ראש": ["head"],
+    "שמש": ["sun"], "ענן": ["cloud"], "הר": ["mountain"],
+    "ים": ["sea", "ocean"], "בית": ["house", "home"],
+    "דמות": ["character", "figure"], "אדם": ["person", "man"],
+    "אישה": ["woman"], "ילד": ["child", "kid"],
+    "טבלה": ["table"], "רשימה": ["list"],
+    "כפתור": ["button"], "לוגו": ["logo"], "מפה": ["map"],
+    "שעון": ["clock"], "טלפון": ["phone"], "מחשב": ["computer"]
+  };
+  function editTokens(text) {
+    var raw = String(text || "").toLowerCase()
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .split(/[^a-z0-9\u0590-\u05FF]+/).filter(Boolean);
+    var out = {};
+    raw.forEach(function (w) {
+      out[w] = 1;
+      var v = w;
+      /* Hebrew clitic prefixes: הלב / ללב / בלב -> לב */
+      while (v.length > 2 && /^[והלבמכש]/.test(v)) {
+        v = v.slice(1);
+        out[v] = 1;
+      }
+      (EDIT_SYNONYMS[w] || []).forEach(function (s) { out[s] = 1; });
+      Object.keys(EDIT_SYNONYMS).forEach(function (he) {
+        if (out[he]) EDIT_SYNONYMS[he].forEach(function (s) { out[s] = 1; });
+      });
+    });
+    return out;
+  }
+  var EDIT_STOPWORDS = {};
+  ("את של על בשקף שקף שקופית פתיחה הזה הזו הנוכחי תחליף החלף שנה " +
+   "תשנה בבקשה אני רוצה שיהיה תהיה יהיה לעשות תעשה הוסף תוסיף " +
+   "הגדל הקטן הזז תזיז צבע לאדום לכחול לירוק לצהוב לשחור ללבן " +
+   "יותר פחות מאוד קצת בלי עם או גם רק כל").split(/\s+/)
+    .forEach(function (w) { EDIT_STOPWORDS[w] = 1; });
+
+  function findMentionedElement(src, slide, instruction) {
+    var wanted = editTokens(instruction);
+    Object.keys(EDIT_STOPWORDS).forEach(function (w) { delete wanted[w]; });
+    if (!Object.keys(wanted).length) return null;
+    var slideLen = Math.max(1, slide.outerEnd - slide.tagStart);
+    var candidates = [];
+    (function walk(node, depth, inSvg, inNotes) {
+      node.children.forEach(function (child) {
+        var notes = inNotes || (child.tag === "aside" &&
+          classListOf(child).indexOf("notes") >= 0);
+        var svg = inSvg || child.tag === "svg";
+        if (!notes && child.tag !== "script" && child.tag !== "style" &&
+            !(inSvg && child.tag !== "svg")) {
+          var d = scratchNodeDescriptor(src, child);
+          var strong = editTokens([d.id, d.className, d.alt, d.label]
+            .join(" "));
+          var weak = editTokens(d.text);
+          var score = 0;
+          Object.keys(wanted).forEach(function (w) {
+            if (strong[w]) score += 5;
+            else if (weak[w]) score += 2;
+          });
+          /* a generic type word ("הכותרת", "התמונה", "התרשים")
+             identifies the element when it is the only one of its
+             kind; a tie falls back to slide scope below */
+          if ((child.tag === "img" && wanted["תמונה"]) ||
+              (child.tag === "svg" && wanted["תרשים"]) ||
+              (/^h[1-3]$/.test(child.tag) && wanted["כותרת"]))
+            score += 5;
+          var size = child.outerEnd - child.tagStart;
+          var media = /^(img|svg|figure|canvas|video|table)$/
+            .test(child.tag);
+          /* a wrapper covering (almost) the whole slide is the
+             slide layout, not the named element */
+          if (score >= 5 && (media || size < slideLen * 0.85))
+            candidates.push({ node: child, score: score,
+              depth: depth, size: size });
+        }
+        walk(child, depth + 1, svg, notes);
+      });
+    })(slide, 0, false, false);
+    if (!candidates.length) return null;
+    candidates.sort(function (a, b) {
+      return b.score - a.score || b.depth - a.depth || a.size - b.size;
+    });
+    var top = candidates[0];
+    var rival = candidates.filter(function (c) {
+      return c !== top && c.score === top.score &&
+        !(c.node.tagStart <= top.node.tagStart &&
+          c.node.outerEnd >= top.node.outerEnd) &&
+        !(top.node.tagStart <= c.node.tagStart &&
+          top.node.outerEnd >= c.node.outerEnd);
+    })[0];
+    return rival ? null : top.node;
+  }
+
+  function explicitEditSlide(instruction, count, current) {
+    var t = String(instruction || "");
+    var num = t.match(/(?:שקף|שקופית|slide)\s*(?:מספר\s*)?(\d+)/i);
+    if (num) {
+      var n = parseInt(num[1], 10) - 1;
+      if (n >= 0 && n < count) return { index: n, explicit: true };
+    }
+    if (/שקף פתיחה|שקופית פתיחה|השקף הראשון|השקופית הראשונה|שקף ראשון/.test(t))
+      return { index: 0, explicit: true };
+    if (/השקף האחרון|השקופית האחרונה|שקף סיום|שקופית סיום/.test(t))
+      return { index: count - 1, explicit: true };
+    if (/שקף הזה|השקף הזה|שקופית הזו|השקופית הזו|הנוכחי|הנוכחית|this slide/i.test(t))
+      return { index: current, explicit: true };
+    return { index: current, explicit: false };
+  }
+
+  PS.resolveScratchEditScope = function (deck, instruction, opts) {
+    opts = opts || {};
+    var src = String(deck && deck.html || "");
+    var count = PS.countScratchSlides(src);
+    var current = Math.max(0, Math.min(count - 1,
+      typeof opts.slideIndex === "number" ? opts.slideIndex : 0));
+    var t = String(instruction || "");
+    var deckWide =
+      /כל המצגת|בכל השקופיות|כל השקפים|בכל שקף|לאורך כל|every slide|whole deck|entire deck/i.test(t) ||
+      /הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|add a slide|delete a slide|remove a slide/i.test(t) ||
+      /(בנה|לבנות|עיצוב|מבנה|סיפור)[^.!?]{0,24}(מחדש|חדש)[^.!?]{0,24}(מצגת|הכול|הכל)/.test(t) ||
+      /שנה את המבנה של המצגת|סיפור חדש למצגת|redesign the deck|rebuild the deck/i.test(t);
+    if (deckWide || count < 2)
+      return { kind: "deck", slideIndex: current, count: count };
+    var target = explicitEditSlide(t, count, current);
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    var slide = slides[target.index];
+    if (!slide) return { kind: "deck", slideIndex: current, count: count };
+    /* 1. the element the user selected in the editor */
+    if (opts.elementAddress) {
+      var found = locateScratchAddress(src, opts.elementAddress);
+      if (found && (!target.explicit ||
+          found.address.slideIndex === target.index))
+        return { kind: "element", slideIndex: found.address.slideIndex,
+          count: count, address: found.address, selected: true,
+          descriptor: scratchNodeDescriptor(src, found.target) };
+    }
+    /* 2. the element the request names, on the target slide */
+    var mentioned = findMentionedElement(src, slide, t);
+    if (mentioned) {
+      var address = addressForNode(slides, slide, mentioned);
+      if (address)
+        return { kind: "element", slideIndex: target.index,
+          count: count, address: address, selected: false,
+          descriptor: scratchNodeDescriptor(src, mentioned) };
+    }
+    /* 3. one slide */
+    return { kind: "slide", slideIndex: target.index, count: count };
+  };
+
+  var SCOPED_EDIT_RULES = [
+    "- שנה אך ורק את מה שהתבקש. שום שינוי נוסף: לא ניסוח, לא צבע, לא מיקום, לא גודל, לא אנימציה ולא תוכן שלא התבקש במפורש. אם לא בטוח, השאר כמו שהוא.",
+    "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות, תאורה ופרספקטיבה כמו בהקשר שסופק. בלי מראה גנרי של AI: בלי גרדיאנט סגול, בלי צורות שטוחות בסגנון צייר, עם גרדיאנט, הצללה ועומק.",
+    "- שמור על שלבי class=\"step\" data-step ועל אנימציות קיימות כפי שהן, אלא אם השינוי עצמו נוגע בהן. אנימציה שייכת לשלב ומופעלת ממצבו הגלוי, לא ממטפל click נפרד.",
+    "- תוויות לפחות 16px על החלק שהן מתארות, גוף טקסט לפחות 18px, ניגודיות גבוהה, בלי חפיפת אותיות ובלי גלישה. אסור טקסט על תמונה בלי רקע חצי־אטום או צל חזק מאחוריו.",
+    "- בלי קבצים חיצוניים, בלי fetch/iframe/טפסים/onclick, בלי script חדש. CSS חדש רק בתוך <style> אחד עם סלקטורים ממוקדים לאלמנט או לשקף הזה בלבד, לא סלקטורים גלובליים.",
+    "- איורים מוטמעים הוחלפו במצייני מקום data:image/svg+xml,ps-asset-N: שמור כל מציין כזה בדיוק כפי שהוא, אל תשנה ואל תמציא מציינים. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו. סצנה חדשה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים, מתואמים כשלם, לא תמונה שטוחה אחת."
+  ];
+
+  PS.buildScratchElementEditPrompt = function (deck, instruction, scope,
+      elementHtml, relevantCss, context) {
+    context = context || {};
+    return [
+      "אתה עורך אלמנט אחד בלבד מתוך מצגת HTML קיימת. זו עריכה כירורגית, לא בנייה מחדש ולא עריכת שקף.",
+      "בקשת השינוי של המשתמש: \"" + String(instruction || "").trim() + "\"",
+      "המצגת: \"" + (deck.title || "") + "\". האלמנט נמצא בשקופית " +
+        (scope.slideIndex + 1) + " מתוך " + scope.count +
+        (context.heading ? " (\"" + context.heading + "\")" : "") + ".",
+      context.parentChain
+        ? "הקשר מינימלי, שרשרת ההורים של האלמנט: " + context.parentChain
+        : "",
+      context.slideOpening
+        ? "תגית הפתיחה של השקופית (רקע ומסגרת, לא לעריכה): " +
+          context.slideOpening
+        : "",
+      "",
+      "כללים מחייבים:",
+      "- החזר אך ורק את האלמנט החלופי אחד, באותו מקום ובאותו גודל ומיקום כלליים, כך שייכנס בדיוק במקום האלמנט הקיים בלי לשבור את הפריסה. אפשר להקדים <style> אחד ממוקד לאלמנט. בלי section.slide, בלי מסמך HTML, בלי הסברים ובלי גדרות Markdown.",
+      "- שמור על ה־class, ה־id, ה־style, ה־data-step והממדים הקיימים של האלמנט, אלא אם השינוי עצמו מחייב לשנות אותם. המערכת ממזגת אותם בחזרה אם שכחת, אבל אל תסמוך על זה.",
+    ].concat(SCOPED_EDIT_RULES).concat([
+      "",
+      "CSS קיים שרלוונטי לאלמנט הזה בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
+      relevantCss || "(אין)",
+      "",
+      "האלמנט הקיים, זה כל מה שאתה עורך:",
+      elementHtml
+    ]).filter(function (l) { return l !== ""; }).join("\n");
+  };
+
+  PS.buildScratchSlideEditPrompt = function (deck, instruction, scope,
+      slideHtml, relevantCss) {
+    return [
+      "אתה עורך שקופית אחת בלבד מתוך מצגת HTML קיימת. זו עריכה, לא בנייה מחדש.",
+      "בקשת השינוי של המשתמש: \"" + String(instruction || "").trim() + "\"",
+      "המצגת: \"" + (deck.title || "") + "\". זו שקופית " +
+        (scope.slideIndex + 1) + " מתוך " + scope.count +
+        ". שאר השקופיות לא נשלחו אליך ולא ישתנו.",
+      "",
+      "כללים מחייבים:",
+      "- החזר אך ורק את השקופית החלופית אחת, <section class=\"slide\" data-slide>...</section>, בלי מסמך HTML, בלי שקופיות נוספות, בלי הסברים ובלי גדרות Markdown.",
+      "- שמור על מבנה, קומפוזיציה, טקסטים, הערות aside.notes ושלבי חשיפה שלא התבקש לשנות, מילה במילה ככל האפשר. שכבת רקע אחת בלבד לשקף.",
+    ].concat(SCOPED_EDIT_RULES).concat([
+      "",
+      "CSS קיים שרלוונטי לשקופית הזו בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
+      relevantCss || "(אין)",
+      "",
+      "השקופית הקיימת, זה כל מה שאתה עורך:",
+      slideHtml
+    ]).filter(function (l) { return l !== ""; }).join("\n");
+  };
+
   PS.buildScratchEditPrompt = function (deck, instruction, slideIndex) {
     var count = PS.countScratchSlides(deck.html);
     var headings = PS.scratchSlideInfo(deck.html).map(function (s, i) {
@@ -3129,6 +3715,7 @@
     var originalCount = PS.countScratchSlides(deck.html);
     var plannerLabel = "";
     var companionAvailable = false;
+    var companionFragmentEdit = true;
     function cancelled() {
       return typeof opts.isCancelled === "function" && opts.isCancelled();
     }
@@ -3138,6 +3725,9 @@
       return e;
     }
     var editSize = PS.classifyScratchEdit(instruction);
+    /* Scope first: element > slide > deck. A focused edit never
+       sends or returns the whole deck, however it is routed. */
+    var scope = PS.resolveScratchEditScope(deck, instruction, opts);
     var apiProvider = opts.provider || "gemini";
     var apiModel = editSize.size === "small"
       ? (FAST_EDIT_MODELS[apiProvider] || opts.model) : opts.model;
@@ -3164,8 +3754,13 @@
           validate: validate,
           timeoutMs: opts.requestTimeoutMs || 300000 });
     }
-    function codexCall(prompt, validate) {
-      return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl })
+    function codexCall(prompt, validate, callOpts) {
+      callOpts = callOpts || {};
+      return PS.buildHtmlWithCodex(prompt, {
+          companionUrl: opts.companionUrl,
+          mode: callOpts.mode || "document",
+          effort: callOpts.effort ||
+            (editSize.size === "small" ? "low" : "medium") })
         .then(function (text) {
           if (typeof validate === "function" && !validate(text)) {
             var err = new Error("Codex מקומי החזיר פלט לא תקין, המצגת לא שונתה.");
@@ -3211,6 +3806,8 @@
           timeoutMs: 9000, retries: 1 })
         .then(function (health) {
           companionAvailable = !!health;
+          companionFragmentEdit = !!(health && health.capabilities &&
+            health.capabilities.fragmentEdit);
           var blocker = PS.companionScratchBlocker
             ? PS.companionScratchBlocker(health)
             : (health && PS.companionScratchReady &&
@@ -3230,61 +3827,158 @@
       onStatus(label);
       return providerCall(prompt, function (text) {
         return !!PS.extractHtmlDocument(text);
-      }).then(function (text) {
+      }, { mode: "document" }).then(function (text) {
         if (cancelled()) throw cancelError();
         var html = PS.extractHtmlDocument(text);
         if (!html) throw new Error("המודל לא החזיר מסמך HTML תקין, המצגת לא שונתה.");
         return PS.sanitizeScratchHtml(html).html;
       });
     }
-    var compact = PS.compactScratchAssets(deck.html);
-    if (compact.assets.length)
-      onStatus(compact.assets.length + " איורים מוטמעים הוחלפו במצייני מקום " +
-        "קצרים לפני השליחה (הבקשה קטנה ב־" +
-        Math.round(compact.savedBytes / 1024) + "KB) וישוחזרו אחרי העריכה…");
-    return chooseProvider().then(function () {
+    /* Scoped edit: send only the element (or slide) plus minimal
+       context, receive only that fragment, splice it back at the
+       exact byte range. No finalize, no global fixes, no refill
+       elsewhere: the rest of the deck is byte-for-byte identical,
+       and a one-element change no longer waits minutes while the
+       model re-emits every slide. */
+    function scopedEdit() {
+      var src = deck.html;
+      var root = parseTagTree(src);
+      var slides = collectSlides(root, []);
+      var slide = slides[scope.slideIndex];
+      if (!slide) throw new Error("השקופית לעריכה לא נמצאה, המצגת לא שונתה.");
+      var fragment, context = {}, scopeLabel;
+      if (scope.kind === "element") {
+        var found = locateScratchAddress(src, scope.address);
+        if (!found)
+          throw new Error("האלמנט לעריכה לא נמצא בקוד המצגת, המצגת לא שונתה.");
+        fragment = nodeOuter(src, found.target);
+        var chain = [], n = found.target.parent;
+        while (n && n !== slide && n.tag !== "#root") {
+          var d = scratchNodeDescriptor(src, n);
+          chain.unshift(d.tag.toLowerCase() +
+            (d.id ? "#" + d.id : "") +
+            (d.className ? "." + d.className.split(/\s+/).join(".") : ""));
+          n = n.parent;
+        }
+        context.parentChain = chain.join(" > ");
+        context.slideOpening = src.slice(slide.tagStart,
+          Math.min(slide.tagEnd, slide.tagStart + 320));
+        var infos = PS.scratchSlideInfo(src);
+        context.heading = infos[scope.slideIndex]
+          ? infos[scope.slideIndex].heading : "";
+        scopeLabel = "האלמנט " + descriptorLabel(scope.descriptor) +
+          " בשקופית " + (scope.slideIndex + 1) + " בלבד";
+      } else {
+        fragment = nodeOuter(src, slide);
+        scopeLabel = "שקופית " + (scope.slideIndex + 1) + " בלבד";
+      }
+      var relevantCss = PS.scratchRelevantCss(src, fragment,
+        context.parentChain + " " + (context.slideOpening || ""));
+      /* compact embedded assets inside fragment+CSS together, so
+         placeholders are unique across both and restore exactly */
+      var marker = "\n<!--ps-scoped-css-->\n";
+      var compact = PS.compactScratchAssets(fragment + marker + relevantCss);
+      var splitAt = compact.html.indexOf(marker);
+      var compactFragment = compact.html.slice(0, splitAt);
+      var compactCss = compact.html.slice(splitAt + marker.length);
+      var prompt = scope.kind === "element"
+        ? PS.buildScratchElementEditPrompt(deck, instruction, scope,
+            compactFragment, compactCss, context)
+        : PS.buildScratchSlideEditPrompt(deck, instruction, scope,
+            compactFragment, compactCss);
+      onStatus("עריכה ממוקדת ב" + scopeLabel + ": נשלחים רק " +
+        Math.max(1, Math.round(prompt.length / 1024)) + "KB במקום " +
+        Math.max(1, Math.round(src.length / 1024)) +
+        "KB של כל המצגת, ושאר המצגת נשארת זהה בייט־לבית…" +
+        (plannerLabel === "Codex מקומי" && !companionFragmentEdit
+          ? " שימו לב: השרת המקומי ישן ואין בו מצב פרגמנט, אז Codex " +
+            "עלול להחזיר מסמך שלם והעריכה תהיה אטית. עדכנו את תיקיית " +
+            "companion והפעילו מחדש את start-companion.bat."
+          : ""));
+      function extract(text) {
+        return scope.kind === "element"
+          ? PS.extractScratchElementReplacement(text, scope.address)
+          : PS.extractScratchSlideReplacement(text, scope.slideIndex,
+              originalCount);
+      }
+      if (cancelled()) return Promise.reject(cancelError());
+      return providerCall(prompt, function (text) {
+        return !!extract(text);
+      }, { mode: scope.kind,
+           effort: editSize.size === "small" ? "low" : "medium" })
+      .then(function (text) {
+        if (cancelled()) throw cancelError();
+        var replacement = extract(text);
+        if (!replacement)
+          throw new Error("המודל לא החזיר " +
+            (scope.kind === "element" ? "אלמנט חלופי אחד" :
+              "שקופית חלופית אחת") + ", המצגת לא שונתה.");
+        replacement = PS.restoreScratchAssets(replacement, compact.assets);
+        replacement = PS.restoreFilledIllustrations(fragment, replacement);
+        var fillOpts = Object.assign({}, opts, {
+          companionAvailable: companionAvailable });
+        /* illustration fill runs inside the fragment only */
+        return fillIllustrations(replacement, fillOpts, onStatus);
+      }).then(function (filled) {
+        if (cancelled()) throw cancelError();
+        var merged = scope.kind === "element"
+          ? PS.replaceScratchElementHtml(src, scope.address, filled.html)
+          : PS.replaceScratchSlideHtml(src, scope.slideIndex, filled.html);
+        if (!merged || PS.countScratchSlides(merged) !== originalCount)
+          throw new Error("החלפת ה" +
+            (scope.kind === "element" ? "אלמנט" : "שקופית") +
+            " נכשלה, המצגת לא שונתה.");
+        return { html: merged, summary: filled.summary, scoped: true };
+      });
+    }
+    function deckEdit() {
+      var compact = PS.compactScratchAssets(deck.html);
+      if (compact.assets.length)
+        onStatus(compact.assets.length + " איורים מוטמעים הוחלפו במצייני מקום " +
+          "קצרים לפני השליחה (הבקשה קטנה ב־" +
+          Math.round(compact.savedBytes / 1024) + "KB) וישוחזרו אחרי העריכה…");
       var prompt = PS.buildScratchEditPrompt(
         Object.assign({}, deck, { html: compact.html }),
         instruction, opts.slideIndex);
       return generate(prompt, plannerLabel === "Codex מקומי"
         ? "Codex מקומי מיישם את השינוי על המצגת הקיימת…"
-        : plannerLabel + " מיישם את השינוי על המצגת הקיימת…");
-    }).then(function (html) {
-      var count = PS.countScratchSlides(html);
-      var wantsCountChange = /הוסף|הוסיפ|מחק|הסר|שקופית נוספת|עוד שקף|פחות שקף/.test(instruction);
-      if (count === originalCount || wantsCountChange) return html;
-      /* One repair chance: restore exact count without undoing
-         the requested change. Otherwise reject, keep original. */
-      var fixPrompt = [
-        "ערכת מצגת HTML אבל שינית את מספר השקופיות ל־" + count +
-          " במקום " + originalCount + ". הבקשה הייתה: \"" + instruction + "\"",
-        "תקן ל־" + originalCount + " שקופיות בדיוק, שמור על השינוי שהתבקש ועל כל העיצוב הקיים,",
-        "והחזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
-      ].join("\n");
-      return generate(fixPrompt, "המודל שינה את מספר השקופיות, מתקן ל־" +
-        originalCount + " בדיוק…").then(function (fixed) {
-        if (PS.countScratchSlides(fixed) !== originalCount)
-          throw new Error("המודל שינה את מספר השקופיות ל־" +
-            PS.countScratchSlides(fixed) + " במקום " + originalCount +
-            ", לכן העריכה לא התקבלה והמצגת נשארה כמו שהייתה.");
-        return fixed;
+        : plannerLabel + " מיישם את השינוי על המצגת הקיימת…")
+      .then(function (html) {
+        var count = PS.countScratchSlides(html);
+        var wantsCountChange = /הוסף|הוסיפ|מחק|הסר|שקופית נוספת|עוד שקף|פחות שקף/.test(instruction);
+        if (count === originalCount || wantsCountChange) return html;
+        var fixPrompt = [
+          "ערכת מצגת HTML אבל שינית את מספר השקופיות ל־" + count +
+            " במקום " + originalCount + ". הבקשה הייתה: \"" + instruction + "\"",
+          "תקן ל־" + originalCount + " שקופיות בדיוק, שמור על השינוי שהתבקש ועל כל העיצוב הקיים,",
+          "והחזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
+        ].join("\n");
+        return generate(fixPrompt, "המודל שינה את מספר השקופיות, מתקן ל־" +
+          originalCount + " בדיוק…").then(function (fixed) {
+          if (PS.countScratchSlides(fixed) !== originalCount)
+            throw new Error("המודל שינה את מספר השקופיות ל־" +
+              PS.countScratchSlides(fixed) + " במקום " + originalCount +
+              ", לכן העריכה לא התקבלה והמצגת נשארה כמו שהייתה.");
+          return fixed;
+        });
+      }).then(function (html) {
+        if (cancelled()) throw cancelError();
+        var fillOpts = Object.assign({}, opts, {
+          companionAvailable: companionAvailable });
+        html = PS.restoreScratchAssets(html, compact.assets);
+        html = PS.restoreFilledIllustrations(deck.html, html);
+        return fillIllustrations(html, fillOpts, onStatus);
+      }).then(function (filled) {
+        return { html: PS.finalizeScratchHtml(
+          PS.fixScratchTextOnImageContrast(filled.html).html),
+          summary: filled.summary, scoped: false };
       });
-    }).then(function (html) {
-      if (cancelled()) throw cancelError();
-      var fillOpts = Object.assign({}, opts, {
-        companionAvailable: companionAvailable });
-      /* placeholders back to the original embedded illustrations,
-         byte-for-byte, then the filled-illustration guard */
-      html = PS.restoreScratchAssets(html, compact.assets);
-      /* illustrations already filled in the original deck are
-         restored if the model emptied them, never regenerated */
-      html = PS.restoreFilledIllustrations(deck.html, html);
-      return fillIllustrations(html, fillOpts, onStatus);
+    }
+    return chooseProvider().then(function () {
+      return scope.kind === "deck" ? deckEdit() : scopedEdit();
     }).then(function (filled) {
       if (cancelled()) throw cancelError();
-      /* an edit must not leave bare text sitting on an image */
-      var finalHtml = PS.finalizeScratchHtml(
-        PS.fixScratchTextOnImageContrast(filled.html).html);
+      var finalHtml = filled.html;
       var edited = PS.scratchDeckFromHtml(finalHtml, {
         planner: deck.planner || plannerLabel,
         slideCount: PS.countScratchSlides(finalHtml),
@@ -3295,7 +3989,11 @@
       edited.title = deck.title;
       edited.updatedAt = Date.now();
       onStatus("השינוי יושם על ידי " + plannerLabel + ": " +
-        edited.slides.length + " שקופיות, העיצוב שלא התבקש לשנות נשמר.");
+        edited.slides.length + " שקופיות" +
+        (filled.scoped
+          ? ", ורק ה" + (scope.kind === "element" ? "אלמנט" : "שקופית") +
+            " שהתבקש השתנה, שאר המצגת זהה בייט־לבית."
+          : ", העיצוב שלא התבקש לשנות נשמר."));
       return edited;
     }).catch(function (err) {
       if (err && err.cancelled) throw err;

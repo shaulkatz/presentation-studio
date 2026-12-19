@@ -26,6 +26,13 @@ if (args[0] === "exec") {
       console.error("rate limit: usage limit reached");
       process.exit(1);
     }
+    if (prompt.includes("FRAGMENT_TEST")) {
+      const frag = '<svg class="heart" aria-label="anatomical heart"><path d="M1 1"/></svg>';
+      const oi = args.indexOf("-o");
+      if (oi >= 0) fs.writeFileSync(args[oi + 1], frag);
+      console.log(frag);
+      return;
+    }
     if (prompt.includes("BUILD_TEST")) {
       const slides = [0,1,2,3].map((i) =>
         '<section class="slide" data-slide><h1>שקופית ' + (i + 1) + '</h1>' +
@@ -126,6 +133,7 @@ async function waitForHealth() {
     assert.strictEqual(health.version, 3);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
+    assert.strictEqual(health.capabilities.fragmentEdit, true);
     assert.strictEqual(health.capabilities.illustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
     console.log("✓ companion health v3 with plan + buildHtml capabilities");
@@ -268,6 +276,24 @@ async function waitForHealth() {
       "1.5MB build prompt accepted, got " + big.status);
     assert.ok((await big.json()).html.includes("שקופית"));
     console.log("✓ companion accepts >1MB edit prompt with embedded images");
+
+    /* scoped edit: fragment mode returns only the element, never
+       a forced full document (the 277-second whole-deck edit) */
+    const fragRes = await fetch(`http://127.0.0.1:${port}/build-html`, {
+      method: "POST",
+      headers: {
+        Origin: "https://shaulkatz.github.io",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ prompt: "FRAGMENT_TEST החלף את הלב",
+        mode: "element", effort: "low" })
+    });
+    assert.strictEqual(fragRes.status, 200);
+    const fragPayload = await fragRes.json();
+    assert.ok(fragPayload.html.startsWith("<svg"), "fragment returned");
+    assert.ok(!fragPayload.html.includes("<!DOCTYPE"),
+      "no forced full document in fragment mode");
+    console.log("✓ companion fragment mode returns one element only");
 
     console.log("All companion mock tests passed.");
   } finally {
