@@ -1975,6 +1975,67 @@ function geminiText(text) {
       assert.ok(irisIdx > eyeIdx,
         "panel order follows z-index, label behind eye, no snap-back");
 
+      /* Regression, reported stuck layer: after that cross-parent
+         reorder every listed layer carries explicit z-index, so a
+         later sibling reorder (rays behind retina) that only
+         moved the DOM node changed neither paint nor panel order
+         (collectLayers sorts by z first) and the layer could not
+         be moved further back, however often it was dragged.
+         Sibling reorders now re-assign z for the whole stack in
+         the intended order as well, all the way to either end. */
+      const requestLayersNow = () => {
+        fireD("message", { data: { type: "ps-layers-request",
+          slideIndex: 0 } });
+        return postedD.filter((d) => d.type === "ps-layers").pop().layers;
+      };
+      const layerByName = (layers, name) => layers.find(
+        (l) => l.descriptor && l.descriptor.name === name);
+      let stackNow = requestLayersNow();
+      fireD("message", { data: { type: "ps-reorder-layer",
+        from: layerByName(stackNow, "rays").address,
+        to: layerByName(stackNow, "retina").address,
+        placement: "behind" } });
+      const domZPost = postedD
+        .filter((d) => d.type === "ps-layer-reordered").pop();
+      assert.ok(domZPost && domZPost.mode === "dom" &&
+        Array.isArray(domZPost.assignments) &&
+        domZPost.assignments.length > 2,
+        "sibling reorder after explicit z posts DOM plus z assignments");
+      assert.ok(parseInt(raysGroup.style.zIndex, 10) <
+        parseInt(retinaGroup.style.zIndex, 10),
+        "rays z-index re-assigned behind retina, not left at old z");
+      stackNow = requestLayersNow();
+      assert.ok(stackNow.findIndex(
+          (l) => l.descriptor && l.descriptor.name === "rays") >
+        stackNow.findIndex(
+          (l) => l.descriptor && l.descriptor.name === "retina"),
+        "panel lists rays behind retina after sibling reorder, not stuck");
+      /* All the way back, then all the way front, then back
+         again: repeated reorders keep working in both
+         directions to the very ends of the stack. */
+      fireD("message", { data: { type: "ps-reorder-layer",
+        from: layerByName(stackNow, "rays").address,
+        to: stackNow[stackNow.length - 1].address,
+        placement: "behind" } });
+      stackNow = requestLayersNow();
+      assert.strictEqual(
+        stackNow[stackNow.length - 1].descriptor.name, "rays",
+        "layer sends all the way to the back of the stack");
+      fireD("message", { data: { type: "ps-reorder-layer",
+        from: layerByName(stackNow, "rays").address,
+        to: stackNow[0].address, placement: "front" } });
+      stackNow = requestLayersNow();
+      assert.strictEqual(stackNow[0].descriptor.name, "rays",
+        "layer brings all the way to the front of the stack");
+      fireD("message", { data: { type: "ps-reorder-layer",
+        from: layerByName(stackNow, "rays").address,
+        to: stackNow[stackNow.length - 1].address,
+        placement: "behind" } });
+      stackNow = requestLayersNow();
+      assert.strictEqual(
+        stackNow[stackNow.length - 1].descriptor.name, "rays",
+        "layer sends to the back again after being at the front");
+
       /* Persisting the reorder into the saved HTML: DOM mode
          cuts and inserts the exact element; z mode writes only
          z-index/position into opening tags. */
@@ -2010,6 +2071,23 @@ function geminiText(text) {
         mode: "dom", from: addrOf([2, 0], "SPAN"),
         to: addrOf([3], "IMG"), placement: "front" }), null,
         "DOM reorder across parents is refused, never guessed");
+      /* Sibling reorder carrying z assignments (explicit z
+         already in the stack): z is written first at the
+         pre-move addresses, then the DOM cut, so the saved
+         HTML has both the new document order and the new z. */
+      const domZMoved = PS.applyScratchLayerReorder(reorderHtml, {
+        mode: "dom", from: addrOf([1], "DIV", 1),
+        to: addrOf([0], "DIV", 0), placement: "behind",
+        assignments: [
+          { address: addrOf([1], "DIV", 1), zIndex: 10,
+            position: "relative" },
+          { address: addrOf([0], "DIV", 0), zIndex: 20,
+            position: "" }] });
+      assert.ok(domZMoved &&
+        domZMoved.indexOf('class="b"') < domZMoved.indexOf('class="a"') &&
+        /<div class="b" style="[^"]*z-index:10;/.test(domZMoved) &&
+        /<div class="a" style="z-index:20;">/.test(domZMoved),
+        "DOM+z reorder persists both halves, got " + domZMoved);
 
       /* Panel UI: drag handle, drop indicator, front/back
          markers, selected badge and arrange buttons. */
@@ -2019,8 +2097,12 @@ function geminiText(text) {
         editorSrcL.includes("קדמת השקף") &&
         editorSrcL.includes("רקע השקף") &&
         editorSrcL.includes("לקדמה") &&
-        editorSrcL.includes("לאחורה"),
-        "layers panel has drag, drop line, markers and arrange buttons");
+        editorSrcL.includes("לאחורה") &&
+        editorSrcL.includes("if (i === index) continue;") &&
+        editorSrcL.includes("scrollTimer"),
+        "layers panel drag excludes the dragged row from the " +
+        "insertion scan and auto-scrolls at the list edges, " +
+        "so a row drags all the way to either end");
       assert.ok(cssSrcL.includes(".layer-handle") &&
         cssSrcL.includes(".layer-drop-before") &&
         cssSrcL.includes(".layer-actions") &&

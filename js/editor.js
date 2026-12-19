@@ -203,11 +203,36 @@
         var onHandle = e.target === handle;
         if (e.pointerType === "touch" && !onHandle) return;
         var startY = e.clientY, dragging = false, insertAt = index;
+        var lastY = e.clientY, scrollTimer = null;
         try { row.setPointerCapture(e.pointerId); } catch (err) {}
         function clearDropMarks() {
           rows.forEach(function (r) {
             r.classList.remove("layer-drop-before", "layer-drop-after");
           });
+        }
+        function updateDrop(clientY) {
+          /* The dragged row itself is excluded from the scan: it
+             follows the pointer via transform, so its own
+             midpoint sits under the pointer and used to stop the
+             scan at the row's old place, making it impossible to
+             drag further back (or forward, depending where the
+             row was grabbed). The other rows are static, so
+             their midpoints give the exact insertion point, all
+             the way to either end of the stack. */
+          insertAt = rows.length;
+          for (var i = 0; i < rows.length; i++) {
+            if (i === index) continue;
+            var r = rows[i].getBoundingClientRect();
+            if (clientY < r.top + r.height / 2) { insertAt = i; break; }
+          }
+          clearDropMarks();
+          if (insertAt < rows.length)
+            rows[insertAt].classList.add("layer-drop-before");
+          else if (rows.length)
+            rows[rows.length - 1].classList.add("layer-drop-after");
+        }
+        function stopAutoScroll() {
+          if (scrollTimer) { clearInterval(scrollTimer); scrollTimer = null; }
         }
         function onMove(ev) {
           var dy = ev.clientY - startY;
@@ -219,22 +244,28 @@
             selectRow();
           }
           ev.preventDefault();
+          lastY = ev.clientY;
           row.style.transform = "translateY(" + dy + "px)";
+          updateDrop(lastY);
+          /* Holding the pointer at either edge of the list keeps
+             scrolling it (a timer, not only pointermove events),
+             so the first and last rows are reachable even when
+             the stack is taller than the panel. */
           var wrapRect = wrap.getBoundingClientRect();
-          if (ev.clientY < wrapRect.top + 28) wrap.scrollTop -= 8;
-          else if (ev.clientY > wrapRect.bottom - 28) wrap.scrollTop += 8;
-          insertAt = rows.length;
-          for (var i = 0; i < rows.length; i++) {
-            var r = rows[i].getBoundingClientRect();
-            if (ev.clientY < r.top + r.height / 2) { insertAt = i; break; }
+          var edge = lastY < wrapRect.top + 28 ? -1
+            : lastY > wrapRect.bottom - 28 ? 1 : 0;
+          if (!edge) stopAutoScroll();
+          else if (!scrollTimer) {
+            scrollTimer = setInterval(function () {
+              var before = wrap.scrollTop;
+              wrap.scrollTop += edge * 10;
+              if (wrap.scrollTop === before) { stopAutoScroll(); return; }
+              updateDrop(lastY);
+            }, 50);
           }
-          clearDropMarks();
-          if (insertAt < rows.length)
-            rows[insertAt].classList.add("layer-drop-before");
-          else if (rows.length)
-            rows[rows.length - 1].classList.add("layer-drop-after");
         }
         function onUp() {
+          stopAutoScroll();
           row.removeEventListener("pointermove", onMove);
           row.removeEventListener("pointerup", onUp);
           row.removeEventListener("pointercancel", onUp);
