@@ -91,11 +91,53 @@
       $("genCreateBtn").textContent = mode === "ai" ? "✨ בנה מצגת עם AI" : "צור מצגת מעוצבת";
       if (mode === "ai") refreshAiKeyHelp();
     }
+    function selectedAiModel() {
+      var select = $("aiModelSelect");
+      if (!select) return "";
+      return select.value === "__custom"
+        ? $("aiModelCustom").value.trim()
+        : select.value;
+    }
+    function refreshAiModelHelp() {
+      var provider = $("aiProvider").value;
+      var info = PS.AI_PROVIDERS[provider];
+      var select = $("aiModelSelect");
+      var custom = select.value === "__custom";
+      $("aiModelCustomField").classList.toggle("hidden", !custom);
+      var chosen = (info.models || []).filter(function (m) {
+        return m.id === select.value;
+      })[0];
+      $("aiModelHelp").textContent = custom
+        ? "אפשר להקליד כל שם מודל שהספק תומך בו. הבחירה נשמרת בדפדפן הזה."
+        : (chosen ? chosen.description : "");
+    }
+    function refreshAiModelOptions() {
+      var provider = $("aiProvider").value;
+      var info = PS.AI_PROVIDERS[provider];
+      var saved = PS.aiLoadModel(provider);
+      var select = $("aiModelSelect");
+      select.innerHTML = "";
+      (info.models || []).forEach(function (m) {
+        var option = document.createElement("option");
+        option.value = m.id;
+        option.textContent = m.label;
+        select.appendChild(option);
+      });
+      var customOption = document.createElement("option");
+      customOption.value = "__custom";
+      customOption.textContent = "מודל אחר…";
+      select.appendChild(customOption);
+      var known = (info.models || []).some(function (m) { return m.id === saved; });
+      select.value = known ? saved : "__custom";
+      $("aiModelCustom").value = known ? "" : saved;
+      $("aiModelCustom").placeholder = info.model;
+      refreshAiModelHelp();
+    }
     function refreshAiKeyHelp() {
       var provider = $("aiProvider").value;
       var info = PS.AI_PROVIDERS[provider];
       $("aiApiKey").value = PS.aiLoadKey(provider);
-      $("aiModel").value = PS.aiLoadModel(provider);
+      refreshAiModelOptions();
       $("aiKeyHelp").innerHTML = PS.aiLoadKey(provider)
         ? "המפתח שמור בדפדפן הזה. אפשר להחליף אותו בכל רגע."
         : info.keyHelp + ' <a href="' + info.keyUrl + '" target="_blank" rel="noopener">להוצאת מפתח</a>';
@@ -103,8 +145,13 @@
     $("modeOutlineBtn").addEventListener("click", function () { setGenMode("outline"); });
     $("modeAiBtn").addEventListener("click", function () { setGenMode("ai"); });
     $("aiProvider").addEventListener("change", refreshAiKeyHelp);
-    $("aiModel").addEventListener("change", function () {
-      PS.aiSaveModel($("aiProvider").value, $("aiModel").value.trim());
+    $("aiModelSelect").addEventListener("change", function () {
+      refreshAiModelHelp();
+      PS.aiSaveModel($("aiProvider").value, selectedAiModel());
+      if ($("aiModelSelect").value === "__custom") $("aiModelCustom").focus();
+    });
+    $("aiModelCustom").addEventListener("change", function () {
+      PS.aiSaveModel($("aiProvider").value, selectedAiModel());
     });
     function currentFreeIllustrationSettings() {
       return {
@@ -203,7 +250,7 @@
         return;
       }
       PS.aiSaveKey(provider, key);
-      PS.aiSaveModel(provider, $("aiModel").value.trim());
+      PS.aiSaveModel(provider, selectedAiModel());
       var btn = $("genCreateBtn");
       btn.disabled = true;
       btn.textContent = "⏳ בונה את המצגת…";
@@ -222,7 +269,7 @@
         apiKey: key,
         request: $("aiRequest").value,
         slideCount: $("aiSlideCount").value,
-        model: $("aiModel").value,
+        model: selectedAiModel(),
         themeKey: $("genTheme").value,
         visualMode: visualMode,
         imageModel: $("aiIllustrationModel") ? $("aiIllustrationModel").value : "",

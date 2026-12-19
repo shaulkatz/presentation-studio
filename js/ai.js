@@ -6,12 +6,24 @@
     gemini: {
       name: "Google Gemini",
       model: "gemini-4-hydrogen",
+      models: [
+        { id: "gemini-4-hydrogen", label: "Gemini 4 Hydrogen — החזק ביותר", description: "החזק ביותר מבין המודלים החינמיים, לתוכן העמוק והמדויק ביותר. עלול להיות עמוס בשעות שיא; בעומס המערכת עוברת אוטומטית ל־Gemini 3.8 Flash." },
+        { id: "gemini-3.8-flash", label: "Gemini 3.8 Flash — מהיר ויציב", description: "מהיר ויציב, עם איכות גבוהה מאוד. בחירה טובה כשהמודל החזק עמוס או כשחשוב שהבנייה תסתיים בלי המתנה." },
+        { id: "gemini-3.6-flash", label: "Gemini 3.6 Flash — חלופה חינמית", description: "מודל חינמי נוסף ממשפחת Flash. שימושי כחלופה אם אחד המודלים האחרים עמוס." },
+        { id: "gemini-3.5-flash-lite", label: "Gemini 3.5 Flash-Lite — קל ומהיר", description: "הקל והמהיר ביותר מבין האפשרויות החינמיות. מתאים למצגות פשוטות וקצרות; התוכן עשוי להיות פחות עמוק." }
+      ],
       keyUrl: "https://aistudio.google.com/apikey",
       keyHelp: "איך מוציאים מפתח חינמי? נכנסים ל־aistudio.google.com/apikey, מתחברים עם חשבון גוגל, לוחצים Create API key, מעתיקים את המפתח ומדביקים כאן. שימו לב: מנוי Gemini עצמו לא נותן מפתח API — המפתח מ־AI Studio נפרד, חינמי, בלי כרטיס אשראי, עם מכסה יומית נדיבה."
     },
     openai: {
       name: "OpenAI",
       model: "gpt-4o-mini",
+      models: [
+        { id: "gpt-4o-mini", label: "GPT-4o mini — מאוזן וחסכוני", description: "ברירת המחדל הנוכחית: מהיר, חסכוני ומתאים לרוב המצגות. החיוב הוא לפי שימוש ב־API, בנפרד ממנוי ChatGPT." },
+        { id: "gpt-6-luna", label: "GPT-6 Luna — חדש, מהיר וחסכוני", description: "מודל קטן וחדש יותר, מהיר וחסכוני. מתאים למצגות רגילות כשרוצים תגובה זריזה." },
+        { id: "gpt-6.1-terra", label: "GPT-6.1 Terra — חזק ומאוזן", description: "איכות גבוהה יותר מהמודלים הקטנים, במחיר ביניים. בחירה טובה למצגות עם תוכן מורכב." },
+        { id: "gpt-6.2-sol", label: "GPT-6.2 Sol — החזק ביותר כאן", description: "האפשרות החזקה ביותר בתפריט OpenAI, לתוכן העמוק ביותר. עלות השימוש גבוהה יותר מהאפשרויות הקטנות." }
+      ],
       keyUrl: "https://platform.openai.com/api-keys",
       keyHelp: "אין מפתח? נכנסים לפלטפורמת OpenAI, יוצרים מפתח חדש ומדביקים כאן."
     }

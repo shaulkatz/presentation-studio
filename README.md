@@ -23,7 +23,8 @@ An animated HTML presentation studio with a full visual editor. No build step �
 הבנייה משתמשת במודל שפה מהדפדפן: Google Gemini (מפתח חינמי מ־
 [AI Studio](https://aistudio.google.com/apikey)) או OpenAI.
 שימו לב: מנוי Gemini עצמו אינו נותן מפתח API — המפתח החינמי מ־AI Studio נפרד,
-בלי כרטיס אשראי ועם מכסה יומית. שם המודל (ברירת מחדל `gemini-4-hydrogen`) ניתן לשינוי בהגדרות.
+בלי כרטיס אשראי ועם מכסה יומית. המודל נבחר מתפריט עם תיאור קצר לכל אפשרות
+(ברירת מחדל `gemini-4-hydrogen`), ויש גם אפשרות "מודל אחר" להקלדת שם ידנית.
 המפתח מוזן פעם אחת, נשמר רק ב־localStorage בדפדפן של המשתמש,
 ונשלח רק לספק שנבחר — לעולם לא לשרת אחר ולא לתוך קובצי המצגת.
 

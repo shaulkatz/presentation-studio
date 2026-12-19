@@ -232,8 +232,12 @@
     <label class="field">מפתח API
       <input id="aiApiKey" type="password" dir="ltr" placeholder="הדביקו כאן את המפתח" autocomplete="off">
     </label>
-    <label class="field">שם מודל (אפשר לשנות אם שמות המודלים ישתנו)
-      <input id="aiModel" type="text" dir="ltr" placeholder="gemini-4-hydrogen" autocomplete="off">
+    <label class="field">מודל
+      <select id="aiModelSelect"></select>
+    </label>
+    <p class="modal-hint" id="aiModelHelp"></p>
+    <label class="field hidden" id="aiModelCustomField">שם מודל אחר
+      <input id="aiModelCustom" type="text" dir="ltr" placeholder="הקלידו שם מודל" autocomplete="off">
     </label>
     <p class="modal-hint" id="aiKeyHelp"></p>
     <p class="modal-hint">
