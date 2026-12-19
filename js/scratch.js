@@ -89,41 +89,58 @@
   };
   PS.articleSlideRoles = function (slideCount) {
     var count = Math.max(4, Math.min(40, parseInt(slideCount, 10) || 12));
+    /* The article's own conclusion structure is the heart, not a
+       generic IMRaD checklist. When a paper divides its
+       conclusions by domain / field / category, methods compress
+       and the central block belongs to those domains: an overview
+       map, the exact conclusion for every domain, a cross-domain
+       synthesis and recommendations by domain. When it does not,
+       the same block follows the paper's own results/themes and
+       no domains are invented. */
+    var domain = function (n) {
+      return "מסקנות לפי תחום " + n + ": התחום או התחומים הבאים " +
+        "בחלוקה של המאמר עצמו, שם התחום ככותרת־טענה, המסקנה " +
+        "המדויקת שלו, הראיה שמאחוריה ומה היא אומרת בפועל. אם " +
+        "אין חלוקה לתחומים, הנושא או התוצאה המרכזיים הבאים לפי " +
+        "מבנה המאמר, בלי להמציא תחומים";
+    };
     var core = [
-      "שער ושאלת המחקר: הכותרת היא השאלה שהמאמר עונה עליה, לא שם המאמר בלבד",
+      "שער ושאלת המחקר: הכותרת היא השאלה שהמאמר עונה עליה, לא שם המאמר בלבד, ורמז אחד למסר המרכזי",
       "רקע ופער ידע: מה היה ידוע ומה עדיין לא היה ברור",
-      "מטרה והשערה: מה בדיוק נבדק, באוכלוסייה ובתוצא מוגדרים",
-      "עיצוב המחקר: סוג המחקר, מסגרת, תקופה וזרועות או קבוצות",
-      "אוכלוסייה: מי נכנס, מי הוחרג, וכמה נשארו לניתוח",
-      "חשיפה או התערבות מול השוואה: מה קיבלה כל קבוצה ומתי",
-      "תוצאים ומעקב: תוצא ראשוני, תוצאים משניים, משך ונקודות מדידה",
-      "ניתוח: שיטה סטטיסטית, התאמות, ומה עלול להטות את האומדן",
-      "זרימת משתתפים ומאפייני בסיס: האם הקבוצות היו דומות בתחילת הדרך",
+      "מטרה ועיצוב המחקר: מה נבדק, סוג המחקר, מסגרת, תקופה וזרועות או קבוצות",
+      "אוכלוסייה, חשיפה מול השוואה, תוצאים וניתוח: מי נכנס, מה קיבלה כל קבוצה, מה נמדד ואיך נותח, דחוס לשקף אחד כדי לפנות מקום למסקנות",
       "תוצאה ראשונית: גודל אפקט, מרווח סמך ומכנה, בגרף או במספר אחד ברור",
-      "תוצאות משניות, תת־קבוצות ונזקים: רק מה שמדווח, בלי לבחור רק את הנוח",
-      "פרשנות המחברים מול פרשנות זהירה: קשר אינו סיבתיות בלי הצדקה",
-      "חוזקות: מה במחקר הזה באמת משכנע",
-      "מגבלות והטיות: מה יכול להסביר את התוצאה אחרת, ומה לא ניתן להסיק",
-      "משמעות מעשית ומסר אחד לדיון: מה משתנה בהחלטה, ומה השאלה הבאה"
+      "מפת המסקנות לפי תחום: כל התחומים או הקטגוריות שהמאמר מחלק לפיהם את המסקנות, כל אחד עם מסקנתו בשורה אחת, כמפה שלמה וגלויה מהפתיחה. אם אין חלוקה כזו, מפת התוצאות והנושאים המרכזיים של המאמר",
+      domain("א"),
+      domain("ב"),
+      domain("ג"),
+      domain("ד ותחומים נוספים, מקובצים רק אם הם קרובים, אבל כל תחום נקוב בשמו עם מסקנתו"),
+      "סינתזה בין התחומים: איפה המסקנות מסכימות, איפה הן נבדלות, ומה הדפוס הכולל שעולה מהחלוקה לתחומים",
+      "פרשנות המחברים מול פרשנות זהירה והשוואה לידע קודם: קשר אינו סיבתיות בלי הצדקה, ומה המאמר מוסיף או סותר",
+      "חוזקות, מגבלות והטיות: מה באמת משכנע, מה יכול להסביר את התוצאה אחרת, ומה לא ניתן להסיק",
+      "משמעות מעשית והמלצות לפי תחום: מה משתנה בהחלטה בכל תחום, למי התוצאה רלוונטית ולמי לא",
+      "מסר אחד לדיון לפי תחום: המסקנה שצריך לזכור מכל תחום, ומה השאלה הבאה"
     ];
     if (count === core.length) return core.slice();
     if (count < core.length) {
-      /* keep the argument whole even when short */
-      var picks = [0, 3, 6, 9, 11, 13, 14, 1, 4, 7, 10, 12, 2, 5, 8]
+      /* keep the argument and the domain conclusions whole even
+         when short: question, design, primary result, domain map,
+         domain detail, synthesis, limitations, implication */
+      var picks = [0, 2, 4, 5, 6, 10, 12, 13, 14, 1, 3, 7, 11, 8, 9]
         .slice(0, count).sort(function (a, b) { return a - b; });
       return picks.map(function (i) { return core[i]; });
     }
     var roles = core.slice();
     var extras = [
-      "הקשר קליני: למי התוצאה רלוונטית ולמי לא",
-      "רגישות התוצאה: ניתוחי רגישות או בדיקות עקביות שדווחו",
-      "דיוק מול חשיבות: האם האפקט גדול מספיק כדי לשנות החלטה",
-      "מה לא דווח: מידע חסר שהקהל צריך לדעת שחסר",
-      "השוואה לידע קודם: מה המאמר מוסיף ומה הוא סותר"
+      domain("נוסף, בפירוט מלא"),
+      "ראיה נוספת לתחום אחד: המספרים, תת־הקבוצות או הנזקים שמאחורי המסקנה שלו",
+      "רגישות התוצאה: ניתוחי רגישות או בדיקות עקביות שדווחו, והאם הם משנים מסקנה של תחום כלשהו",
+      "דיוק מול חשיבות: האם האפקט בכל תחום גדול מספיק כדי לשנות החלטה",
+      "מה לא דווח: מידע חסר שהקהל צריך לדעת שחסר, ולאיזה תחום הוא חסר"
     ];
-    var at = roles.length - 1;
+    var at = 10; /* deepen the domain block, before synthesis */
     for (var i = 0; roles.length < count; i++)
-      roles.splice(at, 0, extras[i % extras.length] +
+      roles.splice(at + i, 0, extras[i % extras.length] +
         (i >= extras.length ? " (העמקה נוספת)" : ""));
     return roles;
   };
@@ -134,12 +151,15 @@
     var end = range && range.end ? range.end : roles.length;
     var lines = [
       "הצגת מאמר, מבנה טיעון מחייב (לא תבנית עיצוב): המצגת מספרת את המאמר כטיעון אחד: שאלה, שיטה, תוצאות, דיון, מגבלות, משמעות. אל תדחוס את כל המאמר לארבעה שקפים ואל תהפוך אותו לסיכום כללי. כל שקף עונה על שאלה אחת, וכותרתו היא הטענה או התשובה, לא תווית פרק יבשה כמו \"שיטות\" בלבד.",
+      "לב המאמר קודם למפה: לפני הכתיבה חלץ מהמאמר עצמו את שלד המסקנות שלו. רשום לעצמך כל תחום, קטגוריה, תת־קבוצה או נושא שהמאמר מחלק לפיהם את המסקנות, ואת המסקנה המדויקת של כל אחד, עם הראיה שמאחוריה. אם המאמר מחלק מסקנות לפי תחום, החלוקה הזו היא לב המצגת ולא תוספת בסוף: לפחות שליש מהשקפים, ובמצגת ארוכה כמחציתם, מוקדשים למפת התחומים, למסקנה של כל תחום, לסינתזה ביניהם ולהמלצות לפי תחום. שיטה ורקע נדחסים כדי לפנות להם מקום, לא להפך. שום תחום לא מושמט: תחומים רבים מקובצים רק כשהם קרובים באמת, וגם אז כל תחום נקוב בשמו עם מסקנתו שלו, לא נבלע במסקנה כללית אחת. אם המאמר לא מחלק לפי תחום, עקוב אחרי חלוקת התוצאות והנושאים שלו עצמו ואל תמציא תחומים.",
+      "מקור ארוך עשוי להגיע כקטעים מסומנים: תחילת המקור, לב המקור עם מסקנות ודיון ותחומים, וסוף המקור. הקטעים האלה הם המקום שבו המסקנות לפי תחום נמצאות; בנה מהם את בלוק התחומים ואל תסתפק בתקציר ובשיטה מההתחלה. מסקנות לפי תחום לא מופיעות רק בשקף הסיום: מפה שלהן מוקדם, פירוט במרכז, וסגירה לפי תחום בסוף.",
       "מפת השקפים המדויקת למצגת הזו:"
     ];
     for (var i = start; i < Math.min(end, roles.length); i++)
       lines.push("- שקופית " + (i + 1) + " מתוך " + slideCount + ": " + roles[i] + ".");
     lines.push(
-      "קומפוזיציית מאמר: הראיה היא הוויזואליה. שיטה נראית כזרימה או ציר זמן, תוצאה כגרף אפקט עם מרווח סמך, השוואה כטבלה שעוצבה מחדש למספרים החשובים בלבד, ומגבלה כתרשים של דרך חלופית להסביר את התוצאה. לא צילום טבלה מהמאמר, לא קיר טקסט, ולא שקף שהתוכן שלו דחוס בשליש העליון והחצי התחתון ריק. השתמש במלוא גובה 720px: כותרת־טענה, ראיה ויזואלית גדולה במרכז, ושורת פרשנות אחת שמחברת למסר. מספר תמיד עם מכנה, יחידה ומרווח סמך כשדווח; אם לא דווח, אמור בהערות הדובר שלא דווח ואל תמציא. הבחן במפורש בין קשר לסיבתיות, ובין מובהקות סטטיסטית לחשיבות מעשית.");
+      "קומפוזיציית מאמר: הראיה היא הוויזואליה. שיטה נראית כזרימה או ציר זמן, תוצאה כגרף אפקט עם מרווח סמך, השוואה כטבלה שעוצבה מחדש למספרים החשובים בלבד, מפת תחומים כמפה או מטריצה שכל תחום ומסקנתו נראים בה בבת אחת, ומגבלה כתרשים של דרך חלופית להסביר את התוצאה. לא צילום טבלה מהמאמר, לא קיר טקסט, ולא שקף שהתוכן שלו דחוס בשליש העליון והחצי התחתון ריק. השתמש במלוא גובה 720px: כותרת־טענה, ראיה ויזואלית גדולה במרכז, ושורת פרשנות אחת שמחברת למסר. מספר תמיד עם מכנה, יחידה ומרווח סמך כשדווח; אם לא דווח, אמור בהערות הדובר שלא דווח ואל תמציא. הבחן במפורש בין קשר לסיבתיות, ובין מובהקות סטטיסטית לחשיבות מעשית.",
+      "חשיפה בהצגת מאמר: מפת התחומים ומסקנות התחומים גלויות ושלמות מפתיחת השקף. לא חושפים תחום אחרי תחום בלחיצות ולא נקודה אחרי נקודה; הקהל צריך לראות את החלוקה כולה כדי להשוות בין תחומים. הדגשה או סימון של תחום אחד בכל פעם מותרת כשהמפה כולה כבר נראית. שלב לחיצה שמור רק לרצף שמלמד: זרימת משתתפים, בניית תוצאה, או שאלה ואז תשובה.");
     return lines;
   };
 
@@ -147,6 +167,21 @@
      not converge on the same look twice. No seed-world list: a
      random unrelated world (harbour, loom) fought the topic
      instead of freeing the model. */
+
+
+  /* Reveal only when it teaches. User feedback on an article deck:
+     too much staged reveal, slides opening nearly empty with no
+     learning value. The default slide opens substantially
+     complete; a click step is earned by causality, structure
+     building, comparison or prediction, never by a bullet list. */
+  var REVEAL_POLICY_LINES = [
+    "חשיפה הדרגתית רק כשיש לה ערך לימודי, לא כברירת מחדל:",
+    "- ברירת המחדל: שקף נפתח כמעט שלם. כותרת־טענה, הוויזואליה המרכזית ורוב התוכן גלויים מהפתיחה, לפחות כשני שלישים מהשקף. שקף שנפתח כמעט ריק ומתמלא בלחיצות בלי סיבה לימודית הוא כשל, גם אם האנימציה יפה.",
+    "- שלב לחיצה מרוויח את מקומו רק כשהסדר עצמו מלמד: סיבה ואז תוצאה, מבנה שנבנה חלק אחרי חלק, תהליך בזמן, השוואה שמתגלה מול בסיס שכבר נראה, נתון שמצטבר, או שאלה/ניחוש ואז תשובה. תוויות על תרשים שכבר גלוי יכולות להיחשף אחת אחת רק כשזה מכוון את העין לחלק שמדברים עליו.",
+    "- לא חושפים בלחיצות: רשימת נקודות, פסקאות, שורות טבלה, מסקנות לפי תחום, כרטיסים מקבילים או קישוט כניסה. אלה גלויים כולם מהפתיחה, כי הקהל צריך להשוות ולראות את השלם. אנימציית כניסה קצרה שמשחקת מעצמה בפתיחת השקף מותרת, אבל תוכן לא מחכה ללחיצה.",
+    "- תקציב שלבים: בדרך כלל אפס עד שני שלבי לחיצה לשקף, ושלושה או ארבעה רק במנגנון או מבנה מורכב שבאמת נבנה בשלבים. רוב השקפים במצגת בלי שלבי לחיצה בכלל. מנגנון מרכזי יכול להתנגן כרצף אחד בפתיחת השקף או בשלב אחד שמפעיל את כולו, במקום לפורר אותו ללחיצה לכל אלמנט.",
+    "- כשיש שלבים, מצב הפתיחה עדיין שלם וקריא: data-step=\"0\" או תוכן בלי step לכותרת, לוויזואליה ולטענה המרכזית, וכל שלב נוסף מוסיף רעיון אחד. לפני החזרה עבור שקף שקף ושאל על כל שלב: מה הקהל לומד מההמתנה ללחיצה הזו? אם אין תשובה, מחק את השלב והצג את התוכן מהפתיחה."
+  ];
 
   /* Choreography contract, shared by the build, slide-completion
      and AI-edit prompts. The failure it prevents: a deck whose
@@ -161,7 +196,7 @@
     "- כל אנימציה שייכת לשלב, לא ללחיצה: אלמנט שנחשף, זז או משתנה הוא חלק מאלמנט ה־step שלו, והתנועה שלו מוגדרת ב־CSS על מצב השלב הגלוי, למשל .step{opacity:0;transform:translateY(14px);transition:opacity .55s ease,transform .55s ease} ו־.step.visible{opacity:1;transform:none} ו־.step.visible .car{transform:translateX(-220px);transition:transform .9s ease .5s}. מטפל click נפרד שסופר לחיצות, שרשרת setTimeout שמניחה קצב לחיצות, או אנימציה שעובדת רק בלחיצת עכבר שוברים את האחידות הזו. ככה לחיצה, חצים, רווח, גלגלת ומגע נראים בדיוק אותו דבר.",
     "- סדר בתוך שלב: קודם החשיפה, טקסט, תווית או חלק תרשים נכנסים במעבר של 0.4 עד 0.7 שניות, ורק אחריה תנועת הסצנה, רכב זז, בוכנה נעה, זרימה מתחילה, עם transition-delay של כמשך החשיפה. לא באותו רגע ולא לפני החשיפה. תנועה מרכזית אחת לשלב, לא הכול זז ביחד.",
     "- מעברים נקיים: transition אחד ברור לכל אלמנט, 0.4 עד 0.8 שניות, easing טבעי, בלי קפיצות ובלי הבהובים. המצב הסופי של כל שלב יציב וקריא, וחזרה אחורה מחזירה את המצב הקודם בלי לשבור כלום.",
-    "- שקף נפתח במצב התחלתי ברור ולא ריק: מה שלא שייך לשלב גלוי מהפתיחה, שלבים ממוספרים ברצף מ־1, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
+    "- שקף נפתח כמעט שלם ולא ריק: כותרת, ויזואליה מרכזית ורוב התוכן גלויים מהפתיחה, שלבים רק כשהסדר מלמד וממוספרים ברצף, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
     "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי.",
     "- יחידה אחת, שלב אחד: תמונה או תרשים והכיתוב או ההסבר שלו הם אותו step בדיוק, בתוך אותו אלמנט עם אותו data-step. תמונה בשלב אחד והטקסט שלה בשלב אחר משאירים את הקהל עם תמונות ריקות: הקהל לא רואה תמונות ריקות בלי טקסט ואז את כל הטקסט בבת אחת.",
     "- סדר דטרמיניסטי: data-step ממוספר ברצף ובאותו סדר כמו הופעת האלמנטים במסמך, והחשיפה זהה בכל הרצה. מעבר אוטומטי בלי קלט, setInterval, setTimeout שמקדם שקף או שלב, או IntersectionObserver שחושף תוכן מעצמו, שובר את הקצב שהמציג שולט בו. רק לחיצה, חץ, רווח, גלגלת או החלקה מקדמים, וכל קלט אחד מקדם בדיוק שלב אחד שנראה לעין, בלי לחיצות ריקות.",
@@ -277,7 +312,8 @@
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. תמונה יפה ליד טקסט היא הזדמנות שהוחמצה כשהוויזואליה יכולה הייתה ללמד.",
       VISUAL_LANGUAGE_LINES.join("\n"),
       LABEL_AND_TERMINOLOGY_LINES.join("\n"),
-      "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
+      REVEAL_POLICY_LINES.join("\n"),
+      "- כששלב לחיצה באמת מלמד, סמן אותו class=\"step\" עם data-step ברצף; תוכן רגיל בלי step וגלוי מהפתיחה.",
       CHOREOGRAPHY_LINES.join("\n"),
       MECHANISM_LINES.join("\n"),
       COMPOSITION_LINES.join("\n"),
@@ -301,7 +337,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא עוגן מקור בהערות הדובר בלבד עם data-source-ref תקף בתוך aside.notes, על השקף הנראה אין מקור, מדד אמינות, [S1] או תג ללא עוגן, אין טענה מספרית או רפואית בלי עוגן בהערות ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא עוגן מקור בהערות הדובר בלבד עם data-source-ref תקף בתוך aside.notes, על השקף הנראה אין מקור, מדד אמינות, [S1] או תג ללא עוגן, אין טענה מספרית או רפואית בלי עוגן בהערות ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, בהצגת מאמר המסקנות לפי תחום או לפי חלוקת המאמר עצמו הן הבלוק המרכזי עם מפה, פירוט לכל תחום וסינתזה ולא רק שורת סיום, כל שקף נפתח כמעט שלם ושלבי לחיצה קיימים רק כשהסדר מלמד ולא לרשימות או למסקנות תחומים, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -1132,10 +1168,14 @@
     })();
     /* Article argument audit: a journal-club deck that never
        reaches methods, results, discussion, limitations or
-       implication is a summary, not a presentation of the paper. */
+       implication is a summary, not a presentation of the paper.
+       And when the paper divides its conclusions by domain, those
+       domain conclusions are the heart: a deck that mentions a
+       domain once, or parks conclusions on the closing slide,
+       missed the article even if every IMRaD heading is present. */
     if (PS.isArticlePresentation(reviewOpts || {}) && count >= 6) {
-      var visibleAll = stripTags(markupOnly(html)
-        .replace(/<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>[\s\S]*?<\/aside\s*>/gi, " "));
+      var notesRe = /<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>[\s\S]*?<\/aside\s*>/gi;
+      var visibleAll = stripTags(markupOnly(html).replace(notesRe, " "));
       var needed = [
         ["שאלת המחקר", /(שאלת המחקר|האם|מטרת המחקר|research question|objective|hypothesis)/i],
         ["שיטה", /(שיטות|שיטה|עיצוב המחקר|אוכלוסייה|משתתפים|methods|participants|cohort|randomi)/i],
@@ -1152,7 +1192,135 @@
           msg: "הצגת המאמר חסרה: " + missingRoles.join(", ") +
             ". מבנה המאמר חייב לעבור שאלה, שיטה, תוצאות, דיון, " +
             "מגבלות ומשמעות, כל אחד בשקף משלו לפי מפת השקפים" });
+      var startsA = PS.topLevelSlideStarts(html);
+      var slideTexts = startsA.map(function (st, i) {
+        return stripTags(markupOnly(html.slice(st.end,
+          i + 1 < startsA.length ? startsA[i + 1].at : html.length))
+          .replace(notesRe, " "));
+      });
+      var sourceText = ((reviewOpts && reviewOpts.sources) || [])
+        .map(function (src) { return String((src && src.text) || ""); })
+        .join("\n");
+      var requestText = String((reviewOpts && reviewOpts.request) || "");
+      var domainSignal =
+        /(תחומים|לפי תחום|domains?|domain[- ]specific|categories)/i
+          .test(sourceText + " " + requestText) &&
+        /(מסקנות|מסקנה|דיון|המלצות|conclusions?|discussion|recommendations?)/i
+          .test(sourceText + " " + requestText);
+      var domainSlides = [], conclusionSlides = [];
+      slideTexts.forEach(function (t, i) {
+        if (/(תחום|תחומים|קטגוריה|קטגוריות|domain|category)/i.test(t))
+          domainSlides.push(i);
+        if (/(מסקנות|מסקנה|conclusions?|take[- ]home)/i.test(t))
+          conclusionSlides.push(i);
+      });
+      var centralLimit = Math.max(0, count - 3);
+      var domainCentral = domainSlides.some(function (i) {
+        return i <= centralLimit; });
+      if (domainSignal &&
+          (domainSlides.length < 2 || conclusionSlides.length < 2 ||
+           !domainCentral))
+        issues.push({ code: "article-domain-conclusions",
+          msg: "המאמר מחלק מסקנות לפי תחום, אבל המצגת לא מציגה " +
+            "אותן כלב המאמר: תחומים מופיעים ב־" + domainSlides.length +
+            " שקפים ומסקנות ב־" + conclusionSlides.length +
+            " שקפים. צריך מפת מסקנות לפי תחום, פירוט של המסקנה " +
+            "המדויקת לכל תחום בבלוק המרכזי, סינתזה בין התחומים " +
+            "והמלצות לפי תחום, לא מסקנה כללית אחת בסוף" });
+      else if (!domainSignal && conclusionSlides.length < 2)
+        issues.push({ code: "article-conclusions",
+          msg: "מסקנות המאמר כמעט לא מופיעות במצגת: צריך בלוק " +
+            "מסקנות מרכזי לפי חלוקת המאמר עצמו, לא רק שורת סיום" });
     }
+    /* Reveal audit: staged reveal only when the order teaches.
+       A slide that opens with a title and waits through click
+       after click for its content, or a deck where most slides
+       fragment into steps, is the empty-opening failure. */
+    (function () {
+      var startsR = PS.topLevelSlideStarts(html);
+      if (startsR.length < 4) return;
+      var notesReR = /<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>[\s\S]*?<\/aside\s*>/gi;
+      var voidTags = { img: 1, br: 1, hr: 1, input: 1, meta: 1,
+        link: 1, source: 1, path: 1, circle: 1, rect: 1, line: 1,
+        polyline: 1, polygon: 1, ellipse: 1, use: 1, stop: 1 };
+      var badSlides = [], totalGroups = 0, heavySlides = 0;
+      startsR.forEach(function (st, slideIndex) {
+        var body = markupOnly(html.slice(st.end,
+          slideIndex + 1 < startsR.length
+            ? startsR[slideIndex + 1].at : html.length))
+          .replace(notesReR, " ");
+        var groupsSeen = {}, unmarked = 0;
+        var stack = [], stepDepth = 0, initialDepth = 0;
+        var initialText = 0, totalText = 0;
+        var tokenRe = /<[^>]+>|[^<]+/g, tok;
+        while ((tok = tokenRe.exec(body)) !== null) {
+          var piece = tok[0];
+          if (piece.charAt(0) !== "<") {
+            var len = piece.replace(/&[a-z]+;/gi, " ")
+              .replace(/\s+/g, " ").trim().length;
+            totalText += len;
+            if (!stepDepth || initialDepth) initialText += len;
+            continue;
+          }
+          var tm = piece.match(/^<(\/?)([a-zA-Z][\w-]*)/);
+          if (!tm) continue;
+          var tag = tm[2].toLowerCase();
+          if (tm[1] === "/") {
+            for (var k = stack.length - 1; k >= 0; k--) {
+              if (stack[k].tag !== tag) continue;
+              while (stack.length > k) {
+                var popped = stack.pop();
+                if (popped.stepRoot) stepDepth--;
+                if (popped.initialRoot) initialDepth--;
+              }
+              break;
+            }
+            continue;
+          }
+          var attrs = parseAttrs(piece.slice(tm[0].length));
+          var classes = String(attrs.class || "").split(/\s+/);
+          var isStep = ("data-step" in attrs) ||
+            classes.indexOf("step") >= 0 ||
+            classes.indexOf("reveal") >= 0 ||
+            classes.indexOf("fragment") >= 0 ||
+            ("data-reveal" in attrs);
+          var stepValue = parseFloat(attrs["data-step"]);
+          var stepRoot = isStep && !stepDepth;
+          var initialRoot = stepRoot && isFinite(stepValue) &&
+            stepValue <= 0;
+          if (stepRoot && !initialRoot) {
+            if (isFinite(stepValue)) groupsSeen[stepValue] = true;
+            else unmarked++;
+          }
+          if (voidTags[tag] || /\/>$/.test(piece)) continue;
+          stack.push({ tag: tag, stepRoot: stepRoot,
+            initialRoot: initialRoot });
+          if (stepRoot) stepDepth++;
+          if (initialRoot) initialDepth++;
+        }
+        var groups = Object.keys(groupsSeen).length + unmarked;
+        totalGroups += groups;
+        if (groups >= 3) heavySlides++;
+        var ratio = totalText ? initialText / totalText : 1;
+        if (groups >= 5 ||
+            (groups >= 2 && totalText >= 90 && ratio < 0.42))
+          badSlides.push(slideIndex + 1);
+      });
+      if (badSlides.length)
+        issues.push({ code: "excessive-reveal",
+          msg: "חשיפה הדרגתית מופרזת בשקופיות " + badSlides.join(", ") +
+            ": השקף נפתח כמעט ריק ומתמלא בלחיצות בלי ערך לימודי. " +
+            "הצג את הכותרת, הוויזואליה ורוב התוכן מהפתיחה, והשאר " +
+            "שלבי לחיצה רק לרצף סיבתי, בניית מבנה, השוואה או " +
+            "שאלה ותשובה, בדרך כלל עד שניים לשקף" });
+      else if (startsR.length >= 6 &&
+               (heavySlides / startsR.length > 0.4 ||
+                totalGroups / startsR.length > 2))
+        issues.push({ code: "excessive-reveal-deck",
+          msg: "יותר מדי חשיפה הדרגתית במצגת כולה: רוב השקפים " +
+            "מפוררים לשלבי לחיצה. רוב השקפים צריכים להיפתח כמעט " +
+            "שלמים, ושלב לחיצה נשאר רק כשהסדר עצמו מלמד" });
+    })();
     /* letters on top of letters, labels on labels */
     var overlaps = PS.findScratchTextOverlaps(html);
     if (overlaps.length) {
@@ -1633,13 +1801,51 @@
     "if(sig===lastState)return;lastState=sig;",
     "try{parent.postMessage(st,'*');",
     "parent.postMessage({type:'ps-slide',index:cur},'*');}catch(e){}}",
+    "/* Editor stage must never sit dark and empty. The deck's own",
+    "   __PS_GOTO__ is trusted first, but some decks gate slides on",
+    "   a class/transform their goto never lands in the editor, or",
+    "   throw, leaving every slide off-screen while thumbnails and",
+    "   the stage show only the deck background. Verify the chosen",
+    "   slide is actually visible in the viewport; if it is not,",
+    "   force exactly that slide onto the screen, editor-only. */",
+    "function slideOnScreen(slide){if(!slide)return false;",
+    "var cs=csOf(slide);if(cs.display==='none'||cs.visibility==='hidden'||",
+    "cs.visibility==='collapse'||+cs.opacity<=0.05)return false;",
+    "if(slide.getBoundingClientRect){try{var r=slide.getBoundingClientRect();",
+    "var vw=window.innerWidth||1280,vh=window.innerHeight||720;",
+    "if(!(r.width>40&&r.height>40&&r.right>20&&r.bottom>20&&",
+    "r.left<vw-20&&r.top<vh-20))return false;}catch(e){}}return true;}",
+    "function forceEditorSlide(){if(!EDITOR)return;var target=slides[cur];",
+    "if(!target)return;",
+    "slides.forEach(function(sl,j){if(sl.classList){",
+    "['active','current','visible','on'].forEach(function(c){",
+    "if(j===cur)sl.classList.add(c);else sl.classList.remove(c);});}});",
+    "if(slideOnScreen(target))return;",
+    "slides.forEach(function(sl,j){if(j!==cur)sl.style.display='none';});",
+    "var anc=target.parentElement;",
+    "while(anc&&anc!==document.body){anc.style.opacity='1';",
+    "anc.style.visibility='visible';anc.style.transform='none';",
+    "anc.style.filter='none';anc.style.clipPath='none';",
+    "if(csOf(anc).display==='none')anc.style.display='block';",
+    "anc=anc.parentElement;}",
+    "target.style.display='block';target.style.visibility='visible';",
+    "target.style.opacity='1';target.style.position='fixed';",
+    "target.style.left='0';target.style.top='0';target.style.right='auto';",
+    "target.style.bottom='auto';target.style.width='1280px';",
+    "target.style.height='720px';target.style.margin='0';",
+    "target.style.transform='none';target.style.clipPath='none';",
+    "target.style.filter='none';target.style.zIndex='2147483646';",
+    "revealAllEditor(target);}",
     "function gotoSlide(i,mode){userNav();",
     "cancelPendingClicks();/* a direct jump resyncs; no late click */",
     "cur=Math.max(0,Math.min(slides.length-1,i));",
-    "if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(cur);}",
-    "else{slides.forEach(function(s,j){s.style.display=j===cur?'':'none';});}",
+    "try{if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(cur);}",
+    "else{slides.forEach(function(s,j){s.style.display=j===cur?'block':'none';});}}",
+    "catch(e){slides.forEach(function(s,j){",
+    "s.style.display=j===cur?'block':'none';});}",
     "if(PRES)setRevealed(mode==='end'?total():initial());",
-    "if(EDITOR)revealAllEditorSoon();",
+    "if(EDITOR){revealAllEditorSoon();forceEditorSlide();",
+    "setTimeout(forceEditorSlide,90);setTimeout(forceEditorSlide,450);}",
     "announce();setTimeout(announce,60);}",
     "/* Deck click animations (the car driving forward on the",
     "   closing slide) hang off the deck's own click handler, so a",
@@ -1881,7 +2087,8 @@
     "   for the first two seconds unless the user navigates by",
     "   keyboard; a parent ps-goto updates cur and is enforced",
     "   the same way. */",
-    "if(EDITOR){slides.forEach(revealAllEditor);revealAllEditorSoon();watchEditor();}",
+    "if(EDITOR){gotoSlide(cur);slides.forEach(revealAllEditor);",
+    "revealAllEditorSoon();watchEditor();forceEditorSlide();}",
     "var startLockUntil=Date.now()+2000;",
     "setInterval(function(){var i=visibleIndex();",
     "if(startLocked&&Date.now()<startLockUntil){if(i!==cur)gotoSlide(cur);return;}",
@@ -3869,8 +4076,48 @@
     ".slide .fragment,[data-slide] .fragment{" +
     "opacity:1!important;visibility:visible!important;" +
     "clip-path:none!important}</style>";
+
+  /* Thumbnail HTML: only the target slide. Every thumbnail used
+     to load a full copy of the deck, all slides and all embedded
+     illustrations, so a 15-slide article deck opened sixteen
+     heavy iframes at once and the editor stage itself could sit
+     dark and empty while they competed. Styles stay, the bridge
+     stays, deck scripts and the other slides go. */
+  function thumbOnlyHtml(html, startIndex) {
+    var src = String(html || "");
+    var starts = PS.topLevelSlideStarts(src);
+    if (!starts.length) return src;
+    var target = Math.max(0, Math.min(starts.length - 1,
+      parseInt(startIndex, 10) || 0));
+    var bodyEnd = src.toLowerCase().lastIndexOf("</body>");
+    if (bodyEnd < 0) bodyEnd = src.length;
+    var out = "", cursor = 0;
+    starts.forEach(function (st, i) {
+      var end = i + 1 < starts.length ? starts[i + 1].at : bodyEnd;
+      if (i === target) {
+        out += src.slice(cursor, end);
+      } else {
+        out += src.slice(cursor, st.at);
+      }
+      cursor = end;
+    });
+    out += src.slice(cursor);
+    /* deck scripts expect every slide; the bridge alone reveals
+       the finished slide for the preview. The bridge sits after
+       the last slide, so preserve it explicitly when the target
+       is not the last slide. */
+    var bridge = (src.match(
+      /<script[^>]*data-ps-bridge[^>]*>[\s\S]*?<\/script\s*>/i) || [""])[0];
+    out = out.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
+    if (bridge)
+      out = /<\/body\s*>/i.test(out)
+        ? out.replace(/<\/body\s*>/i, bridge + "</body>")
+        : out + bridge;
+    return out;
+  }
   PS.scratchDisplayHtml = function (deck, startIndex, opts) {
     var html = PS.finalizeScratchHtml(deck.html);
+    if (opts && opts.thumb) html = thumbOnlyHtml(html, startIndex);
     if (opts && (opts.editable || opts.thumb))
       html = /<\/head\s*>/i.test(html)
         ? html.replace(/<\/head\s*>/i, EDITOR_FINAL_STYLE + "</head>")
@@ -4422,7 +4669,9 @@
       var budget = 12000, parts = [];
       sources.forEach(function (s, i) {
         if (budget <= 0) return;
-        var text = String(s.text).slice(0, budget);
+        var text = PS.sourceCoreExcerpt
+          ? PS.sourceCoreExcerpt(s.text, budget)
+          : String(s.text).slice(0, budget);
         budget -= text.length;
         parts.push("--- מקור [S" + (i + 1) + "]: " + s.name + " ---\n" + text);
       });
@@ -4467,7 +4716,7 @@
           "כל שקופית היא <section class=\"slide\" data-slide> אחת שלמה " +
           "ברמה העליונה, אחות לשקופיות הקיימות ולא מקוננת בתוכן, " +
           "1280×720, עם כותרת, ויזואליה שמסבירה (SVG עם תוויות בעברית " +
-          "על החלקים), שלבי class=\"step\" data-step לחשיפה הדרגתית, " +
+          "על החלקים), תוכן גלוי מהפתיחה ושלבי step רק כשהסדר מלמד, " +
           "והערות דובר ב־<aside class=\"notes\">.",
         "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
@@ -4477,6 +4726,7 @@
         (PS.reliabilityPromptLines
           ? PS.reliabilityPromptLines(opts.sources || [],
               opts.sourceScope).join("\n") : ""),
+        REVEAL_POLICY_LINES.join("\n"),
         CHOREOGRAPHY_LINES.join("\n"),
         MECHANISM_LINES.join("\n"),
         COMPOSITION_LINES.join("\n"),
@@ -4552,7 +4802,7 @@
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
         "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, קריאות בקלות על מה שמאחורי הטקסט, רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו,",
-        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור תקף בהערות הדובר בלבד או מושמטת או מסומנת בהערות כלא מאומתת, כל מקור או מדד אמינות על השקף הנראה עובר להערות, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
+        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור תקף בהערות הדובר בלבד או מושמטת או מסומנת בהערות כלא מאומתת, כל מקור או מדד אמינות על השקף הנראה עובר להערות, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. בהצגת מאמר החזר את המסקנות לפי תחום או לפי חלוקת המאמר עצמו לבלוק המרכזי, מפה ופירוט לכל תחום וסינתזה, ומחק שלבי חשיפה שאין להם ערך לימודי כך שכל שקף נפתח כמעט שלם, תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")

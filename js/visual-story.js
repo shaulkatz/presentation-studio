@@ -137,7 +137,8 @@
     else if (PROCESS_WORDS.test(text) && bullets.length >= 3) type = "process-flow";
     else if (STRUCTURE_WORDS.test(text) && bullets.length >= 3) type = "layered-build";
     else if (kind === "section" || kind === "quote" || kind === "stat") type = "hero-image";
-    else if (index % 3 === 2 && bullets.length >= 3) type = "layered-build";
+    /* No invented reveal for variety: a bullet list is not a
+       build sequence, so the default stays one complete slide. */
 
     var scene = String((item && item.illustrationPrompt) || "").trim() ||
       "a concrete scene that shows: " + head;
@@ -155,7 +156,17 @@
       ];
     } else {
       var source = bullets.length ? bullets : [head];
-      steps = source.slice(0, 4).map(function (b, i) {
+      if (type === "annotated-diagram") {
+        /* The diagram and its labels open complete; labels are
+           not click steps unless the model planned attention
+           guidance explicitly. */
+        steps = [{ title: head, caption: bullets[0] || "", scene: scene,
+          labels: source.slice(0, 3).map(function (b, i) {
+            return { text: b.split(/[,:;]/)[0].slice(0, 34),
+              x: 0.3 + (i % 2) * 0.4, y: 0.25 + i * 0.18,
+              side: i % 2 ? "left" : "right" };
+          }) }];
+      } else steps = source.slice(0, 3).map(function (b, i) {
         return {
           title: b.split(/[,:;]/)[0].slice(0, 42),
           caption: b,
@@ -167,12 +178,7 @@
             : []
         };
       });
-      if (type === "annotated-diagram") {
-        /* one image, labels arrive one per step */
-        steps = steps.map(function (s) {
-          return { title: s.title, caption: s.caption, scene: scene, labels: s.labels };
-        });
-      }
+
     }
     return { type: type, baseScene: scene, steps: steps };
   }
@@ -186,8 +192,8 @@
       "a concrete scene that shows: " + clean(item && item.heading);
     var maxSteps = type === "comparison" ? 2
       : type === "hero-image" ? 1
-      : type === "annotated-diagram" ? 5
-      : type === "data-story" ? 8 : 4;
+      : type === "annotated-diagram" ? 3
+      : type === "data-story" ? 4 : 4;
     var steps = asArray(raw.steps).slice(0, maxSteps).map(function (s, i) {
       s = s || {};
       return {
@@ -211,19 +217,16 @@
     /* data-story steps are the data points themselves, so each click
        lights exactly one more bar / point / slice */
     if (type === "data-story" && item && asArray(item.chartData).length) {
-      steps = asArray(item.chartData).slice(0, 8).map(function (d) {
+      steps = asArray(item.chartData).slice(0, 4).map(function (d) {
         return { title: clean(d.label || "-"), caption: String(d.value),
                  scene: "", labels: [] };
       });
     }
-    /* A one-step layered build is just a picture: promote it so the
-       audience actually watches something assemble. */
+    /* A one-step plan is a deliberate complete slide, not a
+       missing reveal: never invent extra click steps for it. */
     if ((type === "layered-build" || type === "exploded-view" ||
-         type === "process-flow") && steps.length < 2) {
-      var synth = synthesizePlan(item || {}, index || 0);
-      if (synth.steps.length >= 2) { steps = synth.steps; type = synth.type; }
-      else type = "annotated-diagram";
-    }
+         type === "process-flow") && steps.length < 2)
+      type = "annotated-diagram";
     return { type: type, baseScene: baseScene, steps: steps,
       subject: { heading: clean(item && (item.heading || item.caption || item.big)),
                  imageQuery: String((item && item.imageQuery) || "").trim() } };

@@ -398,6 +398,7 @@
   var scratchNudging = false;
   var thumbAckTimers = {}, thumbAckSeq = 0;
   var thumbRebuildGen = 0;
+  var thumbLoadQueue = [], thumbLoadGen = 0, thumbLoading = false;
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
@@ -409,6 +410,34 @@
      the movement stops, double-buffered: the new iframe loads
      hidden on top of the old one and swaps in only once painted,
      so nothing flickers and the panel is never re-rendered. */
+
+  /* Thumbnail iframes load one at a time, current slide first,
+     after the stage has had its turn. Creating fifteen preview
+     iframes in the same frame as the stage starved the stage
+     itself, which could sit dark and empty. */
+  function scheduleThumbLoads() {
+    if (thumbLoading || !thumbLoadQueue.length) return;
+    thumbLoading = true;
+    var gen = thumbLoadGen;
+    var run = function () {
+      if (gen !== thumbLoadGen) { thumbLoading = false; return; }
+      var item = thumbLoadQueue.shift();
+      if (!item) { thumbLoading = false; return; }
+      if (!item.node.parentNode) { run(); return; }
+      var done = false;
+      var next = function () {
+        if (done) return;
+        done = true;
+        setTimeout(run, 40);
+      };
+      item.node.onload = next;
+      setTimeout(next, 3000);
+      item.node.srcdoc = item.html;
+    };
+    if (window.requestIdleCallback)
+      requestIdleCallback(run, { timeout: 700 });
+    else setTimeout(run, 250);
+  }
   function markThumbsCurrent() { thumbHtmlRef = PS.state.deck.html; }
   function refreshThumbSeamless(i) {
     var wrap = $("thumbs");
@@ -609,6 +638,9 @@
       }
       markThumbsCurrent();
     } else thumbHtmlRef = null;
+    thumbLoadGen++;
+    thumbLoadQueue = [];
+    thumbLoading = false;
     wrap.innerHTML = "";
     PS.state.deck.slides.forEach(function (slide, i) {
       var thumb = document.createElement("div");
@@ -633,7 +665,8 @@
         node.setAttribute("tabindex", "-1");
         node.setAttribute("aria-hidden", "true");
         node.setAttribute("title", slide.heading || ("שקופית " + (i + 1)));
-        node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i, { thumb: true });
+        thumbLoadQueue.push({ node: node, index: i,
+          html: PS.scratchDisplayHtml(PS.state.deck, i, { thumb: true }) });
         node.style.width = PS.W + "px";
         node.style.height = PS.H + "px";
         frame.appendChild(node);
@@ -689,6 +722,12 @@
         node.style.transform = "scale(" + (w / PS.W) + ")";
       });
     });
+    thumbLoadQueue.sort(function (a, b) {
+      var cur = PS.state.slideIndex;
+      return (a.index === cur ? 0 : 1) - (b.index === cur ? 0 : 1) ||
+        a.index - b.index;
+    });
+    scheduleThumbLoads();
   };
 
   function slideAction(act, i) {
@@ -806,7 +845,7 @@
             requestAnimationFrame(swap);
           };
           /* never leave the new deck hidden if onload is lost */
-          setTimeout(swap, 2500);
+          setTimeout(swap, 1200);
         })(newFrame, oldFrame, PS.state.slideIndex);
         if (oldFrame)
           oldFrame.style.transform = "scale(" + stageScale + ")";

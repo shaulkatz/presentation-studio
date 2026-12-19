@@ -89,6 +89,21 @@ function engineItem() {
     "comparison");
   console.log("✓ נרמול תוכניות מכל הסוגים וסינתזה בלי תוכנית מהמודל");
 
+  /* Reveal only when it teaches: a bullet list opens complete,
+     and a deliberate one-step plan is never promoted into clicks. */
+  const bulletPlan = PS.normalizeVisualPlan(
+    { kind: "bullets", heading: "מסקנות לפי תחום",
+      bullets: ["תחום א", "תחום ב", "תחום ג"] }, 2);
+  assert.strictEqual(bulletPlan.steps.length, 1,
+    "bullet/domain slide opens complete in one step");
+  const oneStep = PS.normalizeVisualPlan(
+    { kind: "bullets", heading: "מבנה", bullets: ["א", "ב"],
+      visualPlan: { type: "layered-build", baseScene: "scene",
+        steps: [{ title: "שלם", caption: "הכול גלוי", scene: "whole" }] } }, 0);
+  assert.strictEqual(oneStep.steps.length, 1,
+    "one-step plan stays one step");
+
+
   /* image counts per type */
   const counts = {};
   for (const type of PS.VISUAL_PLAN_TYPES) {

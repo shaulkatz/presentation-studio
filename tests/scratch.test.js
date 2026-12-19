@@ -2961,6 +2961,41 @@ function geminiText(text) {
     assert.ok(edSlides[0].hasClass("active"),
       "editor slide carries .active so class-gated content shows");
     console.log("✓ עורך: השקופית כולה גלויה במצב הסופי וניתנת לבחירה");
+    /* Regression: no slide visible on the editor stage at all,
+       dark empty stage and empty thumbnail, even clicking other
+       thumbnails. The bridge trusted the deck's own __PS_GOTO__;
+       a deck whose goto never lands (class/transform gate, throw)
+       left every slide off-screen. Editor must force the chosen
+       slide on screen, and a thumbnail must load only its slide. */
+    {
+      const broken = mockDeck();
+      broken.forEach((sl) => {
+        sl.style.display = "none";
+        sl.getBoundingClientRect = () => ({ width: 1280, height: 720,
+          left: 3000, right: 4280, top: 0, bottom: 720 });
+      });
+      const bb = runBridge(broken, true);
+      assert.strictEqual(broken[0].style.display, "block",
+        "editor forces first slide on screen when deck goto fails");
+      assert.strictEqual(broken[0].style.position, "fixed");
+      assert.strictEqual(broken[0].style.width, "1280px");
+      bb.send({ type: "ps-goto", index: 2 });
+      assert.strictEqual(broken[2].style.display, "block",
+        "clicking another thumbnail forces that slide on screen");
+      assert.strictEqual(broken[0].style.display, "none");
+      const thumbHtml = PS.scratchDisplayHtml(edDeck, 1, { thumb: true });
+      assert.strictEqual(PS.countScratchSlides(thumbHtml), 1,
+        "thumbnail loads only its own slide, not the whole deck");
+      assert(thumbHtml.includes("data-ps-bridge"),
+        "thumbnail keeps the bridge");
+      assert(thumbHtml.includes("window.__PS_EDITOR__=true"));
+      const editorSrc = fs.readFileSync(
+        path.join(root, "js/editor.js"), "utf8");
+      assert(editorSrc.includes("scheduleThumbLoads") &&
+        editorSrc.includes("thumbLoadQueue"),
+        "thumbnails load one at a time after the stage");
+    }
+
   }
 
 

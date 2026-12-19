@@ -228,6 +228,89 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
   assert(thinReview.issues.some((i) => i.code === "top-heavy-composition"),
     "top-heavy empty-bottom composition flagged");
 
+  /* Regression: article deck missed the point of the paper, its
+     conclusions divided by domain, and revealed everything in
+     clicks so slides opened nearly empty. Root causes: a generic
+     IMRaD role map with no domain block, head-only source
+     truncation that amputated the discussion/conclusions, and a
+     blanket staged-reveal instruction. */
+  {
+    const longArticleText =
+      "Abstract. Objective and methods. " + "Background detail. ".repeat(2600) +
+      "\nDiscussion\n" + "Interpretation detail. ".repeat(500) +
+      "\nConclusions by domain\n" +
+      "Domain A conclusion: alpha improves outcome. " +
+      "Domain B conclusion: beta has no benefit. " +
+      "Domain C conclusion: gamma needs caution. " +
+      "Recommendations by domain follow.";
+    const excerpt = PS.sourceCoreExcerpt(longArticleText, 30000);
+    assert(excerpt.length <= 30000);
+    assert(excerpt.includes("Conclusions by domain") &&
+      excerpt.includes("Domain B conclusion"),
+      "core excerpt keeps domain conclusions from the end");
+    assert(excerpt.includes("[לב המקור"), "core excerpt is marked");
+    const domainArticle = { name: "domains.pdf", chars: 30000,
+      text: excerpt };
+    const domainPrompt = PS.buildScratchPrompt({
+      request: "מצגת של 15 שקופיות על המאמר", slideCount: 15,
+      sources: [domainArticle], sourceScope: "only" });
+    for (const phrase of ["לב המאמר קודם למפה",
+                          "מפת המסקנות לפי תחום",
+                          "מסקנות לפי תחום א",
+                          "סינתזה בין התחומים",
+                          "המלצות לפי תחום",
+                          "חשיפה הדרגתית רק כשיש לה ערך לימודי",
+                          "שקף נפתח כמעט שלם",
+                          "לא חושפים בלחיצות"])
+      assert(domainPrompt.includes(phrase), "prompt missing: " + phrase);
+    assert.strictEqual(PS.articleSlideRoles(15).filter((r) =>
+      /תחום/.test(r)).length >= 7, true,
+      "domain conclusions are the central block");
+    /* deck with IMRaD headings but no domain conclusions */
+    const genericDeck = "<html><body>" + [
+      "שאלת המחקר והאם הטיפול עובד", "שיטה ואוכלוסייה ומשתתפים",
+      "תוצאות ותוצאה ראשונית ומרווח סמך", "דיון ופרשנות וסיבתיות",
+      "מגבלות והטיות", "משמעות ומסר אחד", "סיכום כללי", "שאלות"
+    ].map((h, i) =>
+      '<section class="slide" data-slide><h1>' + h + "</h1>" +
+      '<p style="font-size:22px">תוכן מלא וגלוי מהפתיחה על ' + h +
+      ' עם הסבר ברור לקהל.</p><aside class="notes">הערות ' +
+      '<cite data-source-ref="S1">מקור</cite></aside></section>').join("") +
+      "</body></html>";
+    const genericReview = PS.reviewScratchHtml(genericDeck, 8,
+      { request: "מצגת על המאמר", sources: [domainArticle],
+        sourceScope: "only" });
+    assert(genericReview.issues.some((i) =>
+      i.code === "article-domain-conclusions"),
+      "missing domain conclusions flagged: " +
+      JSON.stringify(genericReview.issues));
+    /* excessive reveal: title only at open, content in clicks */
+    const clickyDeck = "<html><body>" + Array.from({ length: 6 }, (_, i) =>
+      '<section class="slide" data-slide><h1>כותרת ' + (i + 1) + "</h1>" +
+      Array.from({ length: 4 }, (_, j) =>
+        '<div class="step" data-step="' + (j + 1) +
+        '"><p style="font-size:22px">נקודה ארוכה מספר ' + (j + 1) +
+        ' עם הרבה תוכן שמחכה ללחיצה במקום להיות גלוי מהפתיחה לקהל.</p></div>'
+      ).join("") +
+      '<aside class="notes">הערות</aside></section>').join("") +
+      "</body></html>";
+    const clickyReview = PS.reviewScratchHtml(clickyDeck, 6, {});
+    assert(clickyReview.issues.some((i) =>
+      i.code === "excessive-reveal" ||
+      i.code === "excessive-reveal-deck"),
+      "empty-opening clicky deck flagged: " +
+      JSON.stringify(clickyReview.issues));
+    const openDeck = "<html><body>" + Array.from({ length: 6 }, (_, i) =>
+      '<section class="slide" data-slide><h1>כותרת ' + (i + 1) + "</h1>" +
+      '<p style="font-size:22px">כל התוכן המרכזי גלוי מהפתיחה, ' +
+      'הקהל רואה את השלם ומשווה בין החלקים בלי לחיצות מיותרות.</p>' +
+      '<aside class="notes">הערות</aside></section>').join("") +
+      "</body></html>";
+    assert(!PS.reviewScratchHtml(openDeck, 6, {}).issues.some((i) =>
+      /excessive-reveal/.test(i.code)),
+      "complete-opening deck is not flagged for reveal");
+  }
+
   /* insert element/media into a from-scratch slide */
   const deck = "<html><head></head><body>" +
     '<section class="slide" data-slide><h1>א</h1><aside class="notes">n</aside></section>' +
@@ -436,6 +519,23 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     "intermediate progress percent reported");
   assert.strictEqual(progressEvents[progressEvents.length - 1].percent, 100);
   assert(ticks > 0, "event loop kept turning during extraction (no freeze)");
+  /* Long article: domain conclusions after far more than the old
+     36k head-only stop must still reach the kept source. */
+  const longObjects = [];
+  for (let i = 0; i < 12; i++)
+    longObjects.push({ stream:
+      ("(background filler sentence for the article body) Tj ").repeat(220) });
+  longObjects.push({ stream:
+    "BT (Conclusions by domain) Tj " +
+    "(Domain alpha conclusion improves outcome) Tj " +
+    "(Domain beta conclusion has no benefit) Tj ET" });
+  const longSrc = await PS.extractSourceText(
+    pdfFile("long-domains.pdf", longObjects), {});
+  assert(longSrc.text.length <= 30000);
+  assert(longSrc.text.includes("Conclusions by domain") &&
+    longSrc.text.includes("Domain beta conclusion"),
+    "PDF extraction reaches domain conclusions at the end");
+
 
   /* cancellation: aborting mid-extraction rejects as AbortError */
   const controller = new AbortController();

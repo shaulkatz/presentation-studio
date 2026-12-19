@@ -18,18 +18,25 @@
    browsers), still under budgets: one stream at a time,
    image/font/metadata streams skipped from their dictionary,
    capped streamed decompression, linear bounded text scanning,
-   and an early stop once enough text for a deck source is in
-   (only MAX_PER_FILE chars are ever kept). */
+   and a bounded raw-text budget. A long article is NOT kept
+   head-only: extraction scans far enough to reach the discussion
+   and conclusions, then keeps a 30k excerpt made of the opening,
+   conclusion/discussion/domain passages and the ending, because
+   an article whose conclusions are divided by domain loses its
+   heart when only the first pages survive. */
 (function () {
   var MAX_TOTAL = 70000;
   /* Self-contained extraction core. It must not reference anything
      from this outer scope: its source is serialised into the
      worker, and the worker test runs exactly that serialised
      code with no page globals around it. */
-  function createSourceExtractor() {
+  function createSourceExtractor(coreExcerpt) {
   var MAX_PER_FILE = 30000;
-  /* Collect a little past the cap so truncation is known, then stop. */
-  var TARGET_TEXT = MAX_PER_FILE + 6000;
+  /* Raw scan budget: enough to reach the end of a long article
+     (about 40k words) while the kept source stays 30k. The old
+     36k early stop kept only the opening pages, so conclusions
+     by domain near the end never reached the model at all. */
+  var TARGET_TEXT = 240000;
   var MAX_SOURCE_BYTES = 30 * 1024 * 1024;   /* pdf/docx */
   var MAX_TEXT_READ = 1536 * 1024;           /* txt/html/rtf slice */
   var MAX_STREAM_COMPRESSED = 3 * 1024 * 1024;
@@ -159,31 +166,33 @@
      chunks; script/style bodies are skipped, not regex-scanned. */
   function stripHtml(t, job) {
     var src = String(t), lower = src.toLowerCase();
-    var out = [], i = 0;
+    var out = [], outLen = 0, i = 0;
+    function push(t) { if (t) { out.push(t); outLen += t.length; } }
     function step() {
       var until = Math.min(src.length, i + 131072);
       while (i < until) {
         var lt = src.indexOf("<", i);
-        if (lt < 0 || lt >= until) { out.push(src.slice(i, until)); i = until; break; }
-        if (lt > i) out.push(src.slice(i, lt));
+        if (lt < 0 || lt >= until) { push(src.slice(i, until)); i = until; break; }
+        if (lt > i) push(src.slice(i, lt));
         var skip = null;
         if (lower.startsWith("<script", lt)) skip = "</script>";
         else if (lower.startsWith("<style", lt)) skip = "</style>";
         if (skip) {
           var endSkip = lower.indexOf(skip, lt);
           i = endSkip < 0 ? src.length : endSkip + skip.length;
-          out.push(" ");
+          push(" ");
           continue;
         }
         var gt = src.indexOf(">", lt);
         if (gt < 0) { i = src.length; break; }
-        out.push(" ");
+        push(" ");
         i = gt + 1;
       }
       job.report("extracting", 40 + (src.length ? (i / src.length) * 55 : 55),
         "מחלץ טקסט");
-      if (i < src.length && out.join("").length < TARGET_TEXT * 2)
+      if (i < src.length && outLen < TARGET_TEXT)
         return job.breathe().then(step);
+      if (i < src.length) job.truncated = true;
       return clean(decodeEntities(out.join("")));
     }
     return step();
@@ -460,7 +469,9 @@
           latin1(bytes.slice(0, 2 * 1024 * 1024)), job, TARGET_TEXT);
       }
       /* Phase 2: one stream at a time, skipping non-text streams
-         from their dictionary, stopping when enough text is in. */
+         from their dictionary. Scan to the end of the article
+         within the raw budget: stopping after the first pages
+         amputated the discussion and the domain conclusions. */
       var collected = [], collectedLen = 0, inflatedTotal = 0;
       function processStream(n) {
         job.check();
@@ -525,7 +536,7 @@
           inflatedTotal += res.bytes.length;
           if (res.truncated) job.truncated = true;
           return pdfContentText(latin1(res.bytes), job,
-            TARGET_TEXT - collectedLen);
+            Math.min(24000, TARGET_TEXT - collectedLen));
         }).then(function (text) {
           if (text && text.trim()) {
             collected.push(text); collectedLen += text.length;
@@ -626,10 +637,12 @@
           throw new Error("לא הצלחתי לקרוא טקסט מהקובץ " + name +
             ". אם זה PDF סרוק, העלו גרסת טקסט או docx.");
         var truncated = job.truncated || text.length > MAX_PER_FILE;
+        var kept = text.length > MAX_PER_FILE && coreExcerpt
+          ? coreExcerpt(text, MAX_PER_FILE)
+          : text.slice(0, MAX_PER_FILE);
         job.report("extracting", 100, "המקור מוכן");
-        return { name: name, chars: Math.min(text.length, MAX_PER_FILE),
-          truncated: truncated,
-          text: truncated ? text.slice(0, MAX_PER_FILE) : text };
+        return { name: name, chars: kept.length,
+          truncated: truncated, text: kept };
       });
   };
   return extractSourceText;
@@ -638,8 +651,8 @@
   /* Worker side: receives the File itself (structured clone),
      posts progress, then one result or error. It never needs to
      be polite about stopping: the page terminates it. */
-  function sourceWorkerBootstrap(createExtractor) {
-    var extract = createExtractor();
+  function sourceWorkerBootstrap(createExtractor, coreExcerpt) {
+    var extract = createExtractor(coreExcerpt);
     self.onmessage = function (e) {
       var d = e.data || {};
       Promise.resolve().then(function () {
@@ -662,11 +675,13 @@
      worker file and can never drift from the page code. */
   PS.sourceWorkerCode = function () {
     return "(" + sourceWorkerBootstrap.toString() + ")(" +
-      createSourceExtractor.toString() + ");";
+      createSourceExtractor.toString() + "," +
+      PS.sourceCoreExcerpt.toString() + ");";
   };
   var localExtract = null;
   function extractInProcess(file, options) {
-    if (!localExtract) localExtract = createSourceExtractor();
+    if (!localExtract) localExtract =
+      createSourceExtractor(PS.sourceCoreExcerpt);
     return localExtract(file, options);
   }
   PS.sourceExtractionUsesWorker = function (file) {
@@ -777,6 +792,82 @@
       }
     });
   };
+
+  /* Excerpt that keeps the heart of a long source, not only its
+     opening. Conclusions divided by domain usually sit in the
+     discussion/conclusion sections near the end; a head-only cut
+     presented the methods and silently dropped the point of the
+     article. Keep opening + scored conclusion/discussion/domain
+     passages + ending, inside the same budget. Self-contained:
+     its source is serialised into the extraction worker. */
+  PS.sourceCoreExcerpt = function (text, budget) {
+    text = String(text || "");
+    budget = Math.max(1000, parseInt(budget, 10) || 30000);
+    if (text.length <= budget) return text;
+    var headBudget = Math.floor(budget * 0.34);
+    var coreBudget = Math.floor(budget * 0.42);
+    var tailBudget = Math.max(0, budget - headBudget - coreBudget - 180);
+    var patterns = [
+      { re: /conclusions?\s+by\s+(domain|field|area|category)|מסקנות\s+לפי\s+(תחום|תחומים|קטגוריה)|לפי\s+תחומים/gi, w: 100, span: 1800 },
+      { re: /\b(conclusions?|concluding remarks|take[- ]home|implications?|recommendations?)\b|מסקנות|מסקנה|השלכות|המלצות|משמעות מעשית/gi, w: 70, span: 1400 },
+      { re: /\b(discussion|interpretation|limitations?)\b|דיון|פרשנות|מגבלות/gi, w: 45, span: 1100 },
+      { re: /\b(domains?|domain[- ]specific|fields?|areas?|categories|subgroups?)\b|תחומים|תחום|קטגוריות|תת[- ]קבוצות/gi, w: 38, span: 1000 },
+      { re: /\b(results?|findings?)\b|תוצאות|ממצאים/gi, w: 22, span: 800 }
+    ];
+    var candidates = [];
+    patterns.forEach(function (pat) {
+      var m, guard = 0;
+      pat.re.lastIndex = 0;
+      while ((m = pat.re.exec(text)) !== null && guard++ < 240) {
+        var at = m.index;
+        var lineStart = text.lastIndexOf("\n", at - 1) + 1;
+        var lineEnd = text.indexOf("\n", at);
+        if (lineEnd < 0) lineEnd = text.length;
+        var line = text.slice(lineStart, lineEnd).trim();
+        var headingBonus = line.length > 0 && line.length <= 90 ? 18 : 0;
+        var lateBonus = Math.round(24 * at / Math.max(1, text.length));
+        var start = Math.max(0, at - 260);
+        var end = Math.min(text.length, at + pat.span);
+        var windowText = text.slice(start, end);
+        var both = /conclusion|מסקנ/i.test(windowText) &&
+          /domain|field|area|categor|תחום|קטגור/i.test(windowText);
+        candidates.push({ start: start, end: end,
+          score: pat.w + headingBonus + lateBonus + (both ? 45 : 0) });
+        if (pat.re.lastIndex === at) pat.re.lastIndex++;
+      }
+    });
+    candidates.sort(function (a, b) {
+      return b.score - a.score || b.start - a.start; });
+    var chosen = [], used = 0;
+    candidates.forEach(function (c) {
+      if (used >= coreBudget) return;
+      var overlap = chosen.some(function (o) {
+        var ov = Math.min(c.end, o.end) - Math.max(c.start, o.start);
+        return ov > Math.min(c.end - c.start, o.end - o.start) * 0.45;
+      });
+      if (overlap) return;
+      var room = coreBudget - used;
+      var end = Math.min(c.end, c.start + room);
+      if (end - c.start < 180) return;
+      chosen.push({ start: c.start, end: end });
+      used += end - c.start;
+    });
+    chosen.sort(function (a, b) { return a.start - b.start; });
+    var parts = ["[תחילת המקור]\n" + text.slice(0, headBudget)];
+    if (chosen.length)
+      parts.push("[לב המקור: מסקנות, דיון ותחומים שנמצאו במקור עצמו]\n" +
+        chosen.map(function (c) {
+          return text.slice(c.start, c.end).trim(); }).join("\n[...]\n"));
+    else
+      parts.push("[אמצע המקור]\n" + text.slice(
+        Math.floor(text.length / 2) - Math.floor(coreBudget / 2),
+        Math.floor(text.length / 2) + Math.ceil(coreBudget / 2)));
+    if (tailBudget > 300)
+      parts.push("[סוף המקור]\n" + text.slice(text.length - tailBudget));
+    var out = parts.join("\n\n");
+    return out.length <= budget ? out : out.slice(0, budget);
+  };
+
   /* ---- source reliability control ----
      The user wants content only from reliable, good sources, true
      and accurate, but the presentation itself stays clean: no
@@ -1276,7 +1367,7 @@
     var total = 0, blocks = [];
     sources.forEach(function (s, i) {
       if (total >= MAX_TOTAL) return;
-      var text = s.text.slice(0, MAX_TOTAL - total);
+      var text = PS.sourceCoreExcerpt(s.text, MAX_TOTAL - total);
       total += text.length;
       var rel = PS.assessSourceReliability(s);
       blocks.push("--- מקור [" + PS.sourceId(i) + "]: " + s.name +
