@@ -279,28 +279,123 @@
   };
 
   var BRIDGE_MARKER = "data-ps-bridge";
-  var BRIDGE = "<script " + BRIDGE_MARKER + ">(function(){" +
-    "var slides=[].slice.call(document.querySelectorAll('section.slide,[data-slide]'));" +
-    "function visibleIndex(){for(var i=0;i<slides.length;i++){var s=slides[i];" +
-    "var cs=getComputedStyle(s);if(cs.display!=='none'&&cs.visibility!=='hidden'&&+cs.opacity>0.05)return i;}return 0;}" +
-    "var last=-1;function announce(){var i=visibleIndex();if(i!==last){last=i;" +
-    "try{parent.postMessage({type:'ps-slide',index:i},'*');}catch(e){}}}" +
-    "function gotoSlide(i){i=Math.max(0,Math.min(slides.length-1,i));" +
-    "if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(i);}" +
-    "else{slides.forEach(function(s,j){s.style.display=j===i?'':'none';});}" +
-    "setTimeout(announce,60);}" +
-    "window.addEventListener('message',function(e){var d=e.data||{};" +
-    "if(d.type==='ps-goto')gotoSlide(d.index||0);});" +
-    "document.addEventListener('keydown',function(e){" +
-    "if(e.key==='Escape'){try{parent.postMessage({type:'ps-escape'},'*');}catch(_){}}" +
-    "if(e.key&&e.key.toLowerCase()==='n'){try{parent.postMessage({type:'ps-notes'},'*');}catch(_){}}" +
-    "if(typeof window.__PS_GOTO__!=='function'){" +
-    "if(e.key==='ArrowLeft'||e.key===' '||e.key==='PageDown')gotoSlide(visibleIndex()+1);" +
-    "if(e.key==='ArrowRight'||e.key==='PageUp')gotoSlide(visibleIndex()-1);}});" +
-    "setInterval(announce,400);" +
-    "if(typeof window.__PS_START__==='number'&&window.__PS_START__>0)" +
-    "setTimeout(function(){gotoSlide(window.__PS_START__);},30);" +
-    "announce();})();<\/script>";
+  /* Presenter bridge. In presenter mode (window.__PS_PRESENTER__,
+     injected only by the studio presenter, never in the editor,
+     thumbnails or export) the bridge owns staged reveal: forward
+     first reveals every step inside the current slide, and only
+     when nothing is left does it move to the next slide; backward
+     mirrors that, landing on the previous slide fully built.
+     Steps are [data-step] / .step / .reveal / [data-reveal] /
+     .fragment groups (same data-step reveals together); a slide
+     with no marked steps falls back to its hidden content
+     elements. Clicks and nav keys inside the iframe are captured
+     here so the deck's own navigation cannot skip the steps.
+     State is reported to the presenter as
+     {type:'ps-state', index, step, steps, remaining}. */
+  var BRIDGE_LINES = [
+    "(function(){",
+    "var PRES=!!window.__PS_PRESENTER__;",
+    "var slides=[].slice.call(document.querySelectorAll('section.slide,[data-slide]'));",
+    "var STEP_SEL='[data-step],.step,.reveal,[data-reveal],.fragment';",
+    "function visibleIndex(){for(var i=0;i<slides.length;i++){var s=slides[i];",
+    "var cs=getComputedStyle(s);if(cs.display!=='none'&&cs.visibility!=='hidden'&&+cs.opacity>0.05)return i;}return 0;}",
+    "function inNotes(el){return !!(el.closest&&el.closest('aside.notes'));}",
+    "function outermost(list){return list.filter(function(el){",
+    "var p=el.parentElement;while(p){if(list.indexOf(p)>=0)return false;p=p.parentElement;}return true;});}",
+    "var groupCache=[];",
+    "function groups(slide){",
+    "var hit=groupCache.filter(function(g){return g.slide===slide;})[0];",
+    "if(hit)return hit.groups;",
+    "var marked=outermost([].slice.call(slide.querySelectorAll(STEP_SEL))",
+    ".filter(function(el){return !inNotes(el);}));",
+    "var items=marked.map(function(el,i){",
+    "var raw=el.getAttribute&&el.getAttribute('data-step');",
+    "var n=raw==null?NaN:parseFloat(raw);",
+    "return {el:el,key:isNaN(n)?i+1:n};});",
+    "if(!items.length){",
+    "var hidden=outermost([].slice.call(slide.querySelectorAll('*'))",
+    ".filter(function(el){",
+    "if(inNotes(el))return false;",
+    "if(/^(SCRIPT|STYLE|ASIDE|BR)$/.test(el.tagName))return false;",
+    "var media=/^(IMG|SVG|CANVAS|VIDEO)$/.test(el.tagName);",
+    "if(!media&&!String(el.textContent||'').replace(/\\s+/g,' ').trim())return false;",
+    "var cs=getComputedStyle(el);",
+    "return +cs.opacity<=0.05||cs.visibility==='hidden';})).slice(0,12);",
+    "items=hidden.map(function(el,i){return {el:el,key:i+1};});}",
+    "var keys=[];items.forEach(function(it){if(keys.indexOf(it.key)<0)keys.push(it.key);});",
+    "keys.sort(function(a,b){return a-b;});",
+    "var gs=keys.map(function(k){return items.filter(function(it){return it.key===k;})",
+    ".map(function(it){return it.el;});});",
+    "gs.initial=keys.filter(function(k){return k<=0;}).length;",
+    "groupCache.push({slide:slide,groups:gs});return gs;}",
+    "function applyOne(el,show){",
+    "var all=[el].concat([].slice.call(el.querySelectorAll(STEP_SEL)));",
+    "all.forEach(function(n){",
+    "n.style.opacity=show?'1':'0';",
+    "n.style.visibility=show?'visible':'hidden';",
+    "if(n.classList){['ps-revealed','visible','on','active','revealed','show','in']",
+    ".forEach(function(c){if(show)n.classList.add(c);else n.classList.remove(c);});}});}",
+    "var cur=0,revealed=0;",
+    "function total(){return slides[cur]?groups(slides[cur]).length:0;}",
+    "function initial(){return slides[cur]?(groups(slides[cur]).initial||0):0;}",
+    "function setRevealed(n){revealed=Math.max(initial(),Math.min(total(),n));",
+    "groups(slides[cur]).forEach(function(g,i){",
+    "g.forEach(function(el){applyOne(el,i<revealed);});});}",
+    "var lastState='';",
+    "function announce(){",
+    "var st={type:'ps-state',index:cur,step:revealed,steps:total(),",
+    "remaining:Math.max(0,total()-revealed)};",
+    "var sig=st.index+'/'+st.step+'/'+st.steps;",
+    "if(sig===lastState)return;lastState=sig;",
+    "try{parent.postMessage(st,'*');",
+    "parent.postMessage({type:'ps-slide',index:cur},'*');}catch(e){}}",
+    "function gotoSlide(i,mode){",
+    "cur=Math.max(0,Math.min(slides.length-1,i));",
+    "if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(cur);}",
+    "else{slides.forEach(function(s,j){s.style.display=j===cur?'':'none';});}",
+    "if(PRES)setRevealed(mode==='end'?total():initial());",
+    "announce();setTimeout(announce,60);}",
+    "function next(){",
+    "if(revealed<total()){setRevealed(revealed+1);announce();return;}",
+    "if(cur<slides.length-1)gotoSlide(cur+1);}",
+    "function prev(){",
+    "if(revealed>initial()){setRevealed(revealed-1);announce();return;}",
+    "if(cur>0)gotoSlide(cur-1,'end');}",
+    "window.addEventListener('message',function(e){var d=e.data||{};",
+    "if(d.type==='ps-goto')gotoSlide(d.index||0,d.step==='end'?'end':null);",
+    "else if(d.type==='ps-next')next();",
+    "else if(d.type==='ps-prev')prev();",
+    "else if(d.type==='ps-state-request'){lastState='';announce();}});",
+    "document.addEventListener('keydown',function(e){",
+    "if(e.key==='Escape'){try{parent.postMessage({type:'ps-escape'},'*');}catch(_){}}",
+    "if(e.key&&e.key.toLowerCase()==='n'){try{parent.postMessage({type:'ps-notes'},'*');}catch(_){}}",
+    "var fwd=e.key==='ArrowLeft'||e.key===' '||e.key==='PageDown';",
+    "var back=e.key==='ArrowRight'||e.key==='PageUp';",
+    "if(PRES&&(fwd||back)){e.preventDefault();e.stopPropagation();",
+    "if(fwd)next();else prev();return;}",
+    "if(!PRES&&typeof window.__PS_GOTO__!=='function'){",
+    "if(fwd)gotoSlide(visibleIndex()+1);",
+    "if(back)gotoSlide(visibleIndex()-1);}},true);",
+    "if(PRES)document.addEventListener('click',function(e){",
+    "e.preventDefault();e.stopPropagation();",
+    "if(e.clientX<window.innerWidth*0.22)prev();else next();},true);",
+    "cur=(typeof window.__PS_START__==='number')",
+    "?Math.max(0,Math.min(slides.length-1,window.__PS_START__)):visibleIndex();",
+    "if(PRES){",
+    "if(cur>0||typeof window.__PS_START__==='number')gotoSlide(cur);",
+    "var startStep=(typeof window.__PS_START_STEP__==='number')",
+    "?window.__PS_START_STEP__:initial();",
+    "setRevealed(startStep);announce();",
+    "}else{",
+    "setInterval(function(){var i=visibleIndex();",
+    "if(i!==cur){cur=i;revealed=0;lastState='';announce();}},400);",
+    "if(typeof window.__PS_START__==='number'&&window.__PS_START__>0)",
+    "setTimeout(function(){gotoSlide(window.__PS_START__);},30);",
+    "announce();}",
+    "})();"
+  ];
+  var BRIDGE = "<script " + BRIDGE_MARKER + ">" +
+    BRIDGE_LINES.join("\n") + "<\/script>";
   var GUARD_CSS = "<style data-ps-guard>.slide{overflow:hidden}" +
     ".slide img{max-width:100%}.slide aside.notes{display:none}" +
     "[class*='label']{font-size:max(16px,1em)}</style>";
@@ -314,10 +409,14 @@
       out = /<\/head\s*>/i.test(out)
         ? out.replace(/<\/head\s*>/i, GUARD_CSS + "</head>")
         : GUARD_CSS + out;
-    if (out.indexOf(BRIDGE_MARKER) < 0)
-      out = /<\/body\s*>/i.test(out)
-        ? out.replace(/<\/body\s*>/i, BRIDGE + "</body>")
-        : out + BRIDGE;
+    /* Always swap in the current bridge: decks saved by an older
+       studio carry an older bridge that cannot reveal steps, and
+       they must gain staged reveal without being rebuilt. */
+    out = out.replace(
+      /<script[^>]*data-ps-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "");
+    out = /<\/body\s*>/i.test(out)
+      ? out.replace(/<\/body\s*>/i, BRIDGE + "</body>")
+      : out + BRIDGE;
     return out;
   };
 
@@ -687,7 +786,12 @@
   PS.scratchDisplayHtml = function (deck, startIndex, opts) {
     var html = PS.finalizeScratchHtml(deck.html);
     var start = "<script>window.__PS_START__=" +
-      Math.max(0, parseInt(startIndex, 10) || 0) + ";<\/script>";
+      Math.max(0, parseInt(startIndex, 10) || 0) + ";" +
+      (opts && opts.presenter
+        ? "window.__PS_PRESENTER__=true;window.__PS_START_STEP__=" +
+          Math.max(0, parseInt(opts.startStep, 10) || 0) + ";"
+        : "") +
+      "<\/script>";
     if (/<body[^>]*>/i.test(html))
       html = html.replace(/<body[^>]*>/i, function (m) { return m + start; });
     else html = start + html;

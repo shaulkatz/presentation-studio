@@ -574,5 +574,175 @@ function geminiText(text) {
     console.log("✓ מציג: עיגון וסקיילינג ממלאים את המסך ממורכז");
   }
 
+
+  /* 15. Staged reveal in the presenter: forward reveals every step
+     inside the current slide before moving on, backward mirrors
+     it. Runs the real injected bridge against a mock deck DOM. */
+  {
+    class El {
+      constructor(tag, cls, attrs, text) {
+        this.tagName = tag.toUpperCase();
+        this.className = cls || "";
+        this.attrs = attrs || {};
+        this.textContent = text || "";
+        this.children = [];
+        this.parentElement = null;
+        this.style = {};
+        const self = this;
+        this.classList = {
+          add(c) { if (!self.hasClass(c)) self.className += " " + c; },
+          remove(c) {
+            self.className = self.className.split(/\s+/)
+              .filter((x) => x && x !== c).join(" ");
+          }
+        };
+      }
+      hasClass(c) { return this.className.split(/\s+/).includes(c); }
+      getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+      append(el) { el.parentElement = this; this.children.push(el); return el; }
+      descendants() {
+        const out = [];
+        for (const c of this.children) { out.push(c); out.push(...c.descendants()); }
+        return out;
+      }
+      matchesOne(sel) {
+        sel = sel.trim();
+        if (sel === "*") return true;
+        const m = sel.match(/^([a-z]+)?((?:\.[a-z-]+|\[[a-z-]+\])*)$/i);
+        if (!m) return false;
+        if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+        for (const part of (m[2] || "").match(/\.[a-z-]+|\[[a-z-]+\]/gi) || []) {
+          if (part[0] === ".") { if (!this.hasClass(part.slice(1))) return false; }
+          else if (!(part.slice(1, -1) in this.attrs)) return false;
+        }
+        return true;
+      }
+      querySelectorAll(sel) {
+        const sels = sel.split(",");
+        return this.descendants().filter((el) =>
+          sels.some((s) => el.matchesOne(s)));
+      }
+      closest(sel) {
+        let n = this;
+        while (n) { if (n.matchesOne && n.matchesOne(sel)) return n; n = n.parentElement; }
+        return null;
+      }
+    }
+    function mockDeck() {
+      const slides = [];
+      for (let i = 0; i < 3; i++) {
+        const s = new El("section", "slide", { "data-slide": "" });
+        s.append(new El("h1", "", {}, "כותרת " + (i + 1)));
+        if (i === 0) {
+          s.append(new El("div", "step", { "data-step": "1" }, "שכבה א"));
+          s.append(new El("div", "step", { "data-step": "2" }, "שכבה ב"));
+          s.append(new El("div", "step", { "data-step": "2" }, "תווית ב"));
+          s.append(new El("div", "reveal", {}, "שכבה ג"));
+        } else if (i === 1) {
+          /* no marked steps: hidden content is inferred */
+          const h = new El("p", "", {}, "מוסתר אחד");
+          h.style.opacity = "0";
+          s.append(h);
+          const h2 = new El("p", "", {}, "מוסתר שני");
+          h2.style.opacity = "0";
+          s.append(h2);
+        }
+        s.append(new El("aside", "notes", {}, "הערות"));
+        slides.push(s);
+      }
+      return slides;
+    }
+    function runBridge(slides) {
+      const finalized = PS.finalizeScratchHtml(scratchHtml(3));
+      const m = finalized.match(
+        /<script data-ps-bridge>([\s\S]*?)<\/script>/);
+      assert.ok(m, "bridge present in finalized html");
+      const posted = [];
+      const handlers = { message: [], keydown: [], click: [] };
+      const body = new El("body");
+      slides.forEach((s) => body.append(s));
+      const ctx = {
+        console, setTimeout: (fn) => { fn(); return 0; },
+        setInterval: () => 0,
+        parent: { postMessage: (d) => posted.push(d) },
+        document: {
+          body,
+          querySelectorAll: (sel) => body.querySelectorAll(sel),
+          addEventListener: (t, fn) => handlers[t].push(fn)
+        },
+        getComputedStyle: (el) => ({
+          display: el.style.display || "block",
+          visibility: el.style.visibility || "visible",
+          opacity: el.style.opacity == null ? "1" : String(el.style.opacity)
+        })
+      };
+      ctx.window = ctx;
+      ctx.innerWidth = 1280;
+      ctx.__PS_PRESENTER__ = true;
+      ctx.__PS_START__ = 0;
+      ctx.addEventListener = (t, fn) => handlers[t].push(fn);
+      vm.createContext(ctx);
+      vm.runInContext(m[1], ctx, { filename: "bridge.js" });
+      const send = (d) => handlers.message.forEach((fn) => fn({ data: d }));
+      const state = () => posted.filter((d) => d.type === "ps-state").pop();
+      return { posted, handlers, send, state };
+    }
+    const slides = mockDeck();
+    const b = runBridge(slides);
+    const steps0 = slides[0].querySelectorAll(".step,.reveal");
+    assert.deepStrictEqual(
+      [b.state().index, b.state().step, b.state().steps, b.state().remaining],
+      [0, 0, 3, 3], "slide 1 starts with 3 unrevealed step groups");
+    assert.ok(steps0.every((el) => el.style.opacity === "0"),
+      "steps hidden at slide start");
+    b.send({ type: "ps-next" });
+    assert.strictEqual(b.state().index, 0, "forward reveals, no slide jump");
+    assert.strictEqual(b.state().step, 1, "one group revealed");
+    assert.strictEqual(steps0[0].style.opacity, "1", "step 1 visible");
+    assert.strictEqual(steps0[1].style.opacity, "0", "step 2 still hidden");
+    b.send({ type: "ps-next" });
+    assert.strictEqual(steps0[1].style.opacity, "1", "step 2 visible");
+    assert.strictEqual(steps0[2].style.opacity, "1",
+      "same data-step reveals together");
+    b.send({ type: "ps-next" });
+    assert.deepStrictEqual([b.state().index, b.state().step], [0, 3],
+      "all steps revealed, still on slide 1");
+    b.send({ type: "ps-next" });
+    assert.deepStrictEqual(
+      [b.state().index, b.state().step, b.state().steps], [1, 0, 2],
+      "only now moves to slide 2, hidden content inferred as steps");
+    b.send({ type: "ps-prev" });
+    assert.deepStrictEqual([b.state().index, b.state().step], [0, 3],
+      "backward lands on previous slide fully built");
+    b.send({ type: "ps-prev" });
+    assert.deepStrictEqual([b.state().index, b.state().step], [0, 2],
+      "backward hides last step before leaving the slide");
+    assert.strictEqual(steps0[3].style.opacity, "0", "last step hidden again");
+    /* click inside the iframe is captured by the bridge */
+    let prevented = false;
+    b.handlers.click.forEach((fn) => fn({
+      clientX: 900, preventDefault: () => { prevented = true; },
+      stopPropagation: () => {} }));
+    assert.ok(prevented && b.state().step === 3,
+      "click reveals next step instead of skipping the slide");
+    /* presenter wiring + old decks gain the new bridge */
+    const presenterSrc = fs.readFileSync(
+      path.join(root, "js/presenter.js"), "utf8");
+    assert.ok(presenterSrc.includes('"ps-next"') &&
+      presenterSrc.includes('"ps-prev"') &&
+      presenterSrc.includes("presenter: true"),
+      "presenter asks for steps, never jumps slides itself");
+    const oldDeck = scratchHtml(2).replace("</body>",
+      "<script data-ps-bridge>/* old bridge */<\/script></body>");
+    const upgraded = PS.finalizeScratchHtml(oldDeck);
+    assert.ok(!upgraded.includes("old bridge") &&
+      upgraded.includes("ps-state"),
+      "old saved deck gets the step-aware bridge on display");
+    assert.strictEqual(
+      (upgraded.match(/data-ps-bridge/g) || []).length, 1,
+      "exactly one bridge after upgrade");
+    console.log("✓ חשיפה הדרגתית במציג: שלבים בתוך השקף לפני מעבר, גם במצגות ישנות");
+  }
+
   console.log("All scratch mock tests passed.");
 })().catch((err) => { console.error(err); process.exit(1); });
