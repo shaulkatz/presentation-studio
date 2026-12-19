@@ -178,7 +178,17 @@
     });
     $("presenter").addEventListener("click", function (e) {
       if (e.target.id === "presenterNotes") return;
-      go(e.clientX < window.innerWidth * 0.22 ? -1 : 1);
+      /* Back zone mirrors deck direction, same as the bridge
+         inside the deck: right edge for a Hebrew RTL html deck,
+         left edge otherwise; every other click goes forward.
+         Arrows never change: ArrowRight back, ArrowLeft forward,
+         and neither end wraps around. */
+      var deck = PS.state.deck;
+      var rtl = isHtml() && /dir\s*=\s*["']?rtl|lang\s*=\s*["']?(he|ar|fa|ur)\b/i
+        .test(deck.html || "");
+      var backZone = rtl ? e.clientX > window.innerWidth * 0.78
+        : e.clientX < window.innerWidth * 0.22;
+      go(backZone ? -1 : 1);
     });
     /* Mouse wheel over the presenter (outside the iframe, whose
        bridge handles its own wheel) advances one reveal step at

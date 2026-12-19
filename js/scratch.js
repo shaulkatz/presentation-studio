@@ -44,7 +44,8 @@
     "- סדר בתוך שלב: קודם החשיפה, טקסט, תווית או חלק תרשים נכנסים במעבר של 0.4 עד 0.7 שניות, ורק אחריה תנועת הסצנה, רכב זז, בוכנה נעה, זרימה מתחילה, עם transition-delay של כמשך החשיפה. לא באותו רגע ולא לפני החשיפה. תנועה מרכזית אחת לשלב, לא הכול זז ביחד.",
     "- מעברים נקיים: transition אחד ברור לכל אלמנט, 0.4 עד 0.8 שניות, easing טבעי, בלי קפיצות ובלי הבהובים. המצב הסופי של כל שלב יציב וקריא, וחזרה אחורה מחזירה את המצב הקודם בלי לשבור כלום.",
     "- שקף נפתח במצב התחלתי ברור ולא ריק: מה שלא שייך לשלב גלוי מהפתיחה, שלבים ממוספרים ברצף מ־1, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
-    "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי."
+    "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי.",
+    "- כיוון וגבולות: במצגת עברית RTL חץ ימני הוא תמיד אחורה וחץ שמאלי הוא תמיד קדימה, לחיצה בקצה הימני של המסך חוזרת אחורה וכל לחיצה אחרת מקדמת. אין מעבר מעגלי בשום כיוון: אחורה בשקף הראשון לא עושה כלום, וקדימה בשקף האחרון נשאר עליו, אנימציית סיום יכולה לרוץ אבל לעולם לא חוזרים לשקף הראשון ולא קופצים מהראשון לאחרון."
   ];
 
   PS.buildScratchPrompt = function (opts) {
@@ -713,11 +714,36 @@
      deck animation follows it, the way the deck's own CSS delays
      sequenced a physical click; firing both in the same frame
      merged the transitions and the motion looked wrong.
+     Direction is fixed and never wraps: in a Hebrew RTL deck
+     ArrowRight is always back and ArrowLeft always forward,
+     the back click zone is the right edge, and synthetic
+     clicks encode the same RTL zones the deck itself uses.
+     At the absolute start prev() is a complete no-op, with no
+     synthetic click: a deck click handler reads any click as
+     forward, and with no goto correction after it the deck
+     advanced on every ArrowRight while the bridge stayed on
+     slide 0 (the reported flip at the beginning). At the
+     absolute end the closing-animation click still fires,
+     but if the deck wraps to another slide the bridge
+     restores the last slide. After every synthetic click the
+     bridge re-asserts its own reveal state, so the deck's
+     handler can animate but never flip the direction.
      State is reported to the presenter as
      {type:'ps-state', index, step, steps, remaining}. */
   var BRIDGE_LINES = [
     "(function(){",
     "var PRES=!!window.__PS_PRESENTER__;",
+    "/* Deck direction decides click zones: Hebrew RTL decks go",
+    "   forward to the left, so back is the right edge. Arrows",
+    "   are fixed either way: ArrowRight back, ArrowLeft fwd. */",
+    "function deckRtl(){var de=document.documentElement;",
+    "var dir=(de&&de.getAttribute&&de.getAttribute('dir'))||'';",
+    "var lang=(de&&de.getAttribute&&de.getAttribute('lang'))||'';",
+    "if(/rtl/i.test(dir))return true;if(/ltr/i.test(dir))return false;",
+    "if(/^(he|ar|fa|ur)\\b/i.test(lang))return true;",
+    "try{return getComputedStyle(de).direction==='rtl';}",
+    "catch(e){return false;}}",
+    "var RTL=deckRtl();",
     "var slides=[].slice.call(document.querySelectorAll('section.slide,[data-slide]'));",
     "var STEP_SEL='[data-step],.step,.reveal,[data-reveal],.fragment';",
     "function visibleIndex(){for(var i=0;i<slides.length;i++){var s=slides[i];",
@@ -891,8 +917,12 @@
     "   re-fired: the deck already saw the original event, and a",
     "   second one would double the animation/step. The bridge's",
     "   own click capture ignores the synthetic event, so it can",
-    "   never advance twice. Backward fires on the left edge, the",
-    "   same convention the bridge uses for a physical click.",
+    "   never advance twice. The click lands in the deck's own",
+    "   direction zone: RTL forward on the left, back on the",
+    "   right edge; LTR mirrored. Encoding the opposite zone",
+    "   told an RTL deck to go forward on every backward press,", 
+    "   masked mid-deck by the goto correction and unmasked at",
+    "   the first slide, where there is nothing to correct to.",
     "   Timing: when the press reveals (or hides) a step, the",
     "   synthetic click waits for that reveal transition to play",
     "   first, then the deck animation runs, restoring the",
@@ -922,7 +952,8 @@
     "function dispatchDeckClick(dir,target){",
     "if(firingClick||!target)return;",
     "if(!target.dispatchEvent)return;",
-    "var x=Math.round((window.innerWidth||1280)*(dir>0?0.75:0.1));",
+    "var frac=RTL?(dir>0?0.25:0.9):(dir>0?0.75:0.1);",
+    "var x=Math.round((window.innerWidth||1280)*frac);",
     "var y=Math.round((window.innerHeight||720)*0.5);",
     "var ev=null;",
     "try{ev=new MouseEvent('click',{bubbles:true,cancelable:true,",
@@ -935,7 +966,10 @@
     "try{ev.__psSynthetic=true;}catch(e){}",
     "firingClick=true;",
     "try{target.dispatchEvent(ev);}catch(e){}",
-    "firingClick=false;}",
+    "firingClick=false;",
+    "/* The deck handler may animate, never navigate: re-assert",
+    "   the bridge reveal state it might have flipped. */",
+    "if(PRES&&slides[cur]===target){try{setRevealed(revealed);}catch(e){}}}",
     "function fireDeckClick(dir,delayMs){",
     "if(!slides[cur])return;",
     "var target=slides[cur];",
@@ -961,16 +995,28 @@
     "flushPendingClicks();",
     "if(cur<slides.length-1){if(!fromClick)fireDeckClick(1);",
     "gotoSlide(cur+1);return;}",
-    "if(!fromClick)fireDeckClick(1);}",
+    "/* Absolute end: stay, no wrap to the first slide. The",
+    "   closing animation click still fires, but if the deck's",
+    "   handler wraps or jumps elsewhere, restore this slide. */",
+    "if(!fromClick){var beforeEnd=visibleIndex();fireDeckClick(1);",
+    "var afterEnd=visibleIndex();",
+    "if(afterEnd!==beforeEnd&&afterEnd!==cur)gotoSlide(cur,'end');}",
+    "announce();}",
     "function prev(fromClick){",
     "if(revealed>initial()){var group=groups(slides[cur])[revealed-1];",
     "setRevealed(revealed-1);",
     "if(!fromClick)fireDeckClick(-1,revealDelayMs(group));",
     "announce();return;}",
+    "/* Absolute start: complete no-op, no wrap to the last",
+    "   slide and NO synthetic click. The deck reads any click",
+    "   as forward and no goto follows to correct it, so each",
+    "   ArrowRight here used to advance the deck while the",
+    "   bridge stayed on slide 0. Pending animation clicks are",
+    "   cancelled for the same reason. */",
+    "if(cur<=0){cancelPendingClicks();announce();return;}",
     "flushPendingClicks();",
-    "if(cur>0){if(!fromClick)fireDeckClick(-1);",
-    "gotoSlide(cur-1,'end');return;}",
-    "if(!fromClick)fireDeckClick(-1);}",
+    "if(!fromClick)fireDeckClick(-1);",
+    "gotoSlide(cur-1,'end');}",
     "window.addEventListener('message',function(e){var d=e.data||{};",
     "if(d.type==='ps-goto')gotoSlide(d.index||0,d.step==='end'?'end':null);",
     "else if(d.type==='ps-next')next();",
@@ -1027,7 +1073,11 @@
     "if(e.__psSynthetic)return;/* deck handler's turn, not ours */",
     "e.preventDefault();e.stopPropagation();",
     "flushPendingClicks();/* keep one deck click per input, in order */",
-    "if(e.clientX<window.innerWidth*0.22)prev(true);else next(true);},true);",
+    "/* back zone mirrors direction: right edge in RTL decks,",
+    "   left edge in LTR; every other click goes forward */",
+    "var backZone=RTL?e.clientX>window.innerWidth*0.78",
+    ":e.clientX<window.innerWidth*0.22;",
+    "if(backZone)prev(true);else next(true);},true);",
     "cur=(typeof window.__PS_START__==='number')",
     "?Math.max(0,Math.min(slides.length-1,window.__PS_START__)):visibleIndex();",
     "if(PRES){",

@@ -99,9 +99,13 @@ function geminiText(text) {
     prompt.includes("אסור מטפל click נפרד") &&
     prompt.includes("קודם החשיפה") &&
     prompt.includes("transition-delay") &&
-    prompt.includes("אותה פונקציית next()"),
+    prompt.includes("אותה פונקציית next()") &&
+    prompt.includes("חץ ימני הוא תמיד אחורה") &&
+    prompt.includes("חץ שמאלי הוא תמיד קדימה") &&
+    prompt.includes("אין מעבר מעגלי"),
     "choreography: one step per input, animation bound to the " +
-    "step, reveal before scene motion, one navigation path");
+    "step, reveal before scene motion, one navigation path, " +
+    "RTL arrow direction and no wrap at either end");
   const editPrompt = PS.buildScratchEditPrompt(
     { title: "מנוע", html: scratchHtml(4) }, "הגדל את התרשים", 0);
   assert.ok(editPrompt.includes("כוריאוגרפיה") &&
@@ -987,7 +991,10 @@ function geminiText(text) {
          bridge like a real deck script: this is what animates
          the car on the closing slide */
       const deckClicks = [];
-      handlers.click = [(e) => deckClicks.push(e)];
+      handlers.click = [(e) => {
+        deckClicks.push(e);
+        if (opts.onDeckClick) opts.onDeckClick(e);
+      }];
       [body, ...body.descendants()].forEach((el) => {
         el._docHandlers = handlers;
       });
@@ -1015,6 +1022,10 @@ function geminiText(text) {
         parent: { postMessage: (d) => posted.push(d) },
         document: {
           body,
+          documentElement: opts.rtl
+            ? { getAttribute: (n) =>
+                n === "dir" ? "rtl" : n === "lang" ? "he" : null }
+            : undefined,
           querySelectorAll: (sel) => body.querySelectorAll(sel),
           addEventListener: (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); }
         },
@@ -1213,6 +1224,94 @@ function geminiText(text) {
         "direct goto cancels the pending click, deck resyncs clean");
       console.log("✓ כוריאוגרפיה במציג: חשיפה קודם, אנימציה אחריה, " +
         "בלי קליק מאוחר על שקף חדש");
+    }
+    /* direction and boundaries: ArrowRight at the absolute
+       start is a complete no-op. It used to fire a synthetic
+       click, which the deck's own handler reads as forward,
+       so going back to the beginning suddenly advanced the
+       deck on every further ArrowRight. No wrap either way. */
+    {
+      const d1 = new El2("section", "slide", { "data-slide": "" });
+      d1.append(new El2("h1", "", {}, "פתיחה"));
+      const d2 = new El2("section", "slide", { "data-slide": "" });
+      d2.append(new El2("h1", "", {}, "סיום"));
+      const db = runBridge2([d1, d2]);
+      db.fire("keydown", { key: "ArrowRight" });
+      db.fire("keydown", { key: "ArrowRight" });
+      db.fire("keydown", { key: "ArrowRight" });
+      assert.strictEqual(db.state().index, 0,
+        "ArrowRight at the start stays on the first slide");
+      assert.strictEqual(db.deckClicks.length, 0,
+        "no synthetic click at the start for the deck to " +
+        "misread as forward");
+      (db.handlers.message || []).forEach((fn) =>
+        fn({ data: { type: "ps-prev" } }));
+      assert.strictEqual(db.deckClicks.length, 0,
+        "ps-prev at the start is also a no-op");
+      db.fire("keydown", { key: "ArrowLeft" });
+      assert.strictEqual(db.state().index, 1,
+        "ArrowLeft goes forward to the last slide");
+      const clicksAtEnd = db.deckClicks.length;
+      db.fire("keydown", { key: "ArrowLeft" });
+      assert.strictEqual(db.state().index, 1,
+        "forward at the end stays, never wraps to the first");
+      assert.strictEqual(db.deckClicks.length, clicksAtEnd + 1,
+        "closing animation click still fires at the end");
+      db.fire("keydown", { key: "ArrowRight" });
+      assert.strictEqual(db.state().index, 0,
+        "ArrowRight goes back to the first slide");
+      const clicksBackAtStart = db.deckClicks.length;
+      db.fire("keydown", { key: "ArrowRight" });
+      assert.strictEqual(db.state().index, 0);
+      assert.strictEqual(db.deckClicks.length, clicksBackAtStart,
+        "back at the beginning again: still no deck click, " +
+        "the deck cannot flip forward");
+      /* a deck whose own handler wraps last -> first is
+         restored to the last slide by the bridge */
+      const w1 = new El2("section", "slide", { "data-slide": "" });
+      w1.append(new El2("h1", "", {}, "ראשון"));
+      const w2 = new El2("section", "slide", { "data-slide": "" });
+      w2.append(new El2("h1", "", {}, "אחרון"));
+      const wb = runBridge2([w1, w2], {
+        onDeckClick: () => {
+          w1.style.display = ""; w2.style.display = "none";
+        }
+      });
+      wb.fire("keydown", { key: "ArrowLeft" });
+      assert.strictEqual(wb.state().index, 1);
+      wb.fire("keydown", { key: "ArrowLeft" });
+      assert.strictEqual(wb.state().index, 1,
+        "wrapping deck handler cannot leave the last slide");
+      assert.notStrictEqual(w2.style.display, "none",
+        "last slide restored after the deck tried to wrap");
+      assert.strictEqual(w1.style.display, "none");
+      /* RTL zones: synthetic forward click on the left, back
+         on the right edge; physical right-edge click is back */
+      const r1 = new El2("section", "slide", { "data-slide": "" });
+      r1.append(new El2("h1", "", {}, "פתיחה"));
+      r1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
+      const r2 = new El2("section", "slide", { "data-slide": "" });
+      r2.append(new El2("h1", "", {}, "המשך"));
+      const rb2 = runBridge2([r1, r2], { rtl: true });
+      rb2.fire("keydown", { key: "ArrowLeft" });
+      assert.ok(rb2.deckClicks[rb2.deckClicks.length - 1]
+        .clientX < 640,
+        "RTL synthetic forward click lands on the left");
+      rb2.fire("keydown", { key: "ArrowRight" });
+      assert.ok(rb2.deckClicks[rb2.deckClicks.length - 1]
+        .clientX > 1000,
+        "RTL synthetic back click lands on the right edge");
+      rb2.fire("keydown", { key: "ArrowLeft" });
+      rb2.fire("keydown", { key: "ArrowLeft" });
+      assert.strictEqual(rb2.state().index, 1);
+      rb2.fire("click", { clientX: 1200 });
+      assert.strictEqual(rb2.state().index, 0,
+        "physical click on the right edge goes back in RTL");
+      rb2.fire("click", { clientX: 640 });
+      assert.strictEqual(rb2.state().index, 1,
+        "physical click elsewhere goes forward in RTL");
+      console.log("✓ כיוון וגבולות: חץ ימני אחורה בלי היפוך " +
+        "בהתחלה, בלי מעבר מעגלי, אזורי לחיצה RTL");
     }
     /* presenter parent also routes wheel/space/arrows via go() */
     const presenterSrc = fs.readFileSync(
