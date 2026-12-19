@@ -125,8 +125,11 @@
       if (PS.isValidDeck(deck)) {
         /* A free-hand deck carries its styleBrief; re-register the
            identical theme so its identity survives reload. */
-        if (deck.styleBrief && PS.registerFreeTheme)
+        if (deck.styleBrief && PS.registerFreeTheme) {
           deck.theme = PS.registerFreeTheme(deck.styleBrief, deck).key;
+          /* free-hand stands alone, never re-mapped to a fixed theme */
+          deck.styleMode = "free";
+        }
         if (!PS.THEMES[deck.theme]) deck.theme = "cinematic";
         if (!deck.transition) deck.transition = "fade";
         if (!deck.title) deck.title = "מצגת חדשה";

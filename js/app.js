@@ -10,6 +10,12 @@
     PS.toast._timer = setTimeout(function () { t.classList.add("hidden"); }, ms || 2600);
   };
 
+  var fixedThemeUnlocked = false;
+  function deckIsFreeHand(deck) {
+    return !!(deck && (deck.styleMode === "free" || deck.styleBrief ||
+      (PS.isFreeThemeKey && PS.isFreeThemeKey(deck.theme))));
+  }
+  PS.deckIsFreeHand = deckIsFreeHand;
   function fillThemeSelects() {
     var fixed = Object.keys(PS.THEMES).filter(function (key) {
       return !PS.THEMES[key].freeStyle;
@@ -18,13 +24,25 @@
       return '<option value="' + key + '">' + PS.THEMES[key].name + "</option>";
     }).join("");
     var deck = PS.state.deck;
-    var topOpts = opts;
-    if (deck && PS.isFreeThemeKey && PS.isFreeThemeKey(deck.theme))
-      topOpts = '<option value="' + deck.theme + '">יד חופשית: ' +
-        PS.THEMES[deck.theme].name + "</option>" + opts;
-    $("themeSelect").innerHTML = topOpts;
+    var select = $("themeSelect");
+    if (deckIsFreeHand(deck) && !fixedThemeUnlocked) {
+      /* A free-hand style is not one of the fixed themes and is not
+         mapped onto them: the editor shows only the invented style.
+         The fixed list appears only after a deliberate unlock. */
+      var name = (deck.styleBrief && deck.styleBrief.name) ||
+        (PS.THEMES[deck.theme] && PS.THEMES[deck.theme].name) || "סגנון שהומצא למצגת";
+      select.innerHTML = '<option value="' + deck.theme + '">יד חופשית: ' +
+        name + '</option><option value="__unlock_fixed__">' +
+        "החלפה מכוונת לערכה קבועה…</option>";
+      select.value = deck.theme;
+      select.title = "הסגנון החופשי עומד בפני עצמו ואינו אחת הערכות הקבועות";
+    } else {
+      select.innerHTML = opts;
+      select.title = "";
+      if (deck && PS.THEMES[deck.theme] && !PS.THEMES[deck.theme].freeStyle)
+        select.value = deck.theme;
+    }
     $("genTheme").innerHTML = opts;
-    if (deck) $("themeSelect").value = deck.theme;
   }
   PS.fillThemeSelects = fillThemeSelects;
 
@@ -62,6 +80,13 @@
       PS.autosave();
     });
     $("themeSelect").addEventListener("change", function (e) {
+      if (e.target.value === "__unlock_fixed__") {
+        fixedThemeUnlocked = true;
+        fillThemeSelects();
+        PS.toast("בחרו ערכה קבועה. הסגנון החופשי יוחלף רק כשתבחרו אחת.");
+        return;
+      }
+      fixedThemeUnlocked = false;
       PS.pushHistory();
       recolorDeck(PS.state.deck.theme, e.target.value);
       PS.state.deck.theme = e.target.value;
@@ -252,9 +277,11 @@
       if (status) status.textContent = "בודק את השרת המקומי…";
       PS.checkCompanion().then(function (health) {
         if (!status) return;
-        status.textContent = health
-          ? health.codex.message
-          : "השרת המקומי לא פועל. הריצו companion/start-companion.bat והשאירו את החלון פתוח.";
+        status.textContent = !health
+          ? "השרת המקומי לא פועל. הריצו companion/start-companion.bat והשאירו את החלון פתוח."
+          : (PS.companionNeedsUpdate && PS.companionNeedsUpdate(health))
+            ? PS.COMPANION_UPDATE_HINT
+            : health.codex.message;
       });
     });
     try {
@@ -299,13 +326,26 @@
       PS.aiSaveKey($("aiProvider").value, $("aiApiKey").value.trim());
       refreshAiKeyHelp();
     });
+    var planner = "codex";
+    try {
+      planner = localStorage.getItem("presentation-studio-planner") === "api"
+        ? "api" : "codex";
+    } catch (e) { /* storage unavailable */ }
+    if ($("aiPlanner")) {
+      $("aiPlanner").value = planner;
+      $("aiPlanner").addEventListener("change", function () {
+        planner = $("aiPlanner").value === "api" ? "api" : "codex";
+        try { localStorage.setItem("presentation-studio-planner", planner); }
+        catch (e) { /* storage unavailable */ }
+      });
+    }
 
     function aiCreate() {
       var provider = $("aiProvider").value;
       var key = $("aiApiKey").value.trim();
       var errBox = $("aiError");
       errBox.classList.add("hidden");
-      if (!key) {
+      if (!key && planner !== "codex") {
         errBox.textContent = "כדי שהמערכת תבנה לבד צריך מפתח API חד־פעמי. " +
           PS.AI_PROVIDERS[provider].keyHelp;
         errBox.classList.remove("hidden");
@@ -315,6 +355,7 @@
       PS.aiSaveKey(provider, key);
       PS.aiSaveModel(provider, selectedAiModel());
       var btn = $("genCreateBtn");
+      if ($("completeSlidesBtn")) $("completeSlidesBtn").classList.add("hidden");
       btn.disabled = true;
       btn.textContent = "⏳ בונה את המצגת…";
       var visualMode = $("aiVisualMode") ? $("aiVisualMode").value : "free-ai";
@@ -328,6 +369,7 @@
       }
       btn.textContent = "⏳ בונה " + chosenCount + " שקופיות…";
       PS.aiBuildDeck({
+        planner: planner,
         provider: provider,
         apiKey: key,
         request: $("aiRequest").value,
@@ -364,6 +406,16 @@
         fillThemeSelects();
         PS.renderAll(); PS.autosave();
         var report = [];
+        if (deck.slideCountWarning) report.push(deck.slideCountWarning);
+        var completeBtn = $("completeSlidesBtn");
+        if (completeBtn) {
+          if (deck.needsCompletion) {
+            completeBtn.textContent = "השלם מהמודל: בנה שוב ל־" +
+              (deck.requestedSlideCount || chosenCount) + " שקופיות";
+            completeBtn.classList.remove("hidden");
+          } else completeBtn.classList.add("hidden");
+        }
+        if (deck.planner) report.push("מתכנן: " + deck.planner + ".");
         if (deck.styleBrief)
           report.push("סגנון יד חופשית: " + deck.styleBrief.name);
         if (deck.visualSummary || deck.visualWarning)
@@ -406,6 +458,15 @@
       $("generatorModal").classList.add("hidden");
       PS.renderAll(); PS.autosave();
       PS.toast("המצגת נוצרה — אפשר לערוך כל אובייקט בלחיצה");
+    });
+
+    if ($("completeSlidesBtn")) $("completeSlidesBtn").addEventListener("click", function () {
+      /* The request and settings are still filled in the modal;
+         rebuild from the model to the exact requested count. */
+      $("completeSlidesBtn").classList.add("hidden");
+      setGenMode("ai");
+      $("generatorModal").classList.remove("hidden");
+      aiCreate();
     });
 
     /* Export menu */

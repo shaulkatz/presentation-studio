@@ -3,7 +3,11 @@
  * Presentation Studio local companion.
  *
  * Runs only on 127.0.0.1 and lets the static studio use the locally
- * installed, subscription-authenticated Muse for illustrations.
+ * installed, subscription-authenticated Muse both to plan the
+ * whole deck (story, style, layouts, content) and to illustrate it.
+ * The studio is only the mediator: it sends the brief, renders the
+ * structured plan Codex returns, and falls back to a Gemini/OpenAI
+ * API key when Codex is unavailable or out of quota.
  * It also proxies Cloudflare Workers AI, because api.cloudflare.com
  * does not provide the CORS headers a browser page needs.
  *
@@ -20,9 +24,13 @@ const { spawn } = require("child_process");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PRESENTATION_STUDIO_COMPANION_PORT || 17321);
 const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS || 300000);
+const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 600000);
+const COMPANION_VERSION = 2;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
+const MAX_PLAN_BODY_BYTES = 256 * 1024;
 const MAX_PROMPT_CHARS = 6000;
+const MAX_PLAN_PROMPT_CHARS = 60000;
 
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   "https://shaulkatz.github.io",
@@ -79,13 +87,13 @@ function sendError(req, res, status, code, message) {
   sendJson(req, res, status, { ok: false, code, error: message });
 }
 
-function readJsonBody(req) {
+function readJsonBody(req, maxBytes) {
   return new Promise((resolve, reject) => {
     let size = 0;
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
-      if (size > MAX_BODY_BYTES) {
+      if (size > (maxBytes || MAX_BODY_BYTES)) {
         const err = new Error("הבקשה גדולה מדי.");
         err.status = 413;
         err.code = "BODY_TOO_LARGE";
@@ -262,7 +270,8 @@ async function codexHealth(force) {
   const health = {
     ok: true,
     service: "presentation-studio-companion",
-    version: 1,
+    version: COMPANION_VERSION,
+    capabilities: { illustrate: true, plan: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -270,6 +279,7 @@ async function codexHealth(force) {
       loggedIn: false,
       imageGeneration: null,
       ready: false,
+      planningReady: false,
       message: ""
     },
     cloudflareProxy: true
@@ -301,13 +311,20 @@ async function codexHealth(force) {
     }
   } catch (_) { /* older builds may not expose the list */ }
 
+  /* ready keeps its v1 meaning (illustrations) so an older studio
+     page keeps working against this companion. planningReady is the
+     v2 addition: deck planning needs only a logged-in Codex, not
+     image generation. */
   health.codex.ready = health.codex.found && health.codex.loggedIn &&
     health.codex.imageGeneration !== false;
+  health.codex.planningReady = health.codex.found && health.codex.loggedIn;
   health.codex.message = health.codex.ready
-    ? "Codex מקומי מוכן ליצירת איורים מהמנוי."
-    : !health.codex.loggedIn
-      ? "Codex מותקן אבל לא מחובר. הריצו פעם אחת: codex login"
-      : "יצירת תמונות אינה מופעלת ב־Codex CLI הזה. עדכנו את Codex או הפעילו image_generation.";
+    ? "Codex מקומי מוכן לתכנון המצגת וליצירת איורים מהמנוי."
+    : health.codex.planningReady
+      ? "Codex מקומי מוכן לתכנון המצגת מהמנוי. יצירת תמונות אינה מופעלת ב־Codex CLI הזה, האיורים יעברו לגיבוי."
+      : !health.codex.loggedIn
+        ? "Codex מותקן אבל לא מחובר. הריצו פעם אחת: codex login"
+        : "Codex אינו מוכן. עדכנו את Codex CLI ונסו שוב.";
   healthCache = health; healthCacheAt = Date.now();
   return health;
 }
@@ -516,6 +533,129 @@ async function generateWithCodex(prompt) {
   }
 }
 
+
+/* ---- deck planning through local Codex (companion v2) ----
+   The studio sends one planning prompt (story arc, free-hand
+   styleBrief, per-slide composition + visualPlan, content) and
+   Codex returns the whole structured outline as JSON. The studio
+   only mediates: it renders what Codex planned. A fields-only body
+   is also accepted, for tools that do not build their own prompt. */
+function extractPlanJson(text) {
+  const cleaned = String(text || "").replace(/```(?:json)?/g, "").trim();
+  if (!cleaned) return null;
+  try { return JSON.parse(cleaned); } catch (_) { /* fall through */ }
+  const start = cleaned.indexOf("{"), end = cleaned.lastIndexOf("}");
+  if (start >= 0 && end > start) {
+    try { return JSON.parse(cleaned.slice(start, end + 1)); } catch (_) {}
+  }
+  return null;
+}
+
+function buildPlanPromptFromFields(body) {
+  const slideCount = Math.max(4, Math.min(40, parseInt(body.slideCount, 10) || 12));
+  const contentCount = Math.max(1, slideCount - 2);
+  const lines = [
+    "You are the art director and storyteller for a presentation. Plan the WHOLE deck yourself: narrative arc, visual identity, per-slide composition, visual story and content. The rendering system only mediates your plan.",
+    "User request: \"" + String(body.request || "").trim() + "\"",
+    body.audience ? "Audience: " + String(body.audience).trim() : "",
+    "Exactly " + slideCount + " slides total: a cover, " + contentCount +
+      " content slides in the slides array, and a closing (closingHeading/closingText).",
+    "Write in the language of the request. Headlines are claims, not generic labels. Concrete examples, varied bullet lengths, no emoji, no rule-of-three everywhere, no empty importance claims.",
+    "Invent a free-hand styleBrief for this specific deck (name, concept, palette with hex colours you invent, typography, material, composition, illustrationStyle, motif, avoid). Do not copy a stock dark-navy-and-gold look; the identity must grow out of the topic.",
+    "Vary the composition from slide to slide so no two adjacent slides look alike. Each content slide gets composition one of: bleed (huge illustration to the slide edge, headline beside it), poster (giant headline over a large illustration and colour rail), split (large illustration one side, text the other), stage (wide visual stage with a step rail). Use at least three different compositions across the deck, never the same one twice in a row. The illustration is large and dominant on every slide, never a small picture centred in empty space.",
+    "Every content slide also gets a visualPlan that explains the idea by itself: {type: layered-build|annotated-diagram|exploded-view|process-flow|comparison|data-story|hero-image, baseScene: one single complete scene in English, whole subject inside the frame with empty margins, same camera and background across steps, never a grid or collage, no text of any size in the image, steps: [{title, caption, scene, labels: [{text, x, y, side}]}]} with 2-4 steps, each adding one component, labels in the deck language at exact x/y fractions on the part itself.",
+    "Slide kinds: mostly bullets, section to open a chapter, stat for a striking number, quote, twoCol for comparison, chart only with real numbers. No two adjacent slides share a kind. Each slide: heading, bullets (2-5, varied lengths), notes (2-3 speaker sentences), illustrationPrompt (one concrete scene in English, literally what the slide is about), icon, imageQuery (2-4 English words), composition, visualPlan.",
+    "Return ONLY valid JSON: {\"title\":\"...\",\"subtitle\":\"...\",\"styleBrief\":{...},\"visualStyle\":\"same as illustrationStyle\",\"slides\":[...exactly " + contentCount + " content slides...],\"closingHeading\":\"...\",\"closingText\":\"...\"}"
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+async function planWithCodex(body) {
+  const health = await codexHealth(false);
+  if (!health.codex.found) {
+    const err = new Error(health.codex.message);
+    err.status = 503; err.code = "CODEX_NOT_FOUND";
+    throw err;
+  }
+  if (!health.codex.loggedIn) {
+    const err = new Error(health.codex.message);
+    err.status = 503; err.code = "CODEX_NOT_LOGGED_IN";
+    throw err;
+  }
+  let prompt = String(body.prompt || "").trim();
+  if (!prompt) {
+    if (!String(body.request || "").trim()) {
+      const err = new Error("חסרה בקשת תכנון למצגת.");
+      err.status = 400; err.code = "NO_PLAN_REQUEST";
+      throw err;
+    }
+    prompt = buildPlanPromptFromFields(body);
+  }
+  if (prompt.length > MAX_PLAN_PROMPT_CHARS) {
+    const err = new Error("בקשת התכנון ארוכה מדי.");
+    err.status = 400; err.code = "PLAN_PROMPT_TOO_LONG";
+    throw err;
+  }
+  const instruction = [
+    "Plan a complete presentation and return ONLY the JSON object the brief asks for.",
+    "Do not create or edit files. Do not use image generation. Do not wrap the JSON in Markdown fences or add any explanation before or after it.",
+    "",
+    prompt
+  ].join("\n");
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "presentation-studio-plan-"));
+  const lastMessage = path.join(workDir, "last-message.txt");
+  try {
+    const result = await runCommand(health.codex.path, [
+      "exec",
+      "--skip-git-repo-check",
+      "--sandbox", "read-only",
+      "--cd", workDir,
+      "-c", "project_doc_max_bytes=0",
+      "-c", 'model_reasoning_effort="' +
+        (process.env.PRESENTATION_STUDIO_PLAN_EFFORT || "medium") + '"',
+      "-o", lastMessage,
+      "-"
+    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS });
+    const combined = result.stdout + "\n" + result.stderr;
+    let lastText = "";
+    try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+    const data = extractPlanJson(lastText) || extractPlanJson(result.stdout);
+    if (data && typeof data === "object") return data;
+    if (result.code !== 0) {
+      const failure = classifyCodexFailure(combined, result.code);
+      const err = new Error(failure.code === "CODEX_FAILED"
+        ? "Codex לא הצליח לתכנן את המצגת" +
+          (result.code != null ? " (קוד יציאה " + result.code + ")" : "") + "."
+        : failure.message);
+      err.status = failure.status;
+      err.code = failure.code;
+      throw err;
+    }
+    const err = new Error("Codex החזיר תכנון שאינו JSON תקין. אפשר לנסות שוב, או לתכנן ב־Gemini.");
+    err.status = 502; err.code = "CODEX_BAD_PLAN";
+    throw err;
+  } catch (err) {
+    if (err && err.code === "TIMEOUT") {
+      const timeout = new Error("תכנון המצגת ב־Codex לקח יותר מדי זמן ועצר.");
+      timeout.status = 504;
+      timeout.code = "CODEX_TIMEOUT";
+      throw timeout;
+    }
+    if (err && err.code === "ENOENT") {
+      cachedCodexPath = "";
+      healthCache = null;
+      const missing = new Error("Codex CLI לא נמצא במחשב. התקינו אותו או הגדירו CODEX_PATH.");
+      missing.status = 503;
+      missing.code = "CODEX_NOT_FOUND";
+      throw missing;
+    }
+    throw err;
+  } finally {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
 async function generateWithCloudflare(body) {
   const accountId = String(body.accountId || "").trim();
   const token = String(body.token || "").trim();
@@ -615,10 +755,13 @@ async function generateWithCloudflare(body) {
 /* Serialize Codex jobs: one subscription session at a time keeps quota
    and latency predictable. Cloudflare proxy calls can run in parallel. */
 let codexQueue = Promise.resolve();
-function enqueueCodex(prompt) {
-  const job = codexQueue.then(() => generateWithCodex(prompt));
+function enqueueCodexJob(fn) {
+  const job = codexQueue.then(fn);
   codexQueue = job.catch(() => {});
   return job;
+}
+function enqueueCodex(prompt) {
+  return enqueueCodexJob(() => generateWithCodex(prompt));
 }
 
 const server = http.createServer(async (req, res) => {
@@ -671,6 +814,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/plan") {
+      const body = await readJsonBody(req, MAX_PLAN_BODY_BYTES);
+      const data = await enqueueCodexJob(() => planWithCodex(body));
+      sendJson(req, res, 200, { ok: true, provider: "codex", data });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/cloudflare") {
       const body = await readJsonBody(req);
       const image = await generateWithCloudflare(body);
@@ -713,6 +863,9 @@ module.exports = {
   findCodex,
   codexHealth,
   generateWithCodex,
+  planWithCodex,
+  buildPlanPromptFromFields,
+  extractPlanJson,
   generateWithCloudflare,
   harvestCodexImage,
   extractBase64ImageFromRollout,

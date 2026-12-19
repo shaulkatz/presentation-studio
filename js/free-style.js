@@ -148,11 +148,12 @@
                  ink: id.palette.ink, muted: id.palette.muted,
                  accent: id.palette.accent, accent2: id.palette.accent2 },
       typography: { display: id.display, body: id.body, headlineWeight: 900,
-                    headlineScale: 1.06, tracking: "tight" },
+                    headlineScale: 1.22, tracking: "tight" },
       material: id.material,
       composition: id.composition,
       illustrationStyle: style || id.illustrationStyle,
       motif: "one recurring subject-derived shape, used sparingly",
+      layoutEnergy: "poster",
       avoid: ["purple-indigo gradients", "glass panels", "pill labels",
               "generic geometric blobs", "sparkles"]
     };
@@ -181,13 +182,15 @@
         display: pick(t.display, PS.FREE_STYLE_FONT_CHOICES, fb.typography.display),
         body: pick(t.body, PS.FREE_STYLE_FONT_CHOICES, fb.typography.body),
         headlineWeight: Math.round(clamp(t.headlineWeight, 700, 900, 900) / 100) * 100,
-        headlineScale: clamp(t.headlineScale, 0.9, 1.25, 1.06),
+        headlineScale: clamp(t.headlineScale, 0.95, 1.5, 1.22),
         tracking: pick(t.tracking, ["tight", "normal", "wide"], "tight")
       },
       material: clean(raw.material, 240) || fb.material,
       composition: clean(raw.composition, 240) || fb.composition,
       illustrationStyle: clean(raw.illustrationStyle, 320) || fb.illustrationStyle,
       motif: clean(raw.motif, 200) || fb.motif,
+      layoutEnergy: pick(raw.layoutEnergy,
+        ["poster", "bleed", "editorial", "technical"], fb.layoutEnergy || "poster"),
       avoid: (Array.isArray(raw.avoid) ? raw.avoid : fb.avoid)
         .map(function (a) { return clean(a, 80); }).filter(Boolean).slice(0, 8)
     };
@@ -363,7 +366,12 @@
         decoStyle: decoStyleFor(brief),
         radius: radiusFor(brief),
         ruleW: brief.typography.tracking === "wide" ? 120
-          : brief.typography.tracking === "tight" ? 84 : 100
+          : brief.typography.tracking === "tight" ? 84 : 100,
+        layoutEnergy: brief.layoutEnergy || "poster",
+        /* deterministic composition rotation offset from the brief
+           itself, so two decks do not start on the same layout */
+        seed: seedHash(brief.name + "|" + brief.concept + "|" +
+          brief.motif + "|" + (brief.layoutEnergy || "")) % 4
       }
     };
   };
@@ -442,6 +450,7 @@
     return [
       "Art direction invented for this specific deck, \"" + brief.name + "\": " + brief.concept,
       "You have creative freedom inside this identity. Invent the strongest single scene for the slide, and keep every image in the deck recognizably from the same hand.",
+      "Bold scale: the subject fills most of the frame and reads at a glance. Never a small subject centred in empty space.",
       "Illustration medium: " + brief.illustrationStyle + ".",
       "Materiality: " + brief.material + ".",
       "Composition habit: " + brief.composition + ".",
@@ -472,7 +481,8 @@
       "החזר styleBrief מובנה לצד השקפים: {\"name\":\"שם קצר לכיוון, בשפת המצגת\",\"concept\":\"משפט אחד: מה הרעיון החזותי ולמה הוא נובע מהנושא ומהקהל\",\"palette\":{\"background\":\"#hex\",\"surface\":\"#hex\",\"ink\":\"#hex\",\"muted\":\"#hex\",\"accent\":\"#hex\",\"accent2\":\"#hex\"},\"typography\":{\"display\":\"serif|editorial|grotesque|humanist|rounded\",\"body\":\"humanist|grotesque|editorial|rounded\",\"headlineWeight\":700-900,\"headlineScale\":0.92-1.18,\"tracking\":\"tight|normal|wide\"},\"material\":\"חומריות באנגלית, למשל brushed steel and warm paper grain\",\"composition\":\"הרגל קומפוזיציה באנגלית\",\"illustrationStyle\":\"מדיום איור ספציפי באנגלית\",\"motif\":\"מוטיב חוזר מהנושא באנגלית\",\"avoid\":[\"מה לא לעשות במצגת הזו\"]}",
       "כללי פלטה: ink על background חייב להיות קריא בקלות (ניגודיות גבוהה), accent אחד דומיננטי ולא שני צבעים שצועקים, surface קרוב לרקע אבל נבדל ממנו. בלי גרדיאנט סגול-אינדיגו, בלי פאנלי זכוכית, בלי תוויות pill, בלי פס צבעוני בצד כל כרטיס, בלי ניצוצות ובלי צורות מופשטות גנריות.",
       "אסור ברירת המחדל: לא רקע כהה כחול-נייבי עם זהב וסריף, ולא שום פלטה מהדוגמאות שבפרומפט. בחר במודע בהיר או כהה, וגוון שנובע מהנושא עצמו (למזגן למשל קרח, נחושת ופלסטיק לבן; למנוע שמן ופלדה). אם הפלטה שלך דומה לערכת עיצוב קבועה קיימת, היא תידחה ותשונה אוטומטית. הטיפוגרפיה והקומפוזיציה חייבות להשתנות יחד עם הפלטה, לא רק הצבעים.",
-      "ה־styleBrief מחייב את כל השקפים: ה־visualPlan, תיאורי הסצנות וסגנון האיור של כל שקף נכתבים בתוך אותה שפה, כך שהמצגת עקבית אבל לא גנרית. visualStyle, אם תחזיר אותו, יהיה זהה ל־illustrationStyle שב־brief."
+      "ה־styleBrief מחייב את כל השקפים: ה־visualPlan, תיאורי הסצנות וסגנון האיור של כל שקף נכתבים בתוך אותה שפה, כך שהמצגת עקבית אבל לא גנרית. visualStyle, אם תחזיר אותו, יהיה זהה ל־illustrationStyle שב־brief.",
+      "נועז, לא רק פלטה אחרת: כותרות דרמטיות וגדולות (headlineScale בין 1.1 ל־1.45), קומפוזיציה שונה משקף לשקף, מוטיב ויזואלי אחד שחוזר בכל המצגת, ואיור גדול שממלא את השקף במקום תמונה קטנה במרכז עם הרבה ריק. layoutEnergy בוחר את האנרגיה: poster לכותרות ענק ובלוקי צבע, bleed לאיור שמגיע לקצה השקף, editorial לעמוד מגזין, technical לתרשים מדוד. אם כל השקפים נראים כמו אותה תבנית בצבעים אחרים, זה כשלון."
     ];
   };
 })();

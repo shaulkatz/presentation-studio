@@ -286,8 +286,14 @@
             fill: th.hairline, opacity: 0.55,
             anim: { type: "fade", delay: gi * 40, duration: 700 } });
       chrome(s, th, { noFooter: true });
+      if (th.freeStyle) {
+        S(s, { shape: "rect", role: "motif", x: 0, y: 0, w: 1280, h: 18,
+          fill: th.accent, anim: { type: "fade", delay: 0, duration: 800 } });
+        S(s, { shape: "circle", role: "motif", x: 1096, y: 84, w: 54, h: 54,
+          fill: th.accent2, anim: { type: "zoom", delay: 120, duration: 700 } });
+      }
       if (subtitle) kicker(s, th, subtitle, 96);
-      var base = title.length <= 12 ? 172 : title.length <= 24 ? 140 : 116;
+      var base = title.length <= 12 ? 196 : title.length <= 24 ? 158 : 130;
       var size = fitHeading(title, Math.round(base * (art.headScale || 1)), 1020, 3);
       /* the title block must clear the kicker zone above it */
       while (size > 56 && estLines(title, size, 1020) * size * 1.1 > 372) size -= 6;
@@ -340,19 +346,19 @@
         S(s, { shape: "rect", x: 64, y: 96, w: 64, h: 7, fill: th.accent, radius: 3,
           anim: { type: "slide", delay: 120, duration: 650 } });
         var zoneX = 496;
-        var hBottom = heading(s, th, head, 104, 60, R - zoneX);
+        var hBottom = heading(s, th, head, 104, th.freeStyle ? 72 : 60, R - zoneX);
         rowList(s, th, bullets,
           { x: zoneX, right: R, top: Math.max(300, hBottom + 56), bottom: 624 });
       } else if (v === 2) {
         chrome(s, th);
-        var b2 = heading(s, th, head, 104, 64);
+        var b2 = heading(s, th, head, 104, th.freeStyle ? 76 : 64);
         rowList(s, th, bullets,
           { x: M, right: R, top: Math.max(292, b2 + 52), bottom: 624 },
           { numbered: true });
       } else if (v === 3 && bullets.length >= 2) {
         /* Lead statement, then supporting points in a ruled grid. */
         chrome(s, th);
-        var b3 = heading(s, th, head, 104, 60);
+        var b3 = heading(s, th, head, 104, th.freeStyle ? 72 : 60);
         var lead = bullets[0], rest = bullets.slice(1, 5);
         var leadSize = fitHeading(lead, 42, 980, 2);
         var leadH = Math.ceil(estLines(lead, leadSize, 980) * leadSize * 1.3);
@@ -397,7 +403,7 @@
         });
       } else {
         chrome(s, th);
-        var b0 = heading(s, th, head, 104, 66);
+        var b0 = heading(s, th, head, 104, th.freeStyle ? 78 : 66);
         rowList(s, th, bullets,
           { x: M, right: R, top: Math.max(292, b0 + 52), bottom: 624 });
       }
@@ -508,8 +514,11 @@
         S(s, { shape: "circle", x: 1060, y: -120, w: 340, h: 340, fill: th.deco,
           anim: { type: "fade", delay: 0, duration: 1100 } });
       chrome(s, th, { noFooter: true });
+      if (th.freeStyle)
+        S(s, { shape: "rect", role: "motif", x: 0, y: 702, w: 1280, h: 18,
+          fill: th.accent, anim: { type: "fade", delay: 0, duration: 800 } });
       var head = headingText || title || "דיון";
-      var base = head.length <= 12 ? 140 : head.length <= 24 ? 116 : 96;
+      var base = head.length <= 12 ? 164 : head.length <= 24 ? 136 : 112;
       var size = fitHeading(head, Math.round(base * (art.headScale || 1)), 1000, 3);
       var h = Math.ceil(estLines(head, size, 1000) * size * 1.12);
       var y = 500 - h;

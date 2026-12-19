@@ -251,7 +251,7 @@
      the illustration is a failure, not a label. */
   PS.ILLUSTRATION_RULES = [
     "ONE single continuous scene only. Never a grid, collage, comic strip, storyboard, contact sheet, split screen, before/after panels side by side, or multiple small pictures in one image.",
-    "The entire subject is fully inside the frame with generous empty margins on all four sides (at least 12% of the frame). Nothing is cropped or cut off at any edge: no half engines, no clipped parts, no subject touching the border.",
+    "The subject is LARGE and fills the frame: it occupies roughly 75-90% of the frame width, readable from across a room, with only slim empty margins (about 6-10% of the frame) on each side for labels. Still nothing cropped or cut off at any edge: no half engines, no clipped parts. Never a small subject floating in the middle of a mostly empty picture.",
     "Absolutely no text of any size anywhere in the image: no labels, no captions, no stage names, no letters, numbers, signs, logos or watermark, not even tiny annotations. Part labels are added separately by the system as large Hebrew text.",
     "The image must clearly show exactly what this slide explains, readable at a glance from across a room: one dominant subject, parts visually distinct, no clutter competing with it.",
     "Literal and recognisable: draw the real object or scene the slide is about, with correct real-world appearance. Never an abstract composition, never a metaphor made of shapes, and never an unrelated object: no circuit boards, gears, light bulbs or generic technology imagery unless the slide itself is about that exact thing."
@@ -332,7 +332,7 @@
       lines.push(
         "No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
         "Correct anatomy and mechanics. Avoid close-ups of hands and fingers. Consistent light direction, shadows and reflections.",
-        "Landscape composition, subject centered in the safe area with calm empty margins where labels will sit."
+        "Bold landscape composition: the subject is large, fills most of the frame, and sits in the safe area with slim calm margins where labels will sit. Dramatic scale, not a small object in empty space."
       );
       prompts.push(lines.join("\n"));
     }
@@ -340,7 +340,7 @@
   };
 
   /* ---------- slide construction ---------- */
-  var M = 96, R = 1184;
+  var M = 96, R = 1184, CW = R - M;
   function add(slide, type, props) {
     var el = PS.newElement(type, props);
     el.z = slide.elements.length + 1;
@@ -348,10 +348,6 @@
     return el;
   }
 
-  /* Visual-story composition: headline on the grid, a large visual
-     stage, and a right rail where step captions arrive one by one.
-     Labels sit on the stage with leader lines to their anchor point.
-     Frame geometry is returned on the visual element itself, so the
   /* Label chip placement: chips live in the left/right margin band
      of the image canvas, never over the subject. The anchor dot
      sits on the part itself and a clean solid leader line connects
@@ -403,12 +399,70 @@
     return 1 + s * 0.011;
   };
 
-  /* Visual-story composition: headline on the grid, a large visual
-     stage, and a right rail where step captions arrive one by one.
-     Step text is de-duplicated against the headline, measured, and
-     fitted into the rail; labels are large Hebrew chips in the
-     image margins, anchored to their parts. */
-  PS.buildVisualSlide = function (th, item, plan) {
+  /* Composition variants. Free-hand mode must not pour every slide
+     into the same template with different colours: the illustration
+     is the slide, headline type is dramatic, and adjacent slides
+     compose differently (full-height bleed, poster with a colour
+     rail, reversed split, wide stage), held together by palette,
+     motif mark and ghost folio numeral. The model may choose a
+     composition per slide; otherwise they rotate deterministically
+     from the brief seed, and a repeat of the previous slide is
+     rotated away. Fixed themes keep the classic stage. */
+  PS.VISUAL_COMPOSITIONS = ["bleed", "poster", "split", "stage"];
+  function compositionFor(th, item, plan, index, prevComposition) {
+    if (plan.type === "hero-image") return "hero";
+    if (plan.type === "data-story") return "stage";
+    /* Compositions vary in every style mode, fixed themes included:
+       a fixed palette must not mean the same layout on every slide. */
+    var list = PS.VISUAL_COMPOSITIONS;
+    var chosen = item && list.indexOf(item.composition) >= 0
+      ? item.composition : null;
+    if (!chosen) {
+      var offset = (th.art && typeof th.art.seed === "number") ? th.art.seed : 0;
+      chosen = list[(((index || 0) + offset) % list.length + list.length) % list.length];
+    }
+    if (chosen === prevComposition)
+      chosen = list[(list.indexOf(chosen) + 1) % list.length];
+    return chosen;
+  }
+  PS.visualCompositionFor = compositionFor;
+
+  /* Recurring motif mark: one small designed object per slide, in a
+     position that belongs to the composition, so the deck reads as
+     one hand without repeating one layout. */
+  function motifMark(slide, th, x, y, size) {
+    var deco = th.art && th.art.decoStyle;
+    if (deco === "band") {
+      add(slide, "shape", { shape: "rect", role: "motif", x: x, y: y,
+        w: size * 1.7, h: 10, fill: th.accent, radius: 3,
+        anim: { type: "slide", delay: 80, duration: 650 } });
+      add(slide, "shape", { shape: "rect", role: "motif", x: x, y: y + 16,
+        w: size * 1.1, h: 10, fill: th.accent2, radius: 3,
+        anim: { type: "slide", delay: 140, duration: 650 } });
+    } else if (deco === "grid") {
+      for (var gx = 0; gx < 4; gx++)
+        add(slide, "shape", { shape: "rect", role: "motif",
+          x: x + gx * 18, y: y, w: 4, h: size * 0.55, fill: th.accent,
+          anim: { type: "fade", delay: gx * 50, duration: 600 } });
+    } else if (deco === "frame" || deco === "rules") {
+      add(slide, "shape", { shape: "rect", role: "motif", x: x, y: y,
+        w: size, h: 3, fill: th.accent,
+        anim: { type: "slide", delay: 80, duration: 650 } });
+      add(slide, "shape", { shape: "rect", role: "motif", x: x, y: y,
+        w: 3, h: size, fill: th.accent,
+        anim: { type: "fade", delay: 120, duration: 650 } });
+    } else {
+      add(slide, "shape", { shape: "circle", role: "motif", x: x, y: y,
+        w: size, h: size, fill: th.accent,
+        anim: { type: "zoom", delay: 80, duration: 650 } });
+      add(slide, "shape", { shape: "circle", role: "motif",
+        x: x + size * 0.32, y: y + size * 0.32,
+        w: size * 0.36, h: size * 0.36, fill: th.bgBase,
+        anim: { type: "zoom", delay: 160, duration: 650 } });
+    }
+  }
+
+  PS.buildVisualSlide = function (th, item, plan, index, prevComposition) {
     var slide = PS.newSlide("visual-" + plan.type);
     slide.visualPlan = plan;
     var head = clean(item.heading || item.caption || item.big || "נקודות מרכזיות");
@@ -416,6 +470,8 @@
     var muted = PS.contrastMuted(th.bgBase || "#12161f", th.muted);
     var accentInk = PS.contrastInk(th.bgBase || "#12161f", [th.accent], 3);
     var art = th.art || {};
+    var comp = compositionFor(th, item, plan, index || 0, prevComposition);
+    slide.composition = comp;
 
     /* De-duplicate step text against the headline and each other:
        a step that restates the title becomes its caption's first
@@ -435,46 +491,115 @@
       });
     });
 
-    /* chrome */
-    add(slide, "shape", { shape: "rect", x: M, y: 64, w: R - M, h: 2,
-      fill: th.hairline, anim: { type: "fade", delay: 0, duration: 800 } });
-    add(slide, "shape", { shape: "rect", x: R - (art.ruleW || 84), y: 62,
-      w: art.ruleW || 84, h: 6, fill: th.accent, radius: 3,
-      anim: { type: "slide", delay: 60, duration: 650 } });
-    add(slide, "shape", { shape: "rect", x: M, y: 648, w: R - M, h: 1,
-      fill: th.hairline, anim: { type: "fade", delay: 0, duration: 800 } });
-    var kickerText = PS.VISUAL_PLAN_LABELS[plan.type] || "";
-    add(slide, "text", { text: kickerText,
-      role: "kicker", x: R - 520, y: 82, w: 520, h: 30,
-      fontSize: PS.fitFontSize ? PS.fitFontSize(kickerText,
-        { base: 19, min: 15, width: 520, maxLines: 1, weight: 800 }) : 19,
-      fontWeight: 800, color: accentInk, align: "right",
-      fontFamily: th.bodyFont, lineHeight: 1.3,
-      anim: { type: "fade", delay: 90, duration: 650 } });
-    var headBase = Math.round(62 * (art.headScale || 1));
-    var headSize = PS.fitFontSize ? PS.fitFontSize(head,
-      { base: headBase, min: 36, width: 1088, maxLines: 2,
-        maxHeight: 104, lineHeight: 1.14, weight: art.headWeight || 900 })
-      : headBase;
-    var headH = PS.textBlockHeight ? PS.textBlockHeight(head, headSize, 1088, 1.14, 900) : 72;
-    add(slide, "text", { text: head, role: "heading", x: R - 1088, y: 114,
-      w: 1088, h: Math.max(48, headH + 6), fontSize: headSize,
-      fontWeight: art.headWeight || 900, color: ink,
-      align: "right", fontFamily: th.displayFont, lineHeight: 1.14,
-      anim: { type: "rise", delay: 140, duration: 780 } });
+    /* Geometry per composition. The illustration frame is the
+       dominant object on every variant (roughly 40-58% of the
+       slide), never a small picture centred in empty space. */
+    var frame, rail, headZone, headBase, headMaxLines, railOnPanel = false;
+    if (comp === "bleed") {
+      frame = { x: 0, y: 0, w: 680, h: 720 };
+      headZone = { x: 736, y: 96, w: R - 736 };
+      headBase = 66; headMaxLines = 3;
+      rail = { x: 736, w: R - 736, top: 0, bottom: 640 };
+    } else if (comp === "poster") {
+      frame = { x: 64, y: 262, w: 736, h: 380 };
+      headZone = { x: M, y: 52, w: CW };
+      headBase = 92; headMaxLines = 2;
+      rail = { x: 840, w: R - 840, top: 286, bottom: 618 };
+      railOnPanel = true;
+    } else if (comp === "split") {
+      frame = { x: 448, y: 232, w: 736, h: 404 };
+      headZone = { x: M, y: 64, w: 700 };
+      headBase = 74; headMaxLines = 2;
+      rail = { x: M, w: 312, top: 244, bottom: 636 };
+    } else if (comp === "hero") {
+      frame = { x: 64, y: 216, w: 1152, h: 436 };
+      headZone = { x: M, y: 56, w: CW };
+      headBase = 80; headMaxLines = 2;
+      rail = { x: M, w: CW, top: 0, bottom: 0 };
+    } else { /* stage */
+      frame = { x: M, y: 240, w: 764, h: 400 };
+      headZone = { x: M, y: 84, w: CW };
+      headBase = 70; headMaxLines = 2;
+      rail = { x: 900, w: R - 900, top: 240, bottom: 632 };
+    }
+    if (th.freeStyle) headBase = Math.round(headBase * Math.max(1, art.headScale || 1));
 
-    /* stage + rail geometry */
-    var frame = { x: M, y: 232, w: 700, h: 372 };
-    var railX = 836, railW = R - railX;
-    if (plan.type === "hero-image") frame = { x: M, y: 228, w: 1088, h: 396 };
-    add(slide, "shape", { shape: "rect", x: frame.x - 14, y: frame.y - 14,
-      w: frame.w + 28, h: frame.h + 28, fill: th.card,
-      radius: (art.radius || 10) + 4,
-      role: "visualBacking", anim: { type: "fade", delay: 120, duration: 800 } });
+    /* chrome and motif, placed by composition */
+    if (comp === "stage" || comp === "split" || comp === "hero") {
+      add(slide, "shape", { shape: "rect", x: M, y: comp === "hero" ? 40 : 52,
+        w: CW, h: 2, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 800 } });
+      add(slide, "shape", { shape: "rect", x: R - (art.ruleW || 84),
+        y: (comp === "hero" ? 40 : 52) - 2,
+        w: art.ruleW || 84, h: 6, fill: th.accent, radius: 3,
+        anim: { type: "slide", delay: 60, duration: 650 } });
+    }
+    if (comp === "bleed") {
+      add(slide, "shape", { shape: "rect", role: "motif", x: frame.w, y: 0,
+        w: 8, h: 720, fill: th.accent,
+        anim: { type: "fade", delay: 60, duration: 800 } });
+      motifMark(slide, th, 736, 48, 30);
+    } else if (comp === "poster") {
+      add(slide, "shape", { shape: "rect", role: "motif", x: 0, y: 0,
+        w: 1280, h: 16, fill: th.accent,
+        anim: { type: "fade", delay: 0, duration: 700 } });
+      add(slide, "shape", { shape: "rect", x: 816, y: 262, w: 368, h: 380,
+        fill: th.panel, radius: art.radius || 10, role: "railPanel",
+        anim: { type: "fade", delay: 100, duration: 800 } });
+      motifMark(slide, th, M, 648, 26);
+    } else {
+      motifMark(slide, th, M, comp === "split" ? 660 : 656, 24);
+    }
+    /* ghost folio numeral: dramatic type as furniture, not a label */
+    if (th.freeStyle && comp !== "hero") {
+      var folio = String((index || 0) + 1).padStart(2, "0");
+      var folioPos = comp === "bleed" ? { x: 1052, y: 596, size: 92 }
+        : comp === "poster" ? { x: 1088, y: 636, size: 64 }
+        : comp === "split" ? { x: 96, y: 120, size: 0 }
+        : { x: 96, y: 640, size: 0 };
+      if (folioPos.size)
+        add(slide, "text", { text: folio, role: "ghost",
+          x: folioPos.x, y: folioPos.y, w: 150, h: folioPos.size,
+          fontSize: folioPos.size, fontWeight: 900, color: th.ghost,
+          align: "left", fontFamily: th.displayFont, lineHeight: 1,
+          anim: { type: "blur", delay: 0, duration: 1000 } });
+    }
+    var kickerText = PS.VISUAL_PLAN_LABELS[plan.type] || "";
+    if (comp !== "poster" && comp !== "hero")
+      add(slide, "text", { text: kickerText,
+        role: "kicker", x: headZone.x, y: headZone.y - 34, w: headZone.w, h: 30,
+        fontSize: PS.fitFontSize ? PS.fitFontSize(kickerText,
+          { base: 19, min: 15, width: headZone.w, maxLines: 1, weight: 800 }) : 19,
+        fontWeight: 800, color: accentInk, align: "right",
+        fontFamily: th.bodyFont, lineHeight: 1.3,
+        anim: { type: "fade", delay: 90, duration: 650 } });
+    var headSize = PS.fitFontSize ? PS.fitFontSize(head,
+      { base: headBase, min: 36, width: headZone.w, maxLines: headMaxLines,
+        maxHeight: comp === "poster" ? 196 : comp === "bleed" ? 240 : 168,
+        lineHeight: 1.08, weight: art.headWeight || 900 })
+      : headBase;
+    var headH = PS.textBlockHeight
+      ? PS.textBlockHeight(head, headSize, headZone.w, 1.08, 900) : 72;
+    add(slide, "text", { text: head, role: "heading",
+      x: headZone.x, y: headZone.y, w: headZone.w, h: Math.max(48, headH + 6),
+      fontSize: headSize,
+      fontWeight: art.headWeight || 900, color: ink,
+      align: "right", fontFamily: th.displayFont, lineHeight: 1.08,
+      anim: { type: "rise", delay: 140, duration: 780 } });
+    if (comp === "bleed")
+      rail.top = Math.min(430, headZone.y + headH + 44);
+
+    if (comp !== "bleed")
+      add(slide, "shape", { shape: "rect", x: frame.x - 12, y: frame.y - 12,
+        w: frame.w + 24, h: frame.h + 24, fill: th.card,
+        radius: (art.radius || 10) + 4,
+        role: "visualBacking", anim: { type: "fade", delay: 120, duration: 800 } });
 
     var visual = add(slide, "visual", {
       role: "visualStory", x: frame.x, y: frame.y, w: frame.w, h: frame.h,
-      radius: art.radius || 10, shadow: true, plan: plan, layers: [],
+      radius: comp === "bleed" ? 0 : (art.radius || 10),
+      shadow: comp !== "bleed", plan: plan, layers: [],
+      composition: comp,
       bg: th.panel,
       labelFill: PS.labelChipColors(th).fill,
       labelInk: PS.labelChipColors(th).ink,
@@ -489,16 +614,23 @@
 
     /* step captions in the rail, revealed with their step. Each
        step is measured: title and caption sizes shrink together
-       until the whole rail fits between the stage top and footer,
-       so captions can never collide with the next step. */
+       until the whole rail fits its zone, so captions can never
+       collide with the next step. */
     if (plan.type !== "hero-image") {
-      var railTop = frame.y, railBottom = 632;
-      var titleSize = 23, captionSize = 19, blocks = [];
+      var railX = rail.x, railW = rail.w;
+      var railTop = rail.top, railBottom = rail.bottom;
+      var railInk = railOnPanel
+        ? PS.contrastInk(th.panel, [th.panelInk], 4.5) : ink;
+      var railMuted = railOnPanel
+        ? PS.contrastMuted(th.panel, th.muted) : muted;
+      var railAccent = railOnPanel
+        ? PS.contrastInk(th.panel, [th.accent, th.accent2], 3) : accentInk;
+      var titleSize = 24, captionSize = 20, blocks = [];
       function measureRail() {
         blocks = plan.steps.map(function (step) {
-          var titleH = PS.textBlockHeight(step.title, titleSize, railW - 76, 1.25, 800);
+          var titleH = PS.textBlockHeight(step.title, titleSize, railW - 84, 1.25, 800);
           var captionH = step.caption
-            ? PS.textBlockHeight(step.caption, captionSize, railW, 1.32) : 0;
+            ? PS.textBlockHeight(step.caption, captionSize, railW - 8, 1.32) : 0;
           return { titleH: titleH, captionH: captionH,
                    total: titleH + (captionH ? captionH + 6 : 0) };
         });
@@ -523,15 +655,15 @@
         var y = railY;
         add(slide, "text", {
           text: String(i + 1).padStart(2, "0"), role: "stepNumber",
-          x: R - 64, y: y, w: 64, h: 40, fontSize: 30, fontWeight: 900,
-          color: accentInk, align: "right", fontFamily: th.displayFont,
+          x: railX + railW - 64, y: y, w: 64, h: 40, fontSize: 30, fontWeight: 900,
+          color: railAccent, align: "right", fontFamily: th.displayFont,
           lineHeight: 1, revealStep: i,
           anim: { type: "fade", delay: 0, duration: 500 }
         });
         add(slide, "text", {
           text: step.title, role: "stepTitle",
           x: railX, y: y + 2, w: railW - 76, h: blocks[i].titleH + 4,
-          fontSize: titleSize, fontWeight: 800, color: ink, align: "right",
+          fontSize: titleSize, fontWeight: 800, color: railInk, align: "right",
           fontFamily: th.bodyFont, lineHeight: 1.25, revealStep: i,
           anim: { type: "rise", delay: 0, duration: 550 }
         });
@@ -540,21 +672,22 @@
             text: step.caption, role: "stepCaption",
             x: railX, y: y + blocks[i].titleH + 8, w: railW,
             h: blocks[i].captionH + 4,
-            fontSize: captionSize, fontWeight: 500, color: muted, align: "right",
+            fontSize: captionSize, fontWeight: 500, color: railMuted, align: "right",
             fontFamily: th.bodyFont, lineHeight: 1.32, revealStep: i,
             anim: { type: "fade", delay: 0, duration: 550 }
           });
         railY += blocks[i].total + gapH;
       });
-      /* progress ticks under the stage */
-      plan.steps.forEach(function (step, i) {
-        add(slide, "shape", {
-          shape: "rect", role: "stepTick",
-          x: frame.x + frame.w - (i + 1) * 54, y: frame.y + frame.h + 20,
-          w: 42, h: 5, radius: 2, fill: th.accent, revealStep: i,
-          anim: { type: "fade", delay: 0, duration: 450 }
+      /* progress ticks under the stage where the composition has room */
+      if (comp === "stage" || comp === "split")
+        plan.steps.forEach(function (step, i) {
+          add(slide, "shape", {
+            shape: "rect", role: "stepTick",
+            x: frame.x + frame.w - (i + 1) * 54, y: frame.y + frame.h + 20,
+            w: 42, h: 5, radius: 2, fill: th.accent, revealStep: i,
+            anim: { type: "fade", delay: 0, duration: 450 }
+          });
         });
-      });
     }
 
     /* Labels: large Hebrew chips in the image margin band. The
@@ -592,6 +725,7 @@
     slide.visualElementId = visual.id;
     return slide;
   };
+
 
   /* Keep the plan's label copy in sync with the editable chip
      element, so reordering steps or exporting never resurrects

@@ -22,6 +22,38 @@ if (args[0] === "exec") {
   let prompt = "";
   process.stdin.on("data", (d) => { prompt += d; });
   process.stdin.on("end", () => {
+    if (prompt.includes("QUOTA_TEST")) {
+      console.error("rate limit: usage limit reached");
+      process.exit(1);
+    }
+    if (prompt.includes("PLAN_TEST") || prompt.includes("air conditioner")) {
+      const plan = {
+        title: "מזגן", subtitle: "איך הוא עובד",
+        styleBrief: { name: "נחושת קרה", concept: "צינורות נחושת על רקע כהה",
+          palette: { background: "#101820", surface: "#1b2836", ink: "#f2f6fa",
+            muted: "#a9bccd", accent: "#e08a4c", accent2: "#57b8c9" },
+          typography: { display: "grotesque", body: "humanist",
+            headlineWeight: 900, headlineScale: 1.2, tracking: "tight" },
+          material: "brushed copper and cold glass",
+          composition: "bold poster blocks",
+          illustrationStyle: "flat editorial, copper pipes",
+          motif: "copper pipe bends", avoid: ["purple gradient"] },
+        visualStyle: "flat editorial, copper pipes",
+        slides: [0,1,2,3,4,5].map((i) => ({
+          kind: "bullets", composition: ["bleed","poster","split","stage"][i % 4],
+          heading: "שקף " + (i + 1), bullets: ["נקודה"], notes: "הערות",
+          illustrationPrompt: "air conditioner cutaway", icon: "gear",
+          imageQuery: "air conditioner",
+          visualPlan: { type: "layered-build", baseScene: "cutaway",
+            steps: [{ title: "שלב", caption: "הסבר", scene: "coil", labels: [] }] }
+        })),
+        closingHeading: "סיום", closingText: "נקודה אחרונה"
+      };
+      const oi = args.indexOf("-o");
+      if (oi >= 0) fs.writeFileSync(args[oi + 1], JSON.stringify(plan));
+      console.log(JSON.stringify(plan));
+      return;
+    }
     if (!prompt.includes("specific test scene")) {
       console.error("prompt was not delivered on stdin");
       process.exit(2);
@@ -76,7 +108,11 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    console.log("✓ companion health with fake Codex");
+    assert.strictEqual(health.version, 2);
+    assert.strictEqual(health.capabilities.plan, true);
+    assert.strictEqual(health.capabilities.illustrate, true);
+    assert.strictEqual(health.codex.planningReady, true);
+    console.log("✓ companion health v2 with planning capability");
 
     const blocked = await fetch(`http://127.0.0.1:${port}/health`, {
       headers: { Origin: "https://evil.example" }
@@ -116,6 +152,41 @@ async function waitForHealth() {
     const badPayload = await badCloudflare.json();
     assert.strictEqual(badPayload.code, "CLOUDFLARE_BAD_ACCOUNT");
     console.log("✓ companion validates Cloudflare proxy input");
+
+    const planned = await fetch(`http://127.0.0.1:${port}/plan`, {
+      method: "POST",
+      headers: {
+        Origin: "https://shaulkatz.github.io",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ prompt: "PLAN_TEST תכנן מצגת מזגן בדיוק 8 שקופיות" })
+    });
+    assert.strictEqual(planned.status, 200);
+    const planPayload = await planned.json();
+    assert.strictEqual(planPayload.provider, "codex");
+    assert.strictEqual(planPayload.data.slides.length, 6);
+    assert.ok(planPayload.data.styleBrief, "free-hand styleBrief returned");
+    assert.ok(new Set(planPayload.data.slides.map((x) => x.composition)).size >= 3,
+      "varied compositions");
+    console.log("✓ companion /plan returns structured outline from fake Codex");
+
+    const plannedFields = await fetch(`http://127.0.0.1:${port}/plan`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ request: "how an air conditioner works", slideCount: 8 })
+    });
+    assert.strictEqual(plannedFields.status, 200);
+    assert.strictEqual((await plannedFields.json()).data.slides.length, 6);
+    console.log("✓ companion /plan accepts fields-only body");
+
+    const quota = await fetch(`http://127.0.0.1:${port}/plan`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "QUOTA_TEST" })
+    });
+    assert.strictEqual(quota.status, 429);
+    assert.strictEqual((await quota.json()).code, "CODEX_QUOTA");
+    console.log("✓ companion /plan surfaces quota as 429 for API fallback");
 
     console.log("All companion mock tests passed.");
   } finally {

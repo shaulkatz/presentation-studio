@@ -82,7 +82,7 @@ function engineItem() {
   assert.strictEqual(bad.palette.accent, "#112233");
   assert(PS.FREE_STYLE_FONT_CHOICES.includes(bad.typography.display),
     "invalid font replaced by a loaded family");
-  assert.strictEqual(bad.typography.headlineScale, 1.25);
+  assert.strictEqual(bad.typography.headlineScale, 1.5);
   assert.strictEqual(bad.typography.headlineWeight, 700);
   const unreadable = PS.themeFromStyleBrief({
     name: "כהה על כהה",
@@ -181,7 +181,8 @@ function engineItem() {
     assert(p.includes("#e08a2e"), "palette in Codex prompt");
     assert(p.includes("creative freedom"), "Codex gets a free hand");
     assert(p.includes("Never a grid"));
-    assert(p.includes("Nothing is cropped"));
+    assert(p.includes("nothing cropped"));
+    assert(p.includes("fills the frame"), "subject fills the frame");
     assert(p.includes("no text of any size"));
     assert(p.includes("large Hebrew text"));
   });

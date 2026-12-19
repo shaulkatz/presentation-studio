@@ -71,6 +71,30 @@
         }
       }
     }
+    /* bold free-hand audit: adjacent slides must not repeat one
+       composition, the illustration must dominate its slide, and
+       headline type must have presence. The builder enforces all
+       three; this catches regressions and hand-edited decks. */
+    if (deck.styleMode === "free") {
+      var prevComp = "";
+      deck.slides.forEach(function (slide, slideIndex) {
+        var comp = slide.composition || "";
+        if (comp && comp === prevComp && comp !== "hero")
+          issues.push({ slide: slideIndex + 1, kind: "composition-repeat",
+            detail: "אותה קומפוזיציה כמו השקף הקודם (" + comp + ")" });
+        if (comp) prevComp = comp;
+        var vis = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
+        if (vis && vis.plan && vis.plan.type !== "data-story" &&
+            vis.w * vis.h < 1280 * 720 * 0.27)
+          issues.push({ slide: slideIndex + 1, kind: "illustration-too-small",
+            detail: "האיור קטן מדי ביחס לשקף" });
+        slide.elements.forEach(function (el) {
+          if (el.role === "heading" && (el.fontSize || 0) < 50)
+            issues.push({ slide: slideIndex + 1, kind: "headline-too-small",
+              detail: "כותרת בלי נוכחות (" + el.fontSize + "px)" });
+        });
+      });
+    }
     deck.slides.forEach(function (slide, slideIndex) {
       var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
       var heading = null;

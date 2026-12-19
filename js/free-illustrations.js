@@ -1,6 +1,12 @@
-/* Free illustration providers for smart build.
+/* Local Codex companion client + free illustration providers.
  *
- * Default chain:
+ * Planning (companion v2): when the companion is running and Codex
+ * is logged in, Codex plans the whole deck (story, free-hand style,
+ * per-slide composition and visual plan, content) and the studio
+ * only mediates and renders. Gemini/OpenAI API planning is the
+ * fallback when the companion is off, old, or Codex is out of quota.
+ *
+ * Illustration chain:
  *   1. Local companion -> Muse, using the user's ChatGPT plan.
  *   2. Cloudflare Workers AI free daily allowance.
  *   3. Existing Wikimedia photo / icon fallback (handled in ai.js).
@@ -117,6 +123,61 @@
         return data && data.service === "presentation-studio-companion" ? data : null;
       })
       .catch(function () { return null; });
+  };
+
+  /* Companion capability checks. A v1 companion has no /plan and no
+     capabilities block: planning must fall back to the API model and
+     the user must be told to download the new companion folder. */
+  PS.companionPlanReady = function (health) {
+    return !!(health && health.capabilities && health.capabilities.plan &&
+      health.codex && (health.codex.planningReady || health.codex.ready));
+  };
+  PS.companionNeedsUpdate = function (health) {
+    return !!(health && !(health.capabilities && health.capabilities.plan));
+  };
+  PS.COMPANION_UPDATE_HINT =
+    "השרת המקומי שפועל אצלכם הוא גרסה ישנה בלי תכנון ב־Codex. " +
+    "הורידו את תיקיית companion החדשה מהריפו, סגרו את החלון הישן, " +
+    "הריצו companion/start-companion.bat מהתיקייה החדשה והשאירו אותו פתוח. " +
+    "בינתיים התכנון עובר למודל ה־API.";
+
+  /* Ask local Codex to plan the whole deck. Resolves with the
+     structured outline object; rejects with a Hebrew providerError
+     (quota / not logged in / timeout / bad plan) so the caller can
+     fall back to Gemini. */
+  PS.planWithCodex = function (prompt, opts) {
+    opts = opts || {};
+    var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    var body = typeof prompt === "string" ? { prompt: prompt } : (prompt || {});
+    return fetchWithTimeout(base + "/plan", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }, opts.timeoutMs || 660000,
+      "תכנון המצגת ב־Codex לקח יותר מדי זמן ועצר.")
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (!res.ok || !data || !data.ok || !data.data ||
+              typeof data.data !== "object") {
+            throw providerError(
+              (data && data.error) ||
+                (res.status === 404
+                  ? PS.COMPANION_UPDATE_HINT
+                  : "Codex המקומי לא הצליח לתכנן את המצגת (שגיאה " + res.status + ")."),
+              (data && data.code) ||
+                (res.status === 404 ? "COMPANION_OLD" : "CODEX_PLAN_FAILED"),
+              res.status);
+          }
+          return data.data;
+        });
+      })
+      .catch(function (err) {
+        if (err instanceof TypeError)
+          throw providerError(
+            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "COMPANION_UNAVAILABLE");
+        throw err;
+      });
   };
 
   PS.generateCodexIllustration = function (prompt, opts) {

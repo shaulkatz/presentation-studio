@@ -285,6 +285,15 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
   box-shadow: 0 16px 40px rgba(0,0,0,.5); z-index: 400;
 }
 
+#completeSlidesBtn {
+  position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
+  background: linear-gradient(135deg, #e9c46a, #d4a94e); color: #191204;
+  border: 1px solid #d4a94e; border-radius: 999px; padding: 12px 26px;
+  font-size: 15px; font-weight: 800; z-index: 401;
+  box-shadow: 0 16px 40px rgba(0,0,0,.5);
+}
+#completeSlidesBtn:hover { transform: translateX(-50%) translateY(-1px); }
+
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: #2c3046; border-radius: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }

@@ -111,7 +111,7 @@ function engineItem() {
     assert(p.includes("Fixed camera"));
     assert(p.includes("no text of any size"), "no baked-in text rule");
     assert(p.includes("Never a grid"), "single scene rule");
-    assert(p.includes("Nothing is cropped"), "no crop rule");
+    assert(p.includes("nothing cropped"), "no crop rule");
   });
   assert(prompts[0].includes("block and piston"));
   assert(prompts[1].includes("Already assembled"));

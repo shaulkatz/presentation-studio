@@ -153,6 +153,8 @@
             ", וגם imageQuery ספציפי באנגלית (2-4 מילים), כגיבוי חובה אם יצירת האיור נכשלת."
         );
       }
+      /* composition variety in every style mode, not only free-hand */
+      lines.push("לכל שקף בחר composition אחד: \"bleed\" איור ענק שמגיע לקצה השקף וכותרת בצד, \"poster\" כותרת ענקית מעל איור גדול ובלוק צבע, \"split\" איור גדול בצד אחד וטקסט בצד השני, \"stage\" במה רחבה עם מסילת שלבים. שני שקפים סמוכים לא באותה composition, והאיור בכל שקף גדול וברור, לא תמונה קטנה במרכז.");
       if (first) lines.push("החזר גם visualStyle אחד לכל המצגת: סגנון איור עקבי באנגלית (למשל flat editorial illustration, muted warm palette, soft consistent shadows).");
     }
     lines.push(compact
@@ -164,10 +166,10 @@
       "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
       first
         ? (styleMode === "free"
-            ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","styleBrief":{"name":"שם הכיוון","concept":"משפט אחד","palette":{"background":"#hex שהמצאת","surface":"#hex","ink":"#hex","muted":"#hex","accent":"#hex","accent2":"#hex"},"typography":{"display":"serif","body":"humanist","headlineWeight":900,"headlineScale":1.05,"tracking":"tight"},"material":"in English","composition":"in English","illustrationStyle":"in English","motif":"in English","avoid":["..."]},"visualStyle":"same as illustrationStyle","slides":['
+            ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","styleBrief":{"name":"שם הכיוון","concept":"משפט אחד","palette":{"background":"#hex שהמצאת","surface":"#hex","ink":"#hex","muted":"#hex","accent":"#hex","accent2":"#hex"},"typography":{"display":"serif","body":"humanist","headlineWeight":900,"headlineScale":1.3,"tracking":"tight"},"material":"in English","composition":"in English","illustrationStyle":"in English","motif":"in English","layoutEnergy":"poster","avoid":["..."]},"visualStyle":"same as illustrationStyle","slides":['
             : '{"title":"כותרת המצגת","subtitle":"כותרת משנה","visualStyle":"consistent illustration style in English","slides":[')
         : '{"slides":[',
-      '{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English","icon":"gear","imageQuery":"engine cutaway","visualPlan":{"type":"layered-build","baseScene":"side cutaway, fixed camera","steps":[{"title":"שלב","caption":"הסבר","scene":"what is added"}]}},',
+      '{"kind":"bullets","composition":"bleed","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English","icon":"gear","imageQuery":"engine cutaway","visualPlan":{"type":"layered-build","baseScene":"side cutaway, fixed camera","steps":[{"title":"שלב","caption":"הסבר","scene":"what is added"}]}},',
       '{"kind":"section","heading":"שם הפרק","notes":"הערות"},',
       '{"kind":"stat","big":"42%","caption":"הסבר קצר","heading":"הקשר","notes":"הערות"},',
       '{"kind":"quote","quote":"הציטוט","attribution":"מי אמר","notes":"הערות"},',
@@ -177,6 +179,29 @@
     return lines.join("\n");
   }
   PS.buildChunkPrompt = buildChunkPrompt;
+
+  /* One-shot whole-deck planning prompt for local Codex. Codex is
+     the art director and storyteller here: narrative arc, free-hand
+     identity, per-slide composition and visual story, and content.
+     The studio only mediates and renders the returned plan. Built on
+     the chunk prompt so the JSON schema stays identical to the API
+     path, with the story/composition brief layered on top. */
+  function buildFullOutlinePrompt(request, slideCount, visualMode, styleOpts) {
+    styleOpts = styleOpts || {};
+    var contentCount = Math.max(1, slideCount - 2);
+    var chunk = { index: 0, total: 1, start: 0, count: contentCount };
+    var base = buildChunkPrompt(request, slideCount, chunk, { slides: [] },
+      visualMode, false, styleOpts);
+    var head = [
+      "אתה המתכנן של כל המצגת, לא ממלא תבנית: אתה בונה את הקו הסיפורי, ממציא את הזהות החזותית, בוחר את הפריסה של כל שקף וכותב את התוכן. המערכת שמרנדרת רק מתווכת את התכנון שלך.",
+      "קודם חשוב על הסיפור: מה המתח או השאלה שפותחים, איך כל שקף מקדם את הקו, ואיפה השיא. כותרות השקפים הן פרקי הסיפור, לא רשימת נושאים.",
+      "גוון פריסות באמת: לכל שקף composition אחד מבין bleed, poster, split, stage, לפחות שלוש קומפוזיציות שונות במצגת, לעולם לא אותה קומפוזיציה בשני שקפים סמוכים, ואיור גדול ודומיננטי בכל שקף, לא תמונה קטנה במרכז הרבה ריק. טיפוגרפיה דרמטית בכותרות.",
+      "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + contentCount + " שקפי תוכן במערך slides, אין שני שקפים סמוכים מאותו kind או מאותה composition, ה־styleBrief לא דומה לערכת מדף כהה וזהובה, וכל visualPlan מראה בבירור את מה שהשקף מסביר.",
+      ""
+    ].join("\n");
+    return head + base;
+  }
+  PS.buildFullOutlinePrompt = buildFullOutlinePrompt;
 
   function extractJson(text) {
     if (!text) throw new Error("empty");
@@ -980,7 +1005,7 @@
     if (brief) deck.styleBrief = brief;
     var contentCount = Math.max(1, slideCount - 2);
     var items = PS.completeStructuredSlides(data, contentCount);
-    var sectionIdx = 0, variant = 0, colVariant = 0, lastKind = "";
+    var sectionIdx = 0, variant = 0, colVariant = 0, lastKind = "", prevComposition = "";
 
     var cover = L.cover(th, title, clean(data.subtitle || ""));
     cover.notes = "פתיחה: להציג את נושא המצגת ואת מבנה ההרצאה.";
@@ -998,7 +1023,8 @@
           (kind === "bullets" || kind === "twoCol" || kind === "chart" || !kind)) {
         var plan = PS.normalizeVisualPlan(item, itemIndex);
         item._visualPlan = plan;
-        slide = PS.buildVisualSlide(th, item, plan);
+        slide = PS.buildVisualSlide(th, item, plan, itemIndex, prevComposition);
+        prevComposition = slide.composition || prevComposition;
         slide.notes = clean((item && item.notes) || "");
         deck.slides.push(slide);
         return;
@@ -1063,7 +1089,12 @@
     var request = String(opts.request || "").trim();
     var slideCount = Math.max(4, Math.min(40, parseInt(opts.slideCount, 10) || 12));
     if (!request) return Promise.reject(new Error("כתבו מה לבנות — למשל: מצגת שמסבירה את בסיס החשמל."));
-    if (!key) return Promise.reject(new Error("חסר מפתח API. " + info.keyHelp));
+    /* Codex-first planning needs no API key. The key is only the
+       fallback planner, so it is required only when the API path is
+       actually taken (see planPhase below). */
+    var planner = opts.planner === "api" ? "api" : "codex";
+    var codexPlanned = false;
+    var plannerLabel = "";
     var model = String(opts.model || "").trim() || info.model;
     var rawOnStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
     /* Heartbeat: a long model call must never look like a frozen
@@ -1091,6 +1122,17 @@
         ? callOpenAI(key, model, prompt, compactPrompt, onStatus, callOpts)
         : callGemini(key, model, prompt, compactPrompt, onStatus, callOpts);
     }
+    /* Once Codex planned the deck, continuations and the content
+       self-review also go to Codex, with the API model as fallback. */
+    function callPlanner(prompt, compactPrompt) {
+      if (!codexPlanned || !PS.planWithCodex) return callModel(prompt, compactPrompt);
+      return PS.planWithCodex(prompt, { companionUrl: opts.companionUrl })
+        .catch(function (err) {
+          if (!key) throw err;
+          onStatus("Codex לא זמין להמשך התכנון, עוברים למודל ה־API…");
+          return callModel(prompt, compactPrompt);
+        });
+    }
     var visualMode = ["free-ai", "ai", "free", "none"].indexOf(opts.visualMode) >= 0
       ? opts.visualMode : "free-ai";
     var styleMode = PS.normalizeStyleMode
@@ -1101,23 +1143,52 @@
     var chunks = outlineChunks(contentCount);
     var data = { slides: [] };
     var partialWarning = "";
+    var failedChunks = 0;
+    var fillAttempts = 0;
+    var fillError = "";
+    var modelSlideCount = 0;
+    var locallyCompleted = 0;
+    /* Merge one model response. Duplicate headings do not count
+       toward the requested total (a repeated slide is not a new
+       slide), and the total is capped at exactly contentCount, so
+       "8 requested" can never quietly become 7 or 9. Returns how
+       many genuinely new slides arrived. */
     function mergeChunk(more) {
-      if (!more || typeof more !== "object") return;
+      if (!more || typeof more !== "object") return 0;
       ["title", "subtitle", "visualStyle", "styleBrief", "closingHeading", "closingText"]
         .forEach(function (field) {
           if (!data[field] && more[field]) data[field] = more[field];
         });
-      if (Array.isArray(more.slides))
-        data.slides = data.slides.concat(more.slides.filter(function (it) {
-          return it && typeof it === "object";
-        }));
+      if (!Array.isArray(more.slides)) return 0;
+      var seen = {};
+      data.slides.forEach(function (it) {
+        var h = slideHeading(it).toLowerCase();
+        if (h) seen[h] = true;
+      });
+      var added = 0;
+      more.slides.forEach(function (it) {
+        if (!it || typeof it !== "object") return;
+        if (data.slides.length >= contentCount) return;
+        var h = slideHeading(it).toLowerCase();
+        if (h && seen[h]) return;
+        if (h) seen[h] = true;
+        data.slides.push(it);
+        added++;
+      });
+      return added;
     }
-    onStatus("בונה מתווה של " + slideCount + " שקופיות" +
-      (chunks.length > 1 ? " ב־" + chunks.length + " חלקים" : "") + "…");
-    var chain = Promise.resolve();
-    chunks.forEach(function (chunk) {
-      chain = chain.then(function () {
-        if (partialWarning) return null;
+    function runApiChunks() {
+      if (!key)
+        throw new Error("חסר מפתח API לגיבוי התכנון. " + info.keyHelp +
+          " לחלופין הפעילו את השרת המקומי המעודכן כדי ש־Codex יתכנן מהמנוי.");
+      plannerLabel = info.name;
+      onStatus("בונה מתווה של " + slideCount + " שקופיות" +
+        (chunks.length > 1 ? " ב־" + chunks.length + " חלקים" : "") + "…");
+      var chain = Promise.resolve();
+      chunks.forEach(function (chunk) {
+        chain = chain.then(function () {
+        if (failedChunks >= 2) return null;
+        if (data.slides.length >= contentCount) return null;
         onStatus("בונה מתווה: חלק " + (chunk.index + 1) + " מתוך " + chunk.total +
           " (שקפי תוכן " + (chunk.start + 1) + "–" + (chunk.start + chunk.count) +
           " מתוך " + contentCount + ")…");
@@ -1126,35 +1197,114 @@
         return withHeartbeat(function () { return callModel(prompt, compact); })
           .then(mergeChunk)
           .catch(function (err) {
-            /* A later chunk failing must not throw away the slides
-               already built: finish from what exists and say so.
-               Only a first-chunk failure stops the build, with the
-               retry path in the error message. */
-            if (chunk.index === 0 || !data.slides.length) throw err;
+            /* A chunk failing must not throw away the slides already
+               built, and it must not end the build short either:
+               the continuation loop below asks the model for the
+               missing slides. Only a first-chunk failure with
+               nothing built stops the build, with the retry path
+               in the error message. */
+            if (chunk.index === 0 && !data.slides.length) throw err;
+            failedChunks++;
             partialWarning = "חלק מהמתווה לא נבנה בגלל עומס בשרת, " +
-              "והמצגת הושלמה מהשקפים שנבנו. אפשר לבנות שוב כדי לקבל גרסה מלאה.";
+              "משלימים את השקפים החסרים בבקשות נוספות למודל.";
             onStatus(partialWarning);
             return null;
           });
+        });
       });
-    });
-    return chain.then(function () {
+      return chain;
+    }
+    /* Planning phase. Codex local is the default planner when the
+       companion is running and current; any failure (companion off,
+       old companion without /plan, quota exhausted, bad plan) falls
+       back to the API model with a plain-language status. */
+    function planPhase() {
+      if (planner !== "codex" || !PS.checkCompanion || !PS.planWithCodex)
+        return Promise.resolve(false);
+      return PS.checkCompanion({ companionUrl: opts.companionUrl })
+        .then(function (health) {
+          if (!health) {
+            onStatus("השרת המקומי לא פועל, לכן התכנון עובר למודל ה־API. " +
+              "להפעלת תכנון ב־Codex הריצו companion/start-companion.bat מהתיקייה החדשה.");
+            return false;
+          }
+          if (PS.companionNeedsUpdate && PS.companionNeedsUpdate(health)) {
+            onStatus(PS.COMPANION_UPDATE_HINT);
+            return false;
+          }
+          if (!PS.companionPlanReady || !PS.companionPlanReady(health)) {
+            onStatus(((health.codex && health.codex.message) ||
+              "Codex המקומי אינו מוכן לתכנון.") +
+              " התכנון עובר למודל ה־API.");
+            return false;
+          }
+          onStatus("Codex מקומי מתכנן את כל המצגת מהמנוי: סיפור, סגנון, פריסות ותוכן…");
+          var prompt = buildFullOutlinePrompt(request, slideCount, visualMode, styleOpts);
+          return withHeartbeat(function () {
+            return PS.planWithCodex(prompt, { companionUrl: opts.companionUrl });
+          }).then(function (planned) {
+            var added = mergeChunk(planned);
+            if (!added || !data.slides.length)
+              throw new Error("Codex החזיר תכנון בלי שקפים תקינים.");
+            codexPlanned = true;
+            plannerLabel = "Codex מקומי";
+            onStatus("התכנון של Codex מוכן: " + data.slides.length +
+              " שקפי תוכן. המערכת מרנדרת את הסיפור שהוא בנה…");
+            return true;
+          }).catch(function (err) {
+            var reason = err && err.message ? err.message : "שגיאה לא ידועה";
+            if (!key)
+              throw new Error("תכנון ב־Codex נכשל: " + reason +
+                " אין מפתח API לגיבוי, הוסיפו מפתח Gemini או חכו לחידוש הטוקנים ב־Codex.");
+            onStatus("תכנון ב־Codex נכשל (" + reason + "), עובר לתכנון ב־" +
+              info.name + "…");
+            return false;
+          });
+        });
+    }
+    /* Exact slide count is mandatory. If a chunk failed or the
+       model returned fewer slides than asked, keep asking for the
+       missing ones in continuation requests until the count is
+       exact. A continuation that adds nothing is retried with the
+       compact prompt; only after repeated empty continuations do
+       we fall back to completing from the existing content, and
+       then the user is told plainly, with a completion button. */
+    function ensureExactCount(attempt, emptyStreak) {
       var missing = contentCount - data.slides.length;
-      if (missing <= 0 || partialWarning) return data;
+      if (missing <= 0) return Promise.resolve(data);
+      if (attempt >= 6 || emptyStreak >= 2) return Promise.resolve(data);
+      fillAttempts++;
       onStatus("המודל החזיר " + data.slides.length + " שקפי תוכן מתוך " +
-        contentCount + ", משלים עוד " + missing + "…");
+        contentCount + ", משלים עוד " + missing +
+        " בבקשת המשך " + fillAttempts + "…");
       var fillChunk = {
-        index: chunks.length, total: chunks.length + 1,
+        index: chunks.length + attempt, total: chunks.length + attempt + 1,
         start: data.slides.length, count: Math.min(missing, OUTLINE_CHUNK_SIZE)
       };
-      var prompt = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, false, styleOpts);
-      var compact = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, true, styleOpts);
-      return withHeartbeat(function () { return callModel(prompt, compact); })
-        .then(function (more) { mergeChunk(more); return data; })
-        .catch(function () { return data; /* smart completion below */ });
+      var compactOnly = emptyStreak > 0 || attempt >= 2;
+      var prompt = buildChunkPrompt(request, slideCount, fillChunk, data,
+        visualMode, compactOnly, styleOpts);
+      var compact = buildChunkPrompt(request, slideCount, fillChunk, data,
+        visualMode, true, styleOpts);
+      return withHeartbeat(function () { return callPlanner(prompt, compact); })
+        .then(function (more) {
+          var added = mergeChunk(more);
+          return ensureExactCount(attempt + 1, added ? 0 : emptyStreak + 1);
+        })
+        .catch(function (err) {
+          fillError = err && err.message ? err.message : "";
+          return ensureExactCount(attempt + 1, emptyStreak + 1);
+        });
+    }
+    return planPhase().then(function (codexDone) {
+      return codexDone ? null : runApiChunks();
+    }).then(function () {
+      return ensureExactCount(0, 0);
     }).then(function (data) {
       if (!data.slides.length)
         throw new Error("התשובה מהמודל לא הכילה שקפים תקינים. נסו שוב.");
+      modelSlideCount = data.slides.length;
+      locallyCompleted = Math.max(0, contentCount - modelSlideCount);
       var items = PS.completeStructuredSlides(data, contentCount);
       data.slides = items;
       onStatus(styleMode === "free"
@@ -1162,6 +1312,23 @@
         : "המתווה מוכן: " + slideCount + " שקופיות. מעצב…");
       var deck = PS.deckFromStructured(data, slideCount, opts.themeKey, visualMode,
         { styleMode: styleMode });
+      deck.planner = plannerLabel || info.name;
+      deck.requestedSlideCount = slideCount;
+      deck.modelSlideCount = modelSlideCount;
+      deck.locallyCompletedCount = locallyCompleted;
+      deck.fillAttempts = fillAttempts;
+      if (locallyCompleted > 0 || deck.slides.length !== slideCount) {
+        deck.needsCompletion = true;
+        deck.slideCountWarning =
+          "ביקשת " + slideCount + " שקופיות. המודל החזיר " + modelSlideCount +
+          " שקפי תוכן מתוך " + contentCount +
+          (fillAttempts ? " גם אחרי " + fillAttempts + " בקשות השלמה" : "") +
+          (fillError ? " (" + fillError + ")" : "") +
+          ", אז " + locallyCompleted +
+          " שקפים הושלמו מהתוכן הקיים כדי להגיע ל־" + deck.slides.length +
+          ". אפשר ללחוץ על כפתור ההשלמה כדי לבנות שוב מהמודל.";
+        onStatus(deck.slideCountWarning);
+      }
       if (deck.styleBrief)
         onStatus("הכיוון האמנותי: " + deck.styleBrief.name + ". " +
           deck.styleBrief.concept);
@@ -1186,7 +1353,7 @@
         return PS.selfReviewDeck(finished, items, data, {
           onStatus: onStatus,
           callModel: function (prompt) {
-            return withHeartbeat(function () { return callModel(prompt, null); });
+            return withHeartbeat(function () { return callPlanner(prompt, null); });
           }
         }).then(function (reviewed) { return reviewed; }, function () {
           /* a failed review never fails the build */
@@ -1196,9 +1363,12 @@
         });
       }).then(function (finished) {
         onStatus("נוצרו " + finished.slides.length + " שקופיות" +
+          (finished.planner ? ". מתכנן: " + finished.planner : "") +
           (finished.styleBrief ? ". סגנון יד חופשית: " + finished.styleBrief.name : "") +
           (finished.reviewSummary ? ". " + finished.reviewSummary : "") +
-          (partialWarning ? ". " + partialWarning : "") +
+          (finished.slideCountWarning ? ". " + finished.slideCountWarning :
+            partialWarning && finished.slides.length !== slideCount
+              ? ". " + partialWarning : "") +
           (finished.visualSummary ? ". " + finished.visualSummary :
             finished.visualWarning ? ". " + finished.visualWarning : ""));
         return finished;

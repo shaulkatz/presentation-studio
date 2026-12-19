@@ -189,7 +189,9 @@
         בסיום יופיע בדיוק איזה ספק שימש.
       </p>
       <p class="modal-hint">
-        <b>הפעלת Codex מקומי:</b> הורידו את תיקיית companion מהריפו, הריצו
+        <b>הפעלת Codex מקומי:</b> הורידו את תיקיית companion החדשה מהריפו
+        (גרסה ישנה יודעת רק איורים, החדשה גם מתכננת את כל המצגת), סגרו חלון
+        שרת ישן אם פתוח, הריצו
         <span dir="ltr">companion/start-companion.bat</span> ב־Windows והשאירו את החלון פתוח.
         צריך Node.js 18 ומעלה ו־Codex CLI מחובר למנוי (פעם אחת: <span dir="ltr">codex login</span>).
         השרת מאזין רק למחשב שלכם בכתובת <span dir="ltr">127.0.0.1:17321</span>.
@@ -237,7 +239,22 @@
       </label>
     </div>
     <p class="modal-hint hidden" id="aiProgress" role="status" aria-live="polite"></p>
-    <label class="field">ספק AI
+    <label class="field">מי מתכנן את המצגת?
+      <select id="aiPlanner">
+        <option value="codex" selected>Codex מקומי מהמנוי — סיפור, סגנון ופריסות (ברירת מחדל)</option>
+        <option value="api">מודל API (Gemini / OpenAI) עם מפתח</option>
+      </select>
+    </label>
+    <p class="modal-hint" id="aiPlannerHelp">
+      כשהשרת המקומי פועל, Codex מתכנן את כל המצגת: הקו הסיפורי, הסגנון החופשי,
+      הפריסה של כל שקף והתוכן. המערכת רק מתווכת ומרנדרת. אם Codex לא זמין,
+      נגמרו הטוקנים, או השרת המקומי הוא גרסה ישנה, התכנון עובר אוטומטית
+      למודל ה־API שלמטה, ולכן כדאי להשאיר מפתח Gemini כגיבוי.
+      לתכנון ב־Codex צריך את תיקיית companion החדשה: הורידו אותה מהריפו,
+      סגרו חלון שרת ישן, הריצו <span dir="ltr">companion/start-companion.bat</span>
+      והשאירו את החלון פתוח.
+    </p>
+    <label class="field">ספק AI (גיבוי לתכנון, או מתכנן ראשי בבחירת API)
       <select id="aiProvider">
         <option value="gemini">Google Gemini (מפתח חינמי)</option>
         <option value="openai">OpenAI</option>
@@ -364,6 +381,7 @@
 
 <div id="printArea"></div>
 <div id="toast" class="hidden"></div>
+<button id="completeSlidesBtn" class="hidden" type="button"></button>
 
 <script src="js/themes.js"></script>
 <script src="js/model.js"></script>
