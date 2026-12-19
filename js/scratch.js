@@ -79,6 +79,7 @@
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. לא תמונה יפה ליד טקסט.",
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
       CHOREOGRAPHY_LINES.join("\n"),
+      "- שכבת רקע אחת בלבד לכל שקף: רקע השקופית עצמו (ה־section.slide) הוא הרקע. אסור לערום רקע על רקע: לא div רקע מלא־שקף מעל רקע צבע של השקופית, לא סצנת רקע כפולה מוסתרת מתחת לרקע אחר, ולא שכבת צבע נוספת מתחת לתמונת הרקע. אם יש תמונת או סצנת רקע, היא יושבת ישירות על השקופית והשקופית עצמה בלי רקע צבע מתחרה מתחתיה, מלבד צבע בסיס אחד זהה לגוון הסצנה למקרה של טעינה. כל שכבה ויזואלית חייבת להיות נראית ומוצדקת; שכבה מוסתרת מתחת לאחרת היא פסולת שמבלבלת עריכה.",
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
       "- אסור טקסט על תמונה, איור, SVG או אזור ויזואלי עמוס בלי הגנת קריאות. כל טקסט שיושב מעל תמונה או סצנה חייב רקע כהה או בהיר חצי־אטום מאחוריו (למשל background:rgba(0,0,0,.55) לטקסט בהיר או background:rgba(255,255,255,.85) לטקסט כהה, עם padding ו־border-radius) או צל טקסט חזק ורב־שכבתי. שורת הסבר לבנה על גג רכב כחול בהיר בלי רקע היא בדיוק מה שאסור: היא נעלמת בתוך התמונה. אם אין מקום לרקע מאחורי הטקסט, הזז את הטקסט לאזור שקט וחד־צבעי של השקף.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
@@ -97,7 +98,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -1369,11 +1370,11 @@
     ".ps-dragging{transition:none!important;animation:none!important;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
     ".ps-drag-handle{position:fixed;width:14px;height:14px;background:#fff;" +
     "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none}" +
-    ".ps-drag-guide{position:fixed;background:#e84393;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.65)}" +
+    ".ps-drag-guide{position:fixed;background:#ff2e88;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.9),0 0 6px rgba(255,46,136,.8)}" +
     "</style>";
   var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
     "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
-    "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null;" +
+    "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null,nudgeBase='',nudgeDx=0,nudgeDy=0;" +
     "var SNAP=7;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
@@ -1398,14 +1399,37 @@
     "if(/^(SECTION|BODY|HTML)$/.test(tag))return null;" +
     "var r=el.getBoundingClientRect();" +
     "if((tag==='DIV'||tag==='FIGURE'||tag==='ARTICLE')&&r.width>=160&&r.height>=100&&" +
-    "el.closest('section.slide,[data-slide]'))return el;" +
+    "el.closest('section.slide,[data-slide]')){" +
+    "/* A full-slide scene wrapper is the slide layout itself:" +
+    "   dragging it tears the background away from the car/text" +
+    "   sitting on it and clips at the slide edge. Plain click" +
+    "   must not grab it (Alt still can); a full-slide img/svg" +
+    "   background stays draggable via the media branch above. */" +
+    "var sl=el.closest('section.slide,[data-slide]'),sr=sl.getBoundingClientRect();" +
+    "if(r.width>=sr.width*0.95&&r.height>=sr.height*0.95&&el.children.length>2)return null;" +
+    "return el;}" +
     "el=el.parentElement;}return null;}" +
     "function parseTranslate(el){var m=String(el.style.transform||'').match(/translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\)/);" +
     "return m?{x:parseFloat(m[1]),y:parseFloat(m[2])}:{x:0,y:0};}" +
     "function num(v){return Math.round(v*100)/100;}" +
-    "function setTranslate(el,x,y){var rest=String(el.style.transform||'')" +
-    ".replace(/translate\\([^)]*\\)/,'').trim();" +
+    "function computedTransform(el){try{var t=getComputedStyle(el).transform;" +
+    "return t&&t!=='none'?t:'';}catch(e){return '';}}" +
+    "/* The element's real transform often lives in a CSS class" +
+    "   (translate(-50%,-50%) centering, a scale, a rotation)." +
+    "   Writing an inline translate alone overrides the class" +
+    "   transform: the scene jumps by half its size, rescales" +
+    "   and clips, and children vanish under siblings. Capture" +
+    "   the computed transform once and prepend the drag delta" +
+    "   to it, so geometry never changes except by the delta. */" +
+    "function setTranslate(el,x,y,base){var rest=base!=null?base:" +
+    "String(el.style.transform||'').replace(/translate\([^)]*\)/,'').trim();" +
     "el.style.transform='translate('+num(x)+'px,'+num(y)+'px)'+(rest?' '+rest:'');}" +
+    "function baseParts(raw,fb){var m=String(raw||'').match(/^translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\)$/);" +
+    "if(m)return{base:'',x:parseFloat(m[1]),y:parseFloat(m[2])};" +
+    "m=String(raw||'').match(/^matrix\\(1,\\s*0,\\s*0,\\s*1,\\s*(-?[\\d.]+),\\s*(-?[\\d.]+)\\)$/);" +
+    "if(m)return{base:'',x:parseFloat(m[1]),y:parseFloat(m[2])};" +
+    "if(raw)return{base:raw,x:0,y:0};" +
+    "return{base:'',x:fb?fb.x:0,y:fb?fb.y:0};}" +
     "/* The deck's own CSS is why dragging felt like floating: a" +
     "   transition on transform makes every pointermove animate toward" +
     "   the cursor with lag, and a running keyframe animation (Ken" +
@@ -1420,19 +1444,27 @@
     "return !!(cs.animationName&&cs.animationName!=='none');}catch(e){return false;}}" +
     "function freezeChain(el){var slide=el.closest('section.slide,[data-slide]');" +
     "var chain=[],freeze=[],n=el;" +
-    "while(n){chain.push(n);n.classList.add('ps-dragging');" +
-    "if(n!==slide&&hasAnimation(n))freeze.push(n);" +
+    "while(n){chain.push(n);" +
+    "/* Pin the animated transform BEFORE animation:none lands," +
+    "   or a Ken Burns scale / entrance transform snaps to the" +
+    "   un-animated size at drag start: the scene shrinks," +
+    "   clips and the car slides out from under the overlay. */" +
+    "if(n!==slide&&hasAnimation(n)){var pin=computedTransform(n);" +
+    "if(pin)n.style.transform=pin;n._psPin=pin;freeze.push(n);}" +
+    "n.classList.add('ps-dragging');" +
     "if(n===slide)break;n=n.parentElement;}" +
     "return {chain:chain,freeze:freeze};}" +
     "function unfreeze(chain,keepFreeze){(chain||[]).forEach(function(c){" +
     "c.classList.remove('ps-dragging');});" +
     "(keepFreeze||[]).forEach(function(c){c.style.animation='none';});}" +
-    "function freezeAddrs(freeze){return (freeze||[]).map(address).filter(Boolean);}" +
+    "function freezeAddrs(freeze,el){return (freeze||[])" +
+    ".map(function(n){var a=address(n);if(a&&n._psPin)a.transform=n._psPin;return a;})" +
+    ".filter(Boolean);}" +
     "function ensureHandles(){if(handles.length)return;" +
     "['nw','n','ne','e','se','s','sw','w'].forEach(function(dir){" +
     "var h=document.createElement('div');h.className='ps-drag-handle';" +
     "h.dataset.dir=dir;h.style.cursor=dir+'-resize';" +
-    "document.body.appendChild(h);handles.push(h);});}" +
+    "(document.documentElement||document.body).appendChild(h);handles.push(h);});}" +
     "function clearHandles(){handles.forEach(function(h){h.remove();});handles=[];}" +
     "/* Handles are created once and only repositioned. Recreating 8" +
     "   DOM nodes and forcing a layout read on every pointermove was" +
@@ -1448,27 +1480,34 @@
     "function ensureGuides(){if(guides.length)return;" +
     "['v','h'].forEach(function(){var g=document.createElement('div');" +
     "g.className='ps-drag-guide';g.style.display='none';" +
-    "document.body.appendChild(g);guides.push(g);});}" +
+    "(document.documentElement||document.body).appendChild(g);guides.push(g);});}" +
     "function showGuides(gx,gy,slideRect){ensureGuides();" +
+    "/* Guides live on <html>, fixed, max z-index: a transformed" +
+    "   or overflow-hidden body/slide cannot clip or bury them." +
+    "   Slide-center guides stay faintly visible for the whole" +
+    "   drag so alignment is always readable; a snapped guide" +
+    "   goes solid and thicker. */" +
     "var v=guides[0],h=guides[1];" +
-    "if(gx!=null){v.style.display='block';v.style.left=(gx-1)+'px';" +
-    "v.style.top=slideRect.top+'px';v.style.width='2px';" +
-    "v.style.height=slideRect.height+'px';}else v.style.display='none';" +
-    "if(gy!=null){h.style.display='block';h.style.top=(gy-1)+'px';" +
-    "h.style.left=slideRect.left+'px';h.style.height='2px';" +
-    "h.style.width=slideRect.width+'px';}else h.style.display='none';}" +
+    "var cx=slideRect.left+slideRect.width/2,cy=slideRect.top+slideRect.height/2;" +
+    "v.style.display='block';v.style.left=((gx!=null?gx:cx)-1.5)+'px';" +
+    "v.style.width=(gx!=null?'4px':'3px');" +
+    "v.style.height=(window.innerHeight||slideRect.height)+'px';v.style.top='0px';v.style.opacity=gx!=null?'1':'0.55';v.style.zIndex='2147483646';" +
+    "h.style.display='block';h.style.top=((gy!=null?gy:cy)-1.5)+'px';" +
+    "h.style.height=(gy!=null?'4px':'3px');" +
+    "h.style.width=(window.innerWidth||slideRect.width)+'px';h.style.left='0px';h.style.opacity=gy!=null?'1':'0.55';h.style.zIndex='2147483646';}" +
     "function hideGuides(){guides.forEach(function(g){g.style.display='none';});}" +
     "function post(el,freeze,nudge){var addr=address(el);if(!addr)return;" +
     "var t=parseTranslate(el);" +
     "try{parent.postMessage({type:'ps-element-transform',slideIndex:addr.slideIndex," +
     "path:addr.path,tag:addr.tag,occurrence:addr.occurrence,dx:t.x,dy:t.y," +
     "width:el.style.width||'',height:el.style.height||''," +
-    "freeze:freezeAddrs(freeze),nudge:!!nudge},'*');}catch(e){}}" +
+    "freeze:freezeAddrs(freeze,el),transform:el.style.transform||'',nudge:!!nudge},'*');}catch(e){}}" +
     "function flushNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
     "if(!nudgeEl)return;var el=nudgeEl,chain=nudgeChain,freeze=nudgeFreeze;" +
     "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];" +
     "unfreeze(chain,freeze);post(el,freeze,true);placeHandles();}" +
     "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
+    "try{parent.postMessage({type:'ps-selection',selected:!!el},'*');}catch(e){}" +
     "if(selected)selected.classList.remove('ps-drag-selected');" +
     "selected=el;" +
     "if(selected){selected.classList.add('ps-drag-selected');placeHandles();}" +
@@ -1516,7 +1555,7 @@
     "var dx=p.x-drag.sx,dy=p.y-drag.sy;" +
     "if(drag.mode==='move'){" +
     "var s=p.alt?{dx:dx,dy:dy,gx:null,gy:null}:snapMove(dx,dy);" +
-    "setTranslate(drag.el,drag.t.x+s.dx,drag.t.y+s.dy);" +
+    "setTranslate(drag.el,drag.t.x+s.dx,drag.t.y+s.dy,drag.base);" +
     "drag.moved=Math.abs(s.dx)+Math.abs(s.dy)>0;" +
     "placeHandles({left:drag.rect.left+s.dx,top:drag.rect.top+s.dy," +
     "right:drag.rect.right+s.dx,bottom:drag.rect.bottom+s.dy," +
@@ -1532,8 +1571,11 @@
     "h=w/(drag.rect.width/Math.max(1,drag.rect.height));" +
     "var tx=drag.t.x+(dir.indexOf('w')>=0?drag.rect.width-w:0);" +
     "var ty=drag.t.y+(dir.indexOf('n')>=0?drag.rect.height-h:0);" +
-    "drag.el.style.width=num(w)+'px';drag.el.style.height=num(h)+'px';" +
-    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty);" +
+    "/* rect includes any CSS scale; writing rect px as width" +
+    "   would scale twice and resize mid-drag. Divide it out. */" +
+    "drag.el.style.width=num(w/drag.scaleX)+'px';" +
+    "drag.el.style.height=num(h/drag.scaleY)+'px';" +
+    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty,drag.base);" +
     "drag.moved=Math.abs(dx)+Math.abs(dy)>0;" +
     "var left=drag.rect.left+(tx-drag.t.x),top=drag.rect.top+(ty-drag.t.y);" +
     "placeHandles({left:left,top:top,right:left+w,bottom:top+h,width:w,height:h});" +
@@ -1557,7 +1599,11 @@
     "if(handle&&selected){e.preventDefault();e.stopPropagation();flushNudge();" +
     "var f=freezeChain(selected);var r=selected.getBoundingClientRect();" +
     "drag={mode:'resize',dir:handle.dataset.dir,el:selected,sx:e.clientX,sy:e.clientY," +
-    "rect:r,t:parseTranslate(selected),chain:f.chain,freeze:f.freeze,moved:false," +
+    "rect:r,t:baseParts(computedTransform(selected),parseTranslate(selected))," +
+    "base:baseParts(computedTransform(selected),parseTranslate(selected)).base," +
+    "scaleX:selected.offsetWidth?r.width/selected.offsetWidth:1," +
+    "scaleY:selected.offsetHeight?r.height/selected.offsetHeight:1," +
+    "chain:f.chain,freeze:f.freeze,moved:false," +
     "orig:{transform:selected.style.transform||'',width:selected.style.width||'',height:selected.style.height||''}};" +
     "try{e.target.setPointerCapture(e.pointerId);}catch(err){}" +
     "return;}" +
@@ -1568,11 +1614,13 @@
     "var fr=freezeChain(el);var rect=el.getBoundingClientRect();" +
     "var slide=el.closest('section.slide,[data-slide]');" +
     "var slideRect=slide.getBoundingClientRect();" +
-    "drag={mode:'move',el:el,sx:e.clientX,sy:e.clientY,t:parseTranslate(el)," +
+    "drag={mode:'move',el:el,sx:e.clientX,sy:e.clientY," +
+    "t:baseParts(computedTransform(el),parseTranslate(el))," +
+    "base:baseParts(computedTransform(el),parseTranslate(el)).base," +
     "rect:rect,slideRect:slideRect,snap:collectSnap(el,slide,slideRect)," +
     "chain:fr.chain,freeze:fr.freeze,moved:false," +
     "orig:{transform:el.style.transform||'',width:el.style.width||'',height:el.style.height||''}};" +
-    "placeHandles(rect);" +
+    "placeHandles(rect);showGuides(null,null,slideRect);" +
     "try{e.target.setPointerCapture(e.pointerId);}catch(err2){}},true);" +
     "document.addEventListener('pointermove',function(e){if(!drag)return;" +
     "e.preventDefault();e.stopPropagation();" +
@@ -1592,7 +1640,32 @@
     "if(selected&&(e.target===selected||selected.contains(e.target)||" +
     "(e.target.classList&&e.target.classList.contains('ps-drag-handle'))))" +
     "{e.preventDefault();e.stopPropagation();}},true);" +
+    "function nudgeSelected(key,shift){var dirs={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
+    "var d=dirs[key];if(!d||!selected||drag)return false;" +
+    "if(nudgeEl!==selected){flushNudge();var f=freezeChain(selected);" +
+    "nudgeEl=selected;nudgeChain=f.chain;nudgeFreeze=f.freeze;" +
+    "var bp=baseParts(computedTransform(selected),parseTranslate(selected));" +
+    "nudgeBase=bp.base;nudgeDx=bp.x;nudgeDy=bp.y;}" +
+    "var step=shift?10:1;nudgeDx+=d[0]*step;nudgeDy+=d[1]*step;" +
+    "setTranslate(selected,nudgeDx,nudgeDy,nudgeBase);" +
+    "hideGuides();placeHandles();" +
+    "if(nudgeTimer)clearTimeout(nudgeTimer);" +
+    "nudgeTimer=setTimeout(flushNudge,450);return true;}" +
+    "window.addEventListener('message',function(e){var d=e.data||{};" +
+    "if(d.type==='ps-nudge')nudgeSelected(d.key,!!d.shift);" +
+    "else if(d.type==='ps-goto')select(null);});" +
     "document.addEventListener('keydown',function(e){" +
+    "/* Focus lives inside this iframe after clicking an element," +
+    "   so the parent editor never sees Ctrl+Z / Ctrl+Y. Forward" +
+    "   history keys to the parent, which owns the undo stack" +
+    "   for drag, resize, nudge, text edit and AI edit alike." +
+    "   While actually typing in a text edit, native undo wins. */" +
+    "if((e.ctrlKey||e.metaKey)&&!e.altKey&&/^[zy]$/i.test(e.key)){" +
+    "var ae0=document.activeElement;" +
+    "var typing=ae0&&(ae0.isContentEditable||(ae0.closest&&ae0.closest('[contenteditable]')));" +
+    "if(!typing){e.preventDefault();e.stopPropagation();flushNudge();" +
+    "try{parent.postMessage({type:'ps-history'," +
+    "redo:e.key.toLowerCase()==='y'||!!e.shiftKey},'*');}catch(err){}return;}}" +
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
     "else if(selected)select(null);return;}" +
     "/* Arrow keys nudge the selected element: 1px, Shift+arrow 10px." +
@@ -1600,19 +1673,12 @@
     "   Never while editing text, where arrows move the caret. */" +
     "if(!selected||drag)return;" +
     "if(e.ctrlKey||e.metaKey||e.altKey)return;" +
-    "var dirs={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
-    "var d=dirs[e.key];if(!d)return;" +
+    "if(!/^Arrow/.test(e.key))return;" +
     "var ae=document.activeElement;" +
     "if(ae&&(ae.isContentEditable||(ae.closest&&ae.closest('[contenteditable]'))))return;" +
     "if(e.target&&e.target.closest&&e.target.closest('[contenteditable]'))return;" +
     "e.preventDefault();e.stopPropagation();" +
-    "if(nudgeEl!==selected){flushNudge();var f=freezeChain(selected);" +
-    "nudgeEl=selected;nudgeChain=f.chain;nudgeFreeze=f.freeze;}" +
-    "var step=e.shiftKey?10:1;var t=parseTranslate(selected);" +
-    "setTranslate(selected,t.x+d[0]*step,t.y+d[1]*step);" +
-    "hideGuides();placeHandles();" +
-    "if(nudgeTimer)clearTimeout(nudgeTimer);" +
-    "nudgeTimer=setTimeout(flushNudge,450);},true);" +
+    "nudgeSelected(e.key,!!e.shiftKey);},true);" +
     "document.addEventListener('keyup',function(e){" +
     "if(nudgeEl&&/^Arrow/.test(e.key))flushNudge();},true);" +
     "window.addEventListener('resize',function(){placeHandles();});" +
@@ -1800,7 +1866,15 @@
     var dy = Math.round(parseFloat(edit.dy) || 0);
     var existing = (style.match(/transform\s*:\s*([^;]*)/i) || [])[1] || "";
     var rest = existing.replace(/translate\([^)]*\)/i, "").trim();
-    var props = [["transform",
+    /* The bridge posts the full transform (drag delta prepended
+       to the element's computed class transform). Saving only
+       translate(dx,dy) would override class centering/scale in
+       the presenter and break the slide exactly as the drag
+       used to. Accept only transform functions, nothing else. */
+    var full = String(edit.transform || "");
+    var safeFull = full && /^[a-zA-Z0-9\s.,()%+-]+$/.test(full) &&
+      !/url|expression/i.test(full) ? full : "";
+    var props = [["transform", safeFull ||
       "translate(" + dx + "px," + dy + "px)" + (rest ? " " + rest : "")]];
     if (edit.width) {
       props.push(["width", edit.width]);
@@ -1812,10 +1886,16 @@
     var freeze = Array.isArray(edit.freeze) ? edit.freeze.slice(0, 8) : [];
     freeze.forEach(function (addr) {
       if (!addr || !addr.tag) return;
+      var fprops = [["animation", "none"]];
+      var pin = String(addr.transform || "");
+      var sameEl = JSON.stringify(addr.path || []) ===
+        JSON.stringify(edit.path || []);
+      if (pin && !sameEl && /^[a-zA-Z0-9\s.,()%+-]+$/.test(pin))
+        fprops.push(["transform", pin]);
       var next = applyProps(src, {
         slideIndex: edit.slideIndex, path: addr.path,
         tag: addr.tag, occurrence: addr.occurrence
-      }, [["animation", "none"]]);
+      }, fprops);
       if (next) src = next;
     });
     return src;

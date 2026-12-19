@@ -732,7 +732,8 @@ function geminiText(text) {
       parent: { postMessage: (d) => postedD.push(d) },
       document: docD,
       getComputedStyle: (el) => ({
-        animationName: el._anim || "none", display: "block", visibility: "visible" }),
+        animationName: el._anim || "none", display: "block", visibility: "visible",
+        transform: el._computedTransform || el.style.transform || "none" }),
       requestAnimationFrame: (fn) => { fn(); return 1; },
       cancelAnimationFrame: () => {}
     };
@@ -751,13 +752,16 @@ function geminiText(text) {
     assert.ok(img.style.transform.includes("translate(-60px,0px)"),
       "snapped to slide center, got " + img.style.transform);
     const guides = body.descendants().filter((el) => el.classList.contains("ps-drag-guide"));
-    assert.ok(guides[0].style.display === "block" && guides[0].style.left === "639px",
-      "vertical smart guide at slide center");
+    assert.ok(guides[0].style.display === "block" && guides[0].style.left === "638.5px" &&
+      guides[0].style.opacity === "1" && guides[0].style.width === "4px",
+      "vertical smart guide solid at slide center");
     /* Alt disables snapping: exact 1:1 tracking */
     fireD("pointermove", { target: img, clientX: 563, clientY: 337, altKey: true });
     assert.ok(img.style.transform.includes("translate(-37px,37px)"),
       "exact pointer tracking with Alt, got " + img.style.transform);
-    assert.strictEqual(guides[0].style.display, "none", "guide hidden with Alt");
+    assert.ok(guides[0].style.display === "block" &&
+      guides[0].style.opacity === "0.55",
+      "center guide stays faintly visible during drag even with Alt");
     fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
     fireD("pointerup", { target: img, clientX: 545, clientY: 300 });
     const dragPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
@@ -804,6 +808,50 @@ function geminiText(text) {
       frozen.includes("animation:none") &&
       !frozen.includes("animation:float"),
       "moved animated element saved with animation off");
+    /* selection + history forwarding to parent editor */
+    assert.ok(postedD.some((d) => d.type === "ps-selection" && d.selected),
+      "selection state posted to parent so arrows nudge, not change slide");
+    fireD("keydown", { target: body, key: "z", ctrlKey: true });
+    assert.ok(postedD.some((d) => d.type === "ps-history" && !d.redo),
+      "Ctrl+Z inside iframe forwarded to parent undo");
+    fireD("keydown", { target: body, key: "Z", ctrlKey: true, shiftKey: true });
+    assert.ok(postedD.some((d) => d.type === "ps-history" && d.redo),
+      "Ctrl+Shift+Z forwarded as redo");
+    fireD("keydown", { target: body, key: "y", ctrlKey: true });
+    assert.ok(postedD.filter((d) => d.type === "ps-history" && d.redo).length >= 2,
+      "Ctrl+Y forwarded as redo");
+    /* parent-forwarded nudge (focus in parent, element selected) */
+    const beforeNudge = img.style.transform;
+    (handlersD.message || []).forEach((fn) =>
+      fn({ data: { type: "ps-nudge", key: "ArrowRight", shift: false } }));
+    assert.notStrictEqual(img.style.transform, beforeNudge,
+      "ps-nudge from parent moves selected element");
+    /* full-slide scene wrapper is not grabbed on plain click */
+    const scene = slide.appendChild(new DEl("div", "scene", {}, "",
+      { left: 0, top: 0, width: 1280, height: 720 }));
+    scene.appendChild(new DEl("div", "", {}, "א", { left: 0, top: 0, width: 100, height: 50 }));
+    scene.appendChild(new DEl("div", "", {}, "ב", { left: 0, top: 60, width: 100, height: 50 }));
+    scene.appendChild(new DEl("div", "", {}, "ג", { left: 0, top: 120, width: 100, height: 50 }));
+    fireD("pointerdown", { target: scene, clientX: 640, clientY: 360, pointerId: 3 });
+    assert.ok(!scene.classList.contains("ps-drag-selected"),
+      "full-slide background wrapper not selected/dragged on plain click");
+    /* class transform (centering) preserved under drag delta */
+    const hero = slide.appendChild(new DEl("img", "hero", {}, "",
+      { left: 140, top: 60, width: 1000, height: 600 }));
+    hero._computedTransform = "matrix(1.05, 0, 0, 1.05, -500, -300)";
+    fireD("pointerdown", { target: hero, clientX: 640, clientY: 360, pointerId: 4 });
+    fireD("pointermove", { target: hero, clientX: 660, clientY: 370, altKey: true });
+    assert.ok(hero.style.transform.includes("matrix(1.05, 0, 0, 1.05, -500, -300)"),
+      "computed class transform preserved, got " + hero.style.transform);
+    fireD("pointerup", { target: hero, clientX: 660, clientY: 370 });
+    const heroPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
+    assert.ok(heroPost.transform.includes("matrix(1.05, 0, 0, 1.05, -500, -300)"),
+      "full transform posted for saved HTML");
+    /* prompt: single background layer */
+    const promptBg = PS.buildScratchPrompt
+      ? PS.buildScratchPrompt({request:"מנוע",slideCount:8}) : "";
+    if (promptBg) assert.ok(promptBg.includes("שכבת רקע אחת"),
+      "build prompt: one background layer per slide");
     console.log("✓ גרירה: בלי ציפה, מעקב מדויק, קווי עזר והצמדה, חצים לכוונון");
   }
 

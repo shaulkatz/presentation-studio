@@ -6,7 +6,7 @@
   /* From-scratch stage iframe is reused across renders (goto via
      postMessage) so text editing and step state are not reset by
      every renderAll; thumbnails are reused the same way. */
-  var stageFrame = null, stageFrameHtml = null;
+  var stageFrame = null, stageFrameHtml = null, scratchSelected = false;
   var thumbKey = null;
   function htmlKey(html) {
     var h = 5381, str = String(html || "");
@@ -960,6 +960,17 @@
       if (!typing) { e.preventDefault(); PS.redo(); } return;
     }
     if (typing) return;
+    /* From-scratch deck with an element selected inside the
+       iframe: arrows nudge that element, never change slide,
+       even when keyboard focus is back in the parent editor. */
+    if (isHtml() && scratchSelected && /^Arrow/.test(e.key) &&
+        !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      if (stageFrame && stageFrame.contentWindow)
+        stageFrame.contentWindow.postMessage(
+          { type: "ps-nudge", key: e.key, shift: !!e.shiftKey }, "*");
+      return;
+    }
     var el = PS.selectedElement();
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && el) {
       e.preventDefault(); PS.duplicateElement(el); return;
@@ -986,6 +997,7 @@
   }
 
   PS.gotoSlide = function (i) {
+    scratchSelected = false;
     var n = PS.state.deck.slides.length;
     PS.state.slideIndex = Math.max(0, Math.min(n - 1, i));
     PS.state.previewStep = null;
@@ -996,6 +1008,12 @@
   function onScratchMessage(e) {
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
     var d = e.data || {};
+    if (d.type === "ps-selection") { scratchSelected = !!d.selected; return; }
+    if (d.type === "ps-history") {
+      scratchSelected = false;
+      if (d.redo) PS.redo(); else PS.undo();
+      return;
+    }
     if (d.type === "ps-element-transform" && isHtml()) {
       var moved = PS.applyScratchElementTransform
         ? PS.applyScratchElementTransform(PS.state.deck.html, d) : null;
