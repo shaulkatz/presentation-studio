@@ -740,7 +740,15 @@
         progress.classList.remove("hidden");
       }
       btn.textContent = "⏳ בונה " + chosenCount + " שקופיות…";
-      PS.aiBuildDeck({
+      /* Design memory: fingerprints of the recent decks, so the
+         new build is a new work and not a clone of the last one.
+         Bounded and failure-proof inside the helper. */
+      (PS.recentDesignFingerprints
+        ? PS.recentDesignFingerprints(4) : Promise.resolve([]))
+      .catch(function () { return []; })
+      .then(function (previousDesigns) {
+        return PS.aiBuildDeck({
+        previousDesigns: previousDesigns,
         buildMode: buildMode,
         planner: planner,
         provider: provider,
@@ -775,6 +783,7 @@
             progress.classList.remove("hidden");
           }
         }
+        });
       }).then(function (deck) {
         PS.pushHistory();
         PS.state.deck = deck;

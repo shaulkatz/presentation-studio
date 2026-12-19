@@ -121,6 +121,14 @@
         ". התאם אליו את העומק, הדוגמאות והטון.");
     if (first && PS.styleDirectionLines)
       lines = lines.concat(PS.styleDirectionLines(styleOpts));
+    if (first && PS.creativeDirectionLines)
+      lines = lines.concat(PS.creativeDirectionLines(
+        typeof styleOpts.seed === "number" ? styleOpts.seed : 1));
+    if (first && PS.previousDesignLines)
+      lines = lines.concat(PS.previousDesignLines(
+        styleOpts.previousDesigns));
+    if (first)
+      lines.push("מקצועיות וקריאות: בלי זוהר בשום צורה, בלי טקסט זוהר או מטושטש ובלי ניאון. בקשה מפורשת של המשתמש היא חובה: אם ביקש גרפים, יש שקפי chart עם נתונים אמיתיים מהתוכן, צירים וערכים; אם ביקש טבלה או אלמנט נקוב אחר, הוא מופיע. בהצגת מאמר עם תוצאות מספריות, התוצאה הראשונית והמסקנות לפי תחום מוצגות בגרפי נתונים מהמספרים של המאמר בלבד, עם מכנה ומרווח סמך כשדווח.");
     if (PS.articlePromptLines)
       lines = lines.concat(PS.articlePromptLines(
         Object.assign({}, styleOpts, { request: request }), slideCount,
@@ -1330,7 +1338,11 @@
       audience: String(opts.audience || "").trim(),
       sources: opts.sources, sourceScope: opts.sourceScope,
       styleGuidance: opts.styleGuidance,
-      libraryStyleId: opts.libraryStyleId };
+      libraryStyleId: opts.libraryStyleId,
+      seed: typeof opts.seed === "number" ? opts.seed
+        : Math.floor(Math.random() * 1000000),
+      previousDesigns: opts.previousDesigns || [],
+      request: request };
     var contentCount = Math.max(1, slideCount - 2);
     var chunks = outlineChunks(contentCount);
     var data = { slides: [] };

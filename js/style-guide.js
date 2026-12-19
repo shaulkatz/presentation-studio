@@ -37,7 +37,20 @@
     "עבור על המתווה שכתבת ושאל על כל בחירה: היא נולדה מהנושא הזה, או שהיא הייתה מופיעה בדיוק ככה בכל מצגת? מקפים ארוכים, כותרות תיאוריות, חזרות ושקף תודה גנרי הם בדרך כלל מהסוג השני. תקן את מה שנראה מושאל, והחזר את ה-JSON הסופי."
   ].join("\n");
 
-  PS.styleGuidePrompt = function () { return PS.STYLE_GUIDE; };
+  /* In from-scratch mode the model writes the whole deck itself:
+     the template-only block below ("the system places, you only
+     choose", icon and imageQuery per slide, closingHeading JSON)
+     is not just irrelevant there, it anchors the model back into
+     template thinking. Scratch builds get the wording and the
+     anti-repetition direction only. */
+  PS.styleGuidePrompt = function (opts) {
+    if (!opts || !opts.scratch) return PS.STYLE_GUIDE;
+    return PS.STYLE_GUIDE
+      .replace(/\nויזואליה ועיצוב[\s\S]*?(?=\nביקורת עצמית)/, "\n")
+      .replace(" החזר closingHeading ו-closingText ייחודיים למצגת הזו.", "")
+      .replace("עבור על המתווה שכתבת", "עבור על המצגת שבנית")
+      .replace("והחזר את ה-JSON הסופי.", "והחזר את המצגת המתוקנת.");
+  };
 
   /* Light cleanup of model output: strip the most mechanical tells
      without rewriting the user's content. Em/en dashes become a

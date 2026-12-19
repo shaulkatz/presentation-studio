@@ -96,7 +96,7 @@ function geminiText(text) {
     prompt.includes("רקע מאחורי מילים") &&
     !prompt.includes("מה אסור") && !prompt.includes("אסור קופסאות"),
     "real creative freedom, quality direction instead of a ban list");
-  assert.ok(prompt.includes("רמה של מצגת הרכב") &&
+  assert.ok(prompt.includes("רמת הגימור של מצגת הרכב") &&
     prompt.includes("שפה ויזואלית אחת") &&
     prompt.includes("STYLE ANCHOR") &&
     prompt.includes("אותה רמת גימור") &&
@@ -176,6 +176,119 @@ function geminiText(text) {
   assert.strictEqual(PS.normalizeBuildMode(undefined), "scratch", "default scratch");
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
+
+  /* Creative freedom is real input, not a slogan: the seed selects
+     among directions the model invents, recent decks are shown as
+     design memory, a clone is caught, glow is stripped, and an
+     explicit request for graphs must exist in the deck. */
+  {
+    const picks = [0, 1, 2, 3].map((seed) =>
+      PS.creativeDirectionIndex(seed, 4));
+    assert.deepStrictEqual(picks, [1, 2, 3, 4],
+      "seed actually selects different directions");
+    const promptA = PS.buildScratchPrompt({ request: "הצג מאמר",
+      slideCount: 15, seed: 5 });
+    const promptB = PS.buildScratchPrompt({ request: "הצג מאמר",
+      slideCount: 15, seed: 6 });
+    assert.ok(promptA.includes("כיוון מספר 2") &&
+      promptB.includes("כיוון מספר 3") &&
+      promptA.includes("ארבעה עולמות חזותיים שונים באמת") &&
+      promptA.includes("אל תחזור לכיוון הראשון"),
+      "same request, different seed, different chosen direction");
+    assert.ok(promptA.includes("בלי זוהר") &&
+      promptA.includes("בקשה מפורשת של המשתמש היא חובה") &&
+      promptA.includes("גרפים"),
+      "no glow and explicit requests are binding in the prompt");
+    assert.ok(!promptA.includes("closingHeading") &&
+      !promptA.includes("imageQuery"),
+      "scratch prompt carries no template-only instructions");
+
+    const cloneHtml = "<!DOCTYPE html><html><head><title>פסיכוזה</title>" +
+      "<style>:root{--bg:#07303a;--accent:#35d0c5}" +
+      ".slide{background:#07303a;color:#e8ffff;font-family:Heebo}" +
+      ".ring{border-radius:50%}.big{font-size:150px}.folio{}</style>" +
+      "</head><body>" +
+      '<section class="slide" data-slide><div class="ring big">20</div>' +
+      "<h1>האם הקשר נשמר?</h1>" +
+      '<div class="folio">01 / 15</div>' +
+      '<img data-illustration="STYLE ANCHOR: dark teal clinical ' +
+      'dashboard, glowing cyan | brain" alt="מוח">' +
+      '<aside class="notes">הערות.</aside></section></body></html>';
+    const fp = PS.designFingerprint(cloneHtml);
+    assert.ok(fp.dark && fp.coverSignals.includes("circle-device") &&
+      fp.coverSignals.includes("giant-type") &&
+      fp.coverSignals.includes("folio-footer"),
+      "fingerprint captures palette, cover devices: " +
+      JSON.stringify(fp));
+    assert.ok(PS.designSimilarity(fp, fp).score > 0.9,
+      "identical deck is a clone");
+    const different = PS.designFingerprint(
+      "<!DOCTYPE html><html><head><title>אחר</title><style>" +
+      ".slide{background:#f6efe0;color:#2a1e12;font-family:Georgia}" +
+      "</style></head><body>" +
+      '<section class="slide" data-slide><h1>כותרת</h1>' +
+      '<aside class="notes">הערות.</aside></section></body></html>');
+    assert.ok(PS.designSimilarity(fp, different).score < 0.45,
+      "a genuinely different world scores low");
+    const withMemory = PS.buildScratchPrompt({ request: "הצג מאמר",
+      slideCount: 15, seed: 5, previousDesigns: [fp] });
+    assert.ok(withMemory.includes("זיכרון עיצובי") &&
+      withMemory.includes("#07303a") &&
+      withMemory.includes("שינוי גוון בלבד"),
+      "previous deck solutions are shown concretely");
+    const cloneReview = PS.reviewScratchHtml(cloneHtml, 1,
+      { previousDesigns: [fp], request: "הצג מאמר" });
+    assert.ok(cloneReview.issues.some(
+      (i) => i.code === "too-similar-previous"),
+      "clone of a previous deck is caught: " +
+      JSON.stringify(cloneReview.issues));
+
+    const glowHtml = cloneHtml.replace(".big{font-size:150px}",
+      ".big{font-size:150px;text-shadow:0 0 18px #35d0c5," +
+      "0 0 42px rgba(53,208,197,.8)}");
+    assert.ok(PS.findScratchGlow(glowHtml).length >= 1,
+      "glowing text detected");
+    const stripped = PS.stripScratchGlow(glowHtml);
+    assert.ok(stripped.stripped >= 1 &&
+      stripped.html.includes("text-shadow:none") &&
+      !stripped.html.includes("0 0 42px"),
+      "glow stripped deterministically");
+    assert.ok(PS.reviewScratchHtml(glowHtml, 1).issues.some(
+      (i) => i.code === "glow-text"), "glow flagged in review");
+
+    assert.strictEqual(PS.countScratchCharts(cloneHtml), 0,
+      "decorative cover is not a chart");
+    const chartHtml = cloneHtml.replace("</section>",
+      '<svg class="forest-plot" viewBox="0 0 600 300">' +
+      '<line x1="80" y1="20" x2="80" y2="260"/>' +
+      '<line x1="80" y1="260" x2="560" y2="260"/>' +
+      '<rect x="120" y="200" width="60" height="60"/>' +
+      '<rect x="240" y="150" width="60" height="110"/>' +
+      '<rect x="360" y="100" width="60" height="160"/>' +
+      "<text>0</text><text>10</text><text>20</text><text>30%</text>" +
+      "</svg></section>");
+    assert.ok(PS.countScratchCharts(chartHtml) >= 1,
+      "plotted bars with numeric labels count as a chart");
+    const noGraphReview = PS.reviewScratchHtml(cloneHtml, 1,
+      { request: "הצג את המאמר עם גרפים" });
+    assert.ok(noGraphReview.issues.some(
+      (i) => i.code === "missing-requested-charts"),
+      "asked for graphs, got none: caught");
+    assert.ok(!PS.reviewScratchHtml(chartHtml, 1,
+      { request: "הצג את המאמר עם גרפים" }).issues.some(
+      (i) => i.code === "missing-requested-charts"),
+      "a real chart satisfies the explicit request");
+    const articleReview = PS.reviewScratchHtml(cloneHtml, 1, {
+      request: "הצג מאמר",
+      sources: [{ name: "paper.pdf",
+        text: "Abstract Methods Results 42% vs 31%, " +
+          "confidence interval, Discussion conclusions by domain" }] });
+    assert.ok(articleReview.issues.some(
+      (i) => i.code === "article-no-chart"),
+      "numeric article without an evidence chart is caught");
+    console.log("✓ חופש אמיתי: זרע בוחר כיוון, זיכרון עיצובי, " +
+      "שיבוט נתפס, זוהר מוסר, גרף שביקשו חייב להופיע");
+  }
 
   /* sanitize: external/dangerous stripped, inline kept, offline fonts */
   {
@@ -272,12 +385,13 @@ function geminiText(text) {
     const fixed = PS.fixScratchTextOnImageContrast(html);
     assert.strictEqual(fixed.fixed, 3,
       "white line, dark line and class caption fixed, protected left alone");
-    assert.ok(!fixed.html.includes("background:rgba(8,12,20"),
-      "no generic grey box behind light text");
-    assert.ok(!fixed.html.includes("background:rgba(255,255,255,.86)"),
-      "no generic grey box behind dark text");
-    assert.ok(fixed.html.includes("text-shadow:0 1px 2px rgba(0,0,0,.9)"),
-      "strong halo behind light text instead of a box");
+    assert.ok(fixed.html.includes("background:rgba(10,14,18,.78)"),
+      "clean near-opaque reading plate behind light text");
+    assert.ok(fixed.html.includes("background:rgba(255,255,255,.92)"),
+      "clean light plate behind dark text");
+    assert.ok(fixed.html.includes("text-shadow:none") &&
+      !fixed.html.includes("0 0 14px"),
+      "no glow halo: the user rejected glowing blurred text");
     assert.strictEqual(
       (fixed.html.match(/data-ps-text-bg/g) || []).length, 3);
     assert.ok(!PS.reviewScratchHtml(fixed.html, 2).issues
@@ -286,7 +400,7 @@ function geminiText(text) {
     assert.strictEqual(
       PS.fixScratchTextOnImageContrast(fixed.html).fixed, 0,
       "fix is idempotent");
-    console.log("✓ טקסט על תמונה: נתפס בביקורת ומקבל הילה, בלי קופסה אפורה");
+    console.log("✓ טקסט על תמונה: נתפס בביקורת ומקבל משטח קריאות נקי, בלי זוהר");
     const under = "<!DOCTYPE html><html><head><style>" +
       ".cap{position:absolute;top:300px;left:100px;width:300px;font-size:20px}" +
       ".legs{position:absolute;top:100px;left:80px;width:340px;height:420px}" +

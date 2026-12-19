@@ -158,15 +158,294 @@
     for (var i = start; i < Math.min(end, roles.length); i++)
       lines.push("- שקופית " + (i + 1) + " מתוך " + slideCount + ": " + roles[i] + ".");
     lines.push(
-      "קומפוזיציית מאמר: הראיה היא הוויזואליה. שיטה נראית כזרימה או ציר זמן, תוצאה כגרף אפקט עם מרווח סמך, השוואה כטבלה שעוצבה מחדש למספרים החשובים בלבד, מפת תחומים כמפה או מטריצה שכל תחום ומסקנתו נראים בה בבת אחת, ומגבלה כתרשים של דרך חלופית להסביר את התוצאה. לא צילום טבלה מהמאמר, לא קיר טקסט, ולא שקף שהתוכן שלו דחוס בשליש העליון והחצי התחתון ריק. השתמש במלוא גובה 720px: כותרת־טענה, ראיה ויזואלית גדולה במרכז, ושורת פרשנות אחת שמחברת למסר. מספר תמיד עם מכנה, יחידה ומרווח סמך כשדווח; אם לא דווח, אמור בהערות הדובר שלא דווח ואל תמציא. הבחן במפורש בין קשר לסיבתיות, ובין מובהקות סטטיסטית לחשיבות מעשית.",
+      "קומפוזיציית מאמר: הראיה היא הוויזואליה, בצורה שהכיוון החזותי שנבחר למצגת הזו נותן לה. שיטה, תוצאה, השוואה ומגבלה יכולות לקבל כל צורה ויזואלית שמסבירה אותן, זרימה, גרף אפקט עם מרווח סמך, טבלה שעוצבה מחדש למספרים החשובים בלבד, או צורה אחרת שהעולם של המצגת ממציא; אלה אפשרויות, לא שיוך קבוע של צורה לתפקיד. מפת תחומים מראה כל תחום ומסקנתו בבת אחת. לא צילום טבלה מהמאמר, לא קיר טקסט, ולא שקף שהתוכן שלו דחוס בשליש העליון והחצי התחתון ריק. השתמש במלוא גובה 720px: כותרת־טענה, ראיה ויזואלית גדולה במרכז, ושורת פרשנות אחת שמחברת למסר. מספר תמיד עם מכנה, יחידה ומרווח סמך כשדווח; אם לא דווח, אמור בהערות הדובר שלא דווח ואל תמציא. הבחן במפורש בין קשר לסיבתיות, ובין מובהקות סטטיסטית לחשיבות מעשית.",
+      "מקצועיות וקריאות בהצגת מאמר, מעל הכול: זו הצגה מדעית לקהל שצריך להבין ולשפוט ראיות, לא מופע. בלי זוהר בשום צורה: בלי טקסט זוהר, בלי text-shadow מטושטש, בלי קווי ניאון, בלי הילה סביב מספרים וכותרות ובלי רקע מטושטש שמתחרה בטקסט. קריאות מניגודיות חדה וקצוות חדים, טיפוגרפיה נקייה עם היררכיה ברורה, כותרת־טענה אחת, ראיה אחת גדולה, ושורת פרשנות אחת. כל מספר קריא מהשורה האחרונה, עם יחידה ומכנה. אם שקף נראה כמו כרזת משחק או לוח בקרה זוהר, הוא לא מקצועי מספיק למאמר, גם אם הוא מרשים.",
+      "גרפי ראיה בהצגת מאמר: כשהמאמר מדווח תוצאות מספריות, הראיה מוצגת בגרפים אמיתיים, לא רק במספר ענק או בתרשים דקורטיבי. במצגת של 15 שקופיות לפחות שני גרפי נתונים: התוצאה הראשונית כגרף אפקט עם מרווח סמך, ומסקנות לפי תחום כגרף השוואה, forest plot או טבלת נתונים מעוצבת. כל גרף הוא SVG עם צירים מתויגים, שנתות מספריות, יחידות, ערכים על הנקודות או העמודות, וקו אפס או קו השוואה כשיש. הנתונים מהמאמר בלבד, בדיוק כפי שדווחו, עם מכנה ומרווח סמך; מה שלא דווח לא מומצא ולא מצויר. גרף אחד ברור לשקף, בלי ציר קטוע שמגזים אפקט בלי לסמן זאת.",
       "חשיפה בהצגת מאמר: מפת התחומים ומסקנות התחומים גלויות ושלמות מפתיחת השקף. לא חושפים תחום אחרי תחום בלחיצות ולא נקודה אחרי נקודה; הקהל צריך לראות את החלוקה כולה כדי להשוות בין תחומים. הדגשה או סימון של תחום אחד בכל פעם מותרת כשהמפה כולה כבר נראית. שלב לחיצה שמור רק לרצף שמלמד: זרימת משתתפים, בניית תוצאה, או שאלה ואז תשובה.");
     return lines;
   };
 
-  /* A random creative seed per build, so even the same topic does
-     not converge on the same look twice. No seed-world list: a
-     random unrelated world (harbour, loom) fought the topic
-     instead of freeing the model. */
+  /* Creative freedom needs actual entropy, and a bare seed number
+     is not entropy: the model has no mapping from "482913" to a
+     design decision, so an identical prompt (same request, same
+     article, same style choice) converged on its modal solution
+     every time, dark teal, a huge number in a circle, title at
+     the side, footer line. That is what the user saw: a new deck
+     nearly identical to the previous one, and he asked whether
+     there is full freedom at all. There was freedom on paper and
+     none in the input. Two mechanisms make it real, neither of
+     them a ban list and neither a template:
+     1. The seed selects among directions the model itself
+        invents for this topic (see creativeDirectionLines): the
+        model silently invents four genuinely different visual
+        worlds that all fit, numbers them in the order invented,
+        and the seed picks one. No external list of worlds, no
+        prescribed palette or layout, but a different build
+        genuinely starts from a different direction instead of
+        the model's first favourite.
+     2. The studio remembers the design fingerprint of the
+        user's recent decks and shows it to the model, so "do not
+        repeat yourself" is concrete instead of a slogan. A
+        deterministic similarity audit then catches a clone that
+        slipped through and sends it back for a redesign of the
+        visual world, content preserved.
+     Repetition across decks is the sign freedom is not real;
+     these two make repetition visible and avoidable. */
+  PS.creativeDirectionIndex = function (seed, count) {
+    count = Math.max(2, parseInt(count, 10) || 4);
+    var n = Math.abs(Math.floor(Number(seed) || 0));
+    return (n % count) + 1;
+  };
+  PS.creativeDirectionLines = function (seed) {
+    var pick = PS.creativeDirectionIndex(seed, 4);
+    return [
+      "בחירת כיוון יצירתי לבנייה הזו, לפני כל קוד או מתווה:",
+      "- המצא בשקט ארבעה עולמות חזותיים שונים באמת שכולם מתאימים לנושא, לקהל ולהכוונת הסגנון שניתנה, אם ניתנה. שונים זה מזה לפחות בשלושה מאלה: מדיום וחומר, בהיר או כהה ומשפחת גוון, קומפוזיציית שער, אמצעי סיפור או מוטיב מרכזי, קול טיפוגרפי, והלוגיקה המרחבית של השקפים. ארבעה וריאציות של אותו רעיון, או אותו עולם בצבעים אחרים, לא נחשבים ארבעה כיוונים.",
+      "- מספור אותם בסדר שהמצאת אותם, 1 עד 4, בלי למיין מחדש ובלי להעדיף. הזרע היצירתי של הבנייה הזו הוא " + seed + ", והוא בוחר את כיוון מספר " + pick + " מתוך הארבעה. בנה את המצגת כולה מהכיוון שנבחר והתחייב אליו: אל תמזג אותו עם האחרים, ואל תחזור לכיוון הראשון או המובן מאליו רק כי הוא המועדף עליך. בבנייה הבאה הזרע אחר, כיוון אחר נבחר, ואותו נושא עצמו ייראה אחרת לגמרי.",
+      "- הכיוונים כולם שלך ומהנושא: אין כאן רשימת עולמות מוכנה ואין כיוון נכון אחד. אם המשתמש נתן הכוונת סגנון או בחר סגנון מהספרייה, ארבעת הכיוונים כולם בתוך ההכוונה הזו, חומר ופלטה ממנה, והשוני ביניהם הוא בקומפוזיציה, באמצעי הסיפור, בטיפוגרפיה ובאופן שבו החומר מספר את הנושא. אם נבחרה פלטה קבועה, ארבעתם בתוכה והשוני הוא במבנה ובסיפור."
+    ];
+  };
+
+  /* ---- design fingerprint of a built deck ----
+     Compact, content-light summary of the solutions a deck used:
+     palette, light/dark, fonts, illustration style anchor, the
+     semantic class vocabulary, and cover devices. Stored on the
+     deck and read back from the recent-decks library, so the
+     next build knows concretely what was already done. */
+  function fingerprintColors(src) {
+    var freq = {};
+    function add(hex, weight) {
+      hex = String(hex || "").toLowerCase();
+      if (hex.length === 4)
+        hex = "#" + hex[1] + hex[1] + hex[2] + hex[2] + hex[3] + hex[3];
+      if (!/^#[0-9a-f]{6}$/.test(hex)) return;
+      freq[hex] = (freq[hex] || 0) + (weight || 1);
+    }
+    var m, re = /#[0-9a-f]{3}(?:[0-9a-f]{3})?\b/gi;
+    while ((m = re.exec(src)) !== null) add(m[0], 1);
+    var rgbRe = /rgba?\(\s*(\d{1,3})\s*,\s*(\d{1,3})\s*,\s*(\d{1,3})/gi;
+    while ((m = rgbRe.exec(src)) !== null) {
+      var hex = "#" + [m[1], m[2], m[3]].map(function (v) {
+        var h = Math.min(255, parseInt(v, 10)).toString(16);
+        return h.length === 1 ? "0" + h : h;
+      }).join("");
+      add(hex, 1);
+    }
+    /* colours declared as background / CSS variables are the
+       palette the eye actually sees; weight them up */
+    var bgRe = /(?:background(?:-color)?|--[\w-]*(?:bg|background|surface|ink|accent|paper|panel)[\w-]*)\s*:\s*([^;{}]+)/gi;
+    while ((m = bgRe.exec(src)) !== null) {
+      var inner = m[1].match(/#[0-9a-f]{3}(?:[0-9a-f]{3})?\b/gi) || [];
+      inner.forEach(function (h) { add(h, 4); });
+    }
+    return Object.keys(freq).sort(function (a, b) {
+      return freq[b] - freq[a];
+    }).slice(0, 8).map(function (hex) {
+      return { hex: hex, weight: freq[hex] };
+    });
+  }
+  function colorRgb(hex) {
+    return [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16),
+            parseInt(hex.slice(5, 7), 16)];
+  }
+  function colorLuminance(hex) {
+    var rgb = colorRgb(hex);
+    return (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255;
+  }
+  PS.designFingerprint = function (html, meta) {
+    meta = meta || {};
+    var src = String(html || "")
+      .replace(/data:[^\s"')]{80,}/g, "data:asset");
+    var colors = fingerprintColors(src);
+    var weighted = 0, lum = 0;
+    colors.slice(0, 5).forEach(function (c) {
+      weighted += c.weight; lum += c.weight * colorLuminance(c.hex);
+    });
+    var lightness = weighted ? lum / weighted : 0.5;
+    var fonts = [], seenFont = {};
+    var fm, fontRe = /font-family\s*:\s*([^;{}]+)/gi;
+    while ((fm = fontRe.exec(src)) !== null) {
+      String(fm[1]).split(",").forEach(function (f) {
+        f = f.replace(/["']/g, "").trim().toLowerCase();
+        if (f && !seenFont[f] && fonts.length < 6) {
+          seenFont[f] = 1; fonts.push(f);
+        }
+      });
+    }
+    var anchorMatch = src.match(/STYLE ANCHOR:\s*([^|"<]+)/i);
+    var anchor = anchorMatch ? anchorMatch[1].trim().slice(0, 220) : "";
+    var generic = { slide: 1, step: 1, visible: 1, notes: 1, active: 1,
+      current: 1, reveal: 1, fragment: 1, label: 1, title: 1,
+      heading: 1, content: 1, container: 1, wrapper: 1, inner: 1,
+      "ps-illustration-missing": 1 };
+    var classFreq = {}, cm, classRe = /class\s*=\s*(["'])([^"']+)\1/gi;
+    while ((cm = classRe.exec(src)) !== null) {
+      cm[2].split(/\s+/).forEach(function (c) {
+        c = c.toLowerCase();
+        if (c && !generic[c]) classFreq[c] = (classFreq[c] || 0) + 1;
+      });
+    }
+    var classes = Object.keys(classFreq).sort(function (a, b) {
+      return classFreq[b] - classFreq[a];
+    }).slice(0, 28);
+    /* cover devices: what the first slide does */
+    var starts = PS.topLevelSlideStarts ? PS.topLevelSlideStarts(src) : [];
+    var cover = starts.length
+      ? src.slice(starts[0].at,
+          starts.length > 1 ? starts[1].at : src.length)
+      : src.slice(0, 6000);
+    /* devices are usually declared in the stylesheet and only
+       used on the cover, so signal detection reads both */
+    var styleText = (src.match(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi) ||
+      []).join("\n");
+    var coverDevices = cover + "\n" + styleText;
+    var maxFont = 0, sm, sizeRe = /font-size\s*:\s*(\d+(?:\.\d+)?)px/gi;
+    while ((sm = sizeRe.exec(coverDevices)) !== null)
+      maxFont = Math.max(maxFont, parseFloat(sm[1]));
+    var coverSignals = [];
+    if (maxFont >= 90) coverSignals.push("giant-type");
+    if (/border-radius\s*:\s*50%/i.test(coverDevices) ||
+        /<circle\b/i.test(cover)) coverSignals.push("circle-device");
+    if (/<img\b/i.test(cover)) coverSignals.push("cover-image");
+    if (/<svg\b/i.test(cover)) coverSignals.push("cover-svg");
+    if (/folio|footer|page-num|slide-num|progress/i.test(coverDevices) ||
+        /\b0?1\s*\/\s*\d+/.test(cover)) coverSignals.push("folio-footer");
+    if (/text-align\s*:\s*center/i.test(coverDevices))
+      coverSignals.push("centred-cover");
+    var titleMatch = src.match(/<title[^>]*>([\s\S]*?)<\/title\s*>/i);
+    return {
+      title: meta.title || (titleMatch
+        ? titleMatch[1].replace(/<[^>]+>/g, "").trim().slice(0, 80) : ""),
+      colors: colors,
+      lightness: Math.round(lightness * 100) / 100,
+      dark: lightness < 0.42,
+      fonts: fonts,
+      anchor: anchor,
+      classes: classes,
+      coverSignals: coverSignals,
+      maxCoverFont: Math.round(maxFont)
+    };
+  };
+  function tokenSet(text) {
+    var out = {};
+    String(text || "").toLowerCase().split(/[^a-z0-9]+/).forEach(
+      function (w) { if (w.length > 2) out[w] = 1; });
+    return out;
+  }
+  function jaccard(a, b) {
+    var keysA = Object.keys(a), keysB = Object.keys(b);
+    if (!keysA.length || !keysB.length) return 0;
+    var inter = keysA.filter(function (k) { return b[k]; }).length;
+    return inter / (keysA.length + keysB.length - inter);
+  }
+  PS.designSimilarity = function (a, b) {
+    if (!a || !b) return { score: 0, reasons: [] };
+    function paletteScore(x, y) {
+      if (!x.length || !y.length) return 0;
+      var total = 0, weight = 0;
+      x.slice(0, 6).forEach(function (c) {
+        var rgb = colorRgb(c.hex), best = 999;
+        y.slice(0, 6).forEach(function (d) {
+          var other = colorRgb(d.hex);
+          var dist = Math.sqrt(Math.pow(rgb[0] - other[0], 2) +
+            Math.pow(rgb[1] - other[1], 2) +
+            Math.pow(rgb[2] - other[2], 2));
+          if (dist < best) best = dist;
+        });
+        total += c.weight * Math.max(0, 1 - best / 190);
+        weight += c.weight;
+      });
+      return weight ? total / weight : 0;
+    }
+    var palette = (paletteScore(a.colors || [], b.colors || []) +
+      paletteScore(b.colors || [], a.colors || [])) / 2;
+    var anchor = jaccard(tokenSet(a.anchor), tokenSet(b.anchor));
+    var classSetA = {}, classSetB = {};
+    (a.classes || []).forEach(function (c) { classSetA[c] = 1; });
+    (b.classes || []).forEach(function (c) { classSetB[c] = 1; });
+    var classes = jaccard(classSetA, classSetB);
+    var coverA = {}, coverB = {};
+    (a.coverSignals || []).forEach(function (c) { coverA[c] = 1; });
+    (b.coverSignals || []).forEach(function (c) { coverB[c] = 1; });
+    var cover = jaccard(coverA, coverB);
+    var fontA = {}, fontB = {};
+    (a.fonts || []).forEach(function (c) { fontA[c] = 1; });
+    (b.fonts || []).forEach(function (c) { fontB[c] = 1; });
+    var fonts = jaccard(fontA, fontB);
+    var score = 0.36 * palette + 0.18 * anchor + 0.18 * classes +
+      0.16 * cover + 0.12 * fonts;
+    var reasons = [];
+    if (palette > 0.72) reasons.push("אותה פלטה כמעט");
+    if (anchor > 0.5) reasons.push("אותו עוגן סגנון איור");
+    if (classes > 0.35) reasons.push("אותו אוצר מבנה וקומפוזיציה");
+    if (cover > 0.5) reasons.push("אותם אמצעי שער");
+    if (fonts > 0.5) reasons.push("אותה טיפוגרפיה");
+    return { score: Math.round(score * 100) / 100, palette: palette,
+      anchor: anchor, classes: classes, cover: cover, fonts: fonts,
+      reasons: reasons };
+  };
+  PS.previousDesignLines = function (previous) {
+    var list = (previous || []).filter(Boolean).slice(0, 4);
+    if (!list.length) return [];
+    var lines = [
+      "זיכרון עיצובי, מה שכבר נעשה במצגות האחרונות של המשתמש. המצגת הזו נבנית עכשיו ואמורה להיראות כמו יצירה חדשה, לא כמו גרסה נוספת של אחת מהן. זה לא איסור על כלי כלשהו: כל כלי לגיטימי כשהוא נולד מהנושא הזה, אבל שילוב הפתרונות של מצגת קודמת, אותה פלטה עם אותה קומפוזיציית שער ואותו אמצעי סיפור, הוא חזרה ולא חופש. אם הכיוון שנבחר נוחת קרוב לאחת מהן, זה סימן שהוא לא הומצא מחדש:"
+    ];
+    list.forEach(function (fp, i) {
+      var bits = [];
+      if (fp.title) bits.push("\"" + fp.title + "\"");
+      bits.push(fp.dark ? "עולם כהה" : "עולם בהיר");
+      if (fp.colors && fp.colors.length)
+        bits.push("פלטה " + fp.colors.slice(0, 5).map(function (c) {
+          return c.hex; }).join(" "));
+      if (fp.anchor) bits.push("עוגן איור: " + fp.anchor);
+      if (fp.fonts && fp.fonts.length)
+        bits.push("גופנים: " + fp.fonts.slice(0, 3).join(", "));
+      if (fp.coverSignals && fp.coverSignals.length)
+        bits.push("שער: " + fp.coverSignals.join(", "));
+      if (fp.classes && fp.classes.length)
+        bits.push("מבנה: " + fp.classes.slice(0, 10).join(", "));
+      lines.push("- מצגת קודמת " + (i + 1) + ": " + bits.join("; ") + ".");
+    });
+    lines.push("המצא את העולם של המצגת הזו כך שמי שראה את הקודמות יראה מיד שזו יצירה אחרת: חומר או מדיום אחר, או בהיר מול כהה, או משפחת גוון אחרת, או קומפוזיציית שער ואמצעי סיפור אחרים, לפי מה שהנושא וההכוונה מאפשרים. שינוי גוון בלבד על אותו מבנה הוא לא מצגת חדשה.");
+    return lines;
+  };
+  /* Read the fingerprints of the most recent HTML decks from the
+     library. Bounded and failure-proof: design memory must never
+     block or break a build. */
+  PS.recentDesignFingerprints = function (limit) {
+    limit = Math.max(1, Math.min(6, parseInt(limit, 10) || 4));
+    if (!PS.listRecentDecks || !PS.loadDeckById)
+      return Promise.resolve([]);
+    var work = PS.listRecentDecks().then(function (list) {
+      return Promise.all((list || []).slice(0, limit + 2).map(function (r) {
+        return PS.loadDeckById(r.id).then(function (deck) {
+          if (!deck) return null;
+          if (deck.designFingerprint) return deck.designFingerprint;
+          if (deck.html)
+            return PS.designFingerprint(deck.html, { title: deck.title });
+          if (deck.styleBrief && deck.styleBrief.palette) {
+            var pal = deck.styleBrief.palette;
+            var colors = [pal.background, pal.surface, pal.ink,
+              pal.accent, pal.accent2].filter(Boolean).map(
+              function (hex, i) {
+                return { hex: String(hex).toLowerCase(),
+                  weight: 6 - i };
+              });
+            return { title: deck.title || "", colors: colors,
+              lightness: 0.5, dark: false, fonts: [],
+              anchor: deck.styleBrief.illustrationStyle || "",
+              classes: [], coverSignals: [], maxCoverFont: 0 };
+          }
+          return null;
+        }).catch(function () { return null; });
+      }));
+    }).then(function (fps) {
+      return fps.filter(Boolean).slice(0, limit);
+    }).catch(function () { return []; });
+    return Promise.race([work, new Promise(function (resolve) {
+      setTimeout(function () { resolve([]); }, 2500);
+    })]);
+  };
 
 
   /* Every slide opens complete. User feedback, twice: an article
@@ -306,13 +585,14 @@
         : (PS.reliabilityPromptLines
             ? PS.reliabilityPromptLines([], opts.sourceScope).join("\n") : "")),
       "אחרי המקורות, שוב: בדיוק " + slideCount + " שקופיות section.slide ברמה העליונה, אחים זה לצד זה, לא מקוננים בתוך שקף אחר ולא בתוך template. ספור אותן אחת אחת לפני ההחזרה.",
-      "זרע יצירתי לבנייה הזו: " + seed + ". הוא רק תזכורת שהמצגת הזו נבנית עכשיו, לנושא הזה, ולא אמורה להיראות כמו מצגת קודמת. העולם החזותי נובע מהנושא ומהקהל, לא מרשימה מוכנה.",
+      PS.creativeDirectionLines(seed).join("\n"),
+      PS.previousDesignLines(opts.previousDesigns).join("\n"),
       "",
       "חופש וכיוון איכות:",
       "- יש לך חופש מלא בעיצוב, במבנה, בחומר ובטיפוגרפיה. אין כאן רשימת איסורי עיצוב, וכל כלי, רקע מאחורי מילים, פאנל, גרדיאנט, אותיות ענק, תווית בצורת צ׳יפ, לגיטימי כשהוא נולד מהמצגת הזו ומעוצב מהפלטה והחומר שלה. הכיוון היחיד הוא איכות: מצגת שנראית כאילו מעצב תוכן ברמה הגבוהה ביותר בנה אותה לנושא הזה בדיוק. חזרה של אותו פתרון בכל מצגת, בלי קשר לנושא, היא הסימן שהחופש לא נוצל.",
-      "- הרף: כל מצגת ברמה של מצגת הרכב שהמשתמש אישר כמצוינת, בכל סגנון וחומר. מה שהיה בה: סצנה קולנועית אחת שמתפתחת, מנגנון שנבנה חלק אחרי חלק עם תוויות על החלקים, מספר אחד ענק שממחיש, חשיפה ותנועה מסונכרנות, וסיום שחוזר לרגע הפתיחה וסוגר אותו. אותה רמה, מותאמת לנושא ולחומר של המצגת הזו, בלי כאב ראש: מה שהתבקש קורה, ושום דבר אחר לא משתנה.",
-      "- סיפור אחד לאורך המצגת: פתיחה שמציבה שאלה או מתח, התפתחות שכל שקף מקדם, וסיום שחוזר לפתיחה וסוגר אותה. כותרת שקף היא טענה, שאלה או רגע בסיפור, והקהל יודע בכל רגע איפה הוא ולמה השקף הבא מגיע.",
-      "- הקומפוזיציה משתנה עם התוכן: שקף יכול להיות פוסטר, חתך, מפה, ציר זמן, במה, דף מחברת, לוח בקרה, השוואה, מספר ענק או סצנה מלאה, לפי מה שהרעיון של אותו שקף מבקש. גיוון שנובע מהתוכן, לא גיוון לשמו, ומבנה שחוזר כשהוא באמת משרת את הסיפור הוא בחירה לגיטימית.",
+      "- הרף הוא רמת הגימור של מצגת הרכב שהמשתמש אישר כמצוינת, בכל סגנון וחומר: ויזואליה שמסבירה בעצמה, שפה אחת עקבית, תנועה וחשיפה מסונכרנות, וכל שקף מרגיש מעוצב ולא ממולא. האמצעים שלה אינם מתכון: לא צריך לשחזר את הסצנה, את המספר הענק או את מבנה הסיום שלה. אותה רמה, באמצעים שהנושא והחומר של המצגת הזו מבקשים, בלי כאב ראש: מה שהתבקש קורה, ושום דבר אחר לא משתנה.",
+      "- סיפור אחד לאורך המצגת, בצורה שהכיוון שנבחר מבקש: פתיחה שמציבה את השאלה או הרגע, התפתחות שכל שקף מקדם, וסיום שנותן לקהל את המסר או ההחלטה. כותרת שקף היא טענה, שאלה או רגע בסיפור, והקהל יודע בכל רגע איפה הוא ולמה השקף הבא מגיע.",
+      "- הקומפוזיציה משתנה עם התוכן ועם הכיוון שנבחר: כל שקף מקבל את המבנה שהרעיון שלו מבקש, בתוך הלוגיקה המרחבית של העולם שהומצא למצגת הזו. גיוון שנובע מהתוכן, לא גיוון לשמו, ומבנה שחוזר כשהוא באמת משרת את הסיפור הוא בחירה לגיטימית.",
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. תמונה יפה ליד טקסט היא הזדמנות שהוחמצה כשהוויזואליה יכולה הייתה ללמד.",
       VISUAL_LANGUAGE_LINES.join("\n"),
       LABEL_AND_TERMINOLOGY_LINES.join("\n"),
@@ -324,9 +604,10 @@
       "- רקע השקופית עצמו (ה־section.slide) הוא הבסיס. שכבות מעליו עובדות כשהן נראות ומוצדקות; שכבה מוסתרת מתחת לאחרת, או רקע כפול שאיש לא רואה, רק מבלבלים עריכה ומסתירים רכיבים מהמשתמש.",
       LAYERED_SCENE_LINES.join("\n"),
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
-      "- קריאות היא חלק מהעיצוב: טקסט נקרא בקלות מהשורה האחרונה בחדר, בין אם הוא יושב על אזור שקט של השקף, על רקע או פאנל שעוצבו מהפלטה והחומר של המצגת הזו, או בדיו בניגודיות גבוהה עם צל חזק מעל תמונה. רקע מאחורי מילים שמתאים למצגת הספציפית הוא בחירה טובה; שורת הסבר לבנה שנעלמת על גג רכב כחול בהיר היא כשל קריאות, לא בחירת סגנון.",
+      "- קריאות היא חלק מהעיצוב: טקסט נקרא בקלות מהשורה האחרונה בחדר, על אזור שקט של השקף או על משטח נקי שעוצב מהפלטה והחומר של המצגת הזו, בקצוות חדים ובניגודיות גבוהה. בלי זוהר: בלי text-shadow מטושטש, בלי הילה סביב אותיות ומספרים, בלי קווי ניאון ובלי drop-shadow מטושטש על טקסט. המשתמש אמר במפורש שהוא לא אוהב זוהר ושאי אפשר להבין ככה. רקע מאחורי מילים שמתאים למצגת הספציפית הוא בחירה טובה; שורת הסבר לבנה שנעלמת על גג רכב כחול בהיר היא כשל קריאות, לא בחירת סגנון.",
+      "- בקשה מפורשת של המשתמש היא חובה, לא המלצה: אם ביקש גרפים, יש במצגת גרפי נתונים אמיתיים עם צירים, שנתות וערכים מהתוכן. אם ביקש טבלה, ציר זמן, השוואה, דוגמה, סרטון או כל אלמנט נקוב אחר, הוא מופיע במצגת בצורה בולטת וברורה. לפני החזרה עבור על בקשת המשתמש מילה מילה וסמן לעצמך שכל דבר שביקש במפורש קיים; בקשה מפורשת שלא התקיימה היא כשל, גם אם המצגת יפה.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
-      (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
+      (PS.styleGuidePrompt ? PS.styleGuidePrompt({ scratch: true }) : ""),
       "",
       "חוזה טכני מחייב, כדי שהמערכת תוכל להציג, לשמור ולייצא את הקובץ:",
       "- מסמך HTML שלם אחד: <!DOCTYPE html> ועד </html>, כל ה־CSS בתוך <style> וכל ה־JS בתוך <script> אחד בסוף ה־body. בלי קבצים חיצוניים, בלי גופנים חיצוניים: רק גופני מערכת, כדי שהקובץ ירוץ בלי אינטרנט בכל מחשב.",
@@ -341,7 +622,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא עוגן מקור בהערות הדובר בלבד עם data-source-ref תקף בתוך aside.notes, על השקף הנראה אין מקור, מדד אמינות, [S1] או תג ללא עוגן, אין טענה מספרית או רפואית בלי עוגן בהערות ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, בהצגת מאמר המסקנות לפי תחום או לפי חלוקת המאמר עצמו הן הבלוק המרכזי עם מפה, פירוט לכל תחום וסינתזה ולא רק שורת סיום, כל שקף נפתח שלם, שקף פתיחה תמיד שלם, ורצף מדורג קיים רק למנגנון או מבנה עם תוויות ולא לרשימות או למסקנות תחומים, לכל היותר חשיפה קטנה אחת בסוף, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא עוגן מקור בהערות הדובר בלבד עם data-source-ref תקף בתוך aside.notes, על השקף הנראה אין מקור, מדד אמינות, [S1] או תג ללא עוגן, אין טענה מספרית או רפואית בלי עוגן בהערות ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, בהצגת מאמר המסקנות לפי תחום או לפי חלוקת המאמר עצמו הן הבלוק המרכזי עם מפה, פירוט לכל תחום וסינתזה ולא רק שורת סיום, כל שקף נפתח שלם, שקף פתיחה תמיד שלם, ורצף מדורג קיים רק למנגנון או מבנה עם תוויות ולא לרשימות או למסקנות תחומים, לכל היותר חשיפה קטנה אחת בסוף, אין זוהר או טקסט מטושטש בשום שקף, כל בקשה מפורשת של המשתמש, גרפים למשל, קיימת במצגת כגרף נתונים אמיתי עם צירים וערכים, המצגת לא דומה למצגות הקודמות שבזיכרון העיצובי, והיא לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -907,16 +1188,16 @@
       .forEach(function (risk) {
         var tag = out.slice(risk.start, risk.start + risk.openTag.length);
         if (tag !== risk.openTag) return;
-        /* Halo only, never a grey box: generic translucent
-           panels behind text repeated in every deck and the
-           user rejected them. A strong multi-layer shadow
-           keeps words readable over a picture without a box. */
-        var extra = "text-shadow:" +
-          (risk.lightText
-            ? "0 1px 2px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.85)," +
-              "0 0 14px rgba(0,0,0,.7),0 2px 18px rgba(0,0,0,.6)"
-            : "0 1px 2px rgba(255,255,255,.95),0 0 6px rgba(255,255,255,.9)," +
-              "0 0 14px rgba(255,255,255,.8),0 2px 18px rgba(255,255,255,.7)");
+        /* A clean, near-opaque reading plate, never a glow.
+           The multi-layer halo this replaced read as glowing
+           blurred text, and the user rejected it outright:
+           "לא אוהב זוהר, אי אפשר להבין". A designed panel from
+           the deck palette is the model's job in the prompt;
+           this deterministic fallback is a plain professional
+           plate with sharp edges, no blur, no halo. */
+        var extra = "background:" +
+          (risk.lightText ? "rgba(10,14,18,.78)" : "rgba(255,255,255,.92)") +
+          ";padding:6px 12px;border-radius:10px;text-shadow:none";
         var fixedTag;
         var styleM = tag.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
         if (styleM) {
@@ -1111,6 +1392,93 @@
      count, readability (tiny text, low contrast pairs), overlap
      risk (many absolutely positioned blocks, overlong slides),
      labels, missing notes/headings, external leftovers. */
+  /* Glow removal. The user, on a journal-club deck whose title
+     and numbers glowed cyan: "לא אוהב זוהר, אי אפשר להבין.
+     רוצה מקצועי הרבה יותר". Glowing text is not a style choice
+     to preserve, it is unreadable. Strip text-shadow glow and
+     blurred drop-shadows deterministically; a subtle offset
+     box-shadow for depth is not glow and stays. */
+  PS.stripScratchGlow = function (html) {
+    var src = String(html || ""), stripped = 0;
+    var out = src.replace(/text-shadow\s*:\s*([^;{}]+)(;|(?=\}))/gi,
+      function (m, value, end) {
+        if (/^\s*none\s*$/i.test(value)) return m;
+        var blurs = (value.match(/-?[\d.]+px/g) || []).map(parseFloat);
+        var layers = (value.match(/rgba?\(|#[0-9a-f]{3,8}\b/gi) || []).length;
+        var maxBlur = blurs.length ? Math.max.apply(null, blurs) : 0;
+        if (layers >= 2 || maxBlur >= 6) {
+          stripped++;
+          return "text-shadow:none" + (end === ";" ? ";" : "");
+        }
+        return m;
+      });
+    out = out.replace(/filter\s*:\s*([^;{}]+)(;|(?=\}))/gi,
+      function (m, value, end) {
+        if (!/drop-shadow\(/i.test(value)) return m;
+        var blurs = (value.match(/-?[\d.]+px/g) || []).map(parseFloat);
+        if (blurs.length && Math.max.apply(null, blurs) >= 6) {
+          stripped++;
+          var cleaned = value.replace(/drop-shadow\([^)]*\)/gi, "").trim();
+          return cleaned
+            ? "filter:" + cleaned + (end === ";" ? ";" : "")
+            : (end === ";" ? "" : "");
+        }
+        return m;
+      });
+    return { html: out, stripped: stripped };
+  };
+  PS.findScratchGlow = function (html) {
+    var src = String(html || ""), hits = [];
+    var m, re = /text-shadow\s*:\s*([^;{}]+)/gi;
+    while ((m = re.exec(src)) !== null) {
+      if (/^\s*none\s*$/i.test(m[1])) continue;
+      var blurs = (m[1].match(/-?[\d.]+px/g) || []).map(parseFloat);
+      var layers = (m[1].match(/rgba?\(|#[0-9a-f]{3,8}\b/gi) || []).length;
+      if (layers >= 2 || (blurs.length &&
+          Math.max.apply(null, blurs) >= 6))
+        hits.push(m[0].slice(0, 80));
+    }
+    var dropRe = /drop-shadow\([^)]*?(\d+(?:\.\d+)?)px[^)]*\)/gi;
+    while ((m = dropRe.exec(src)) !== null)
+      if (parseFloat(m[1]) >= 6) hits.push(m[0].slice(0, 80));
+    if (/\b(glow|neon|glowing)\b/i.test(src.replace(/data:[^\s"')]{80,}/g, "")))
+      hits.push("glow/neon class or naming");
+    return hits;
+  };
+
+  /* A real data chart, not a decorative diagram: an SVG/canvas
+     carrying plotted marks (bars, points, a line) together with
+     numeric tick/value labels, or anything explicitly marked as
+     a chart. The user asked for graphs and got none; an explicit
+     request must exist in the deck, so this is audited. */
+  PS.countScratchCharts = function (html) {
+    var src = String(html || "");
+    var charts = 0;
+    var marked = src.match(/data-chart\b|class\s*=\s*(["'])[^"']*\b(chart|graph|plot|forest-plot|bar-chart|line-chart)\b[^"']*\1/gi);
+    if (marked) charts += marked.length;
+    var svgRe = /<svg\b[\s\S]*?<\/svg\s*>/gi, m;
+    while ((m = svgRe.exec(src)) !== null) {
+      var svg = m[0];
+      if (/data-chart|\b(chart|graph|plot)\b/i.test(
+          svg.slice(0, svg.indexOf(">") + 1))) continue;
+      var bars = (svg.match(/<rect\b/gi) || []).length;
+      var points = (svg.match(/<circle\b/gi) || []).length;
+      var lines = (svg.match(/<(polyline|path)\b/gi) || []).length;
+      var numericLabels = (svg.match(/>\s*-?\d+(?:\.\d+)?\s*(?:%|pp|OR|HR|RR)?\s*</gi) || []).length;
+      var axis = /axis|tick|baseline|gridline/i.test(svg) ||
+        (svg.match(/<line\b/gi) || []).length >= 2;
+      if (numericLabels >= 3 && axis &&
+          (bars >= 3 || points >= 3 || lines >= 1)) charts++;
+    }
+    var canvasCharts = src.match(/<canvas\b[^>]*(?:chart|graph|plot)/gi);
+    if (canvasCharts) charts += canvasCharts.length;
+    return charts;
+  };
+  PS.requestAsksForCharts = function (request) {
+    return /(גרף|גרפים|תרשים נתונים|forest\s*plot|charts?|graphs?|plot)/i
+      .test(String(request || ""));
+  };
+
   PS.reviewScratchHtml = function (html, expectedCount, reviewOpts) {
     var issues = [];
     var count = PS.countScratchSlides(html);
@@ -1459,6 +1827,86 @@
         reviewOpts && reviewOpts.sourceScope);
       audit.issues.forEach(function (issue) { issues.push(issue); });
     }
+    /* Clone audit: repetition across decks is the sign freedom
+       is not real. Compare this deck's fingerprint with the
+       user's recent decks; a near-clone goes back for a redesign
+       of the visual world, content preserved. When the user
+       directed the style (guidance, library style, fixed
+       palette) palette and material similarity is expected, so
+       the bar is higher and structure must match too. */
+    (function () {
+      var previous = (reviewOpts && reviewOpts.previousDesigns) || [];
+      if (!previous.length || !PS.designFingerprint) return;
+      var mine = PS.designFingerprint(html);
+      var worst = null;
+      previous.forEach(function (fp) {
+        var sim = PS.designSimilarity(mine, fp);
+        if (!worst || sim.score > worst.sim.score)
+          worst = { fp: fp, sim: sim };
+      });
+      if (!worst) return;
+      var relaxed = !!(reviewOpts && reviewOpts.similarityRelaxed);
+      var threshold = relaxed ? 0.72 : 0.62;
+      if (worst.sim.score >= threshold && worst.sim.palette > 0.55 &&
+          (!relaxed || worst.sim.classes > 0.3 || worst.sim.cover > 0.5))
+        issues.push({ code: "too-similar-previous",
+          msg: "המצגת דומה מדי למצגת קודמת" +
+            (worst.fp.title ? " (\"" + worst.fp.title + "\")" : "") +
+            ": " + (worst.sim.reasons.join(", ") ||
+              "אותו שילוב פתרונות") +
+            ". זו חזרה, לא חופש. עצב מחדש את העולם החזותי של " +
+            "המצגת הזו, פלטה ובהיר/כהה, קומפוזיציית שער, אמצעי " +
+            "סיפור וטיפוגרפיה, כך שזו תיראה יצירה אחרת לגמרי, " +
+            "בלי לשנות תוכן, מספר שקופיות, מסקנות או עוגני מקור. " +
+            "שינוי גוון בלבד על אותו מבנה לא מספיק" });
+    })();
+    /* Glow: unreadable, and the user rejected it outright. */
+    (function () {
+      var glow = PS.findScratchGlow ? PS.findScratchGlow(html) : [];
+      if (glow.length)
+        issues.push({ code: "glow-text",
+          msg: "יש זוהר במצגת (" + glow[0] + "): טקסט או קווים " +
+            "זוהרים ומטושטשים לא נקראים ולא מקצועיים. הסר כל " +
+            "text-shadow זוהר, drop-shadow מטושטש ואפקט ניאון, " +
+            "והשג קריאות מניגודיות חדה, אזור שקט או משטח נקי " +
+            "מהפלטה, עם קצוות חדים" });
+    })();
+    /* Explicit requests must exist. The user asked for graphs
+       and got none. A chart means plotted data with axes and
+       numeric labels, not a decorative diagram. An article deck
+       whose source carries numeric results needs the evidence
+       plotted too, with the article's own numbers only. */
+    (function () {
+      var charts = PS.countScratchCharts ? PS.countScratchCharts(html) : 0;
+      var requestText = String((reviewOpts && reviewOpts.request) || "");
+      if (PS.requestAsksForCharts && PS.requestAsksForCharts(requestText) &&
+          charts === 0)
+        issues.push({ code: "missing-requested-charts",
+          msg: "המשתמש ביקש במפורש גרפים, ואין במצגת אף גרף נתונים " +
+            "אמיתי. בקשה מפורשת חייבת להתקיים: הוסף גרף SVG אחד " +
+            "לפחות, ובמצגת ארוכה שניים, עם צירים, שנתות מספריות, " +
+            "תוויות יחידה וערכים מהתוכן עצמו, מרווח סמך כשדווח, " +
+            "וכותרת־טענה. תרשים דקורטיבי בלי נתונים לא נחשב גרף" });
+      else if (PS.isArticlePresentation(reviewOpts || {}) && charts === 0) {
+        var sourceText = ((reviewOpts && reviewOpts.sources) || [])
+          .map(function (src) { return String((src && src.text) || ""); })
+          .join("\n");
+        if (/%|מרווח סמך|confidence interval|\b(OR|HR|RR)\b|גודל אפקט/i
+            .test(sourceText))
+          issues.push({ code: "article-no-chart",
+            msg: "המאמר נושא תוצאות מספריות, אבל אין במצגת גרף " +
+              "נתונים אחד. הצגת מאמר מקצועית מראה את הראיה: גרף " +
+              "אפקט או תוצאה ראשונית עם צירים, שנתות, מכנה ומרווח " +
+              "סמך כשדווח, וגרף או טבלת נתונים למסקנות לפי תחום, " +
+              "מהמספרים של המאמר בלבד, בלי להמציא נתונים" });
+      }
+      if (/(טבלה|טבלאות|table)/i.test(requestText) &&
+          !/<table\b/i.test(html))
+        issues.push({ code: "missing-requested-table",
+          msg: "המשתמש ביקש במפורש טבלה, ואין במצגת טבלה. בקשה " +
+            "מפורשת חייבת להתקיים: הוסף טבלה מעוצבת מחדש למספרים " +
+            "החשובים, עם כותרות שורה ועמודה קריאות" });
+    })();
     if (/<script[^>]*\ssrc\s*=|<iframe|javascript:/i.test(html))
       issues.push({ code: "external", msg: "נשארו משאבים חיצוניים או קישורים מסוכנים" });
     var placeholders = (String(html).match(/data-illustration/gi) || []).length;
@@ -4309,6 +4757,12 @@
     deck.requestedSlideCount = meta.slideCount || infos.length;
     deck.reviewSummary = meta.reviewSummary || "";
     deck.visualSummary = meta.visualSummary || "";
+    deck.creativeSeed = typeof meta.creativeSeed === "number"
+      ? meta.creativeSeed : null;
+    /* design memory for the next build: what this deck's
+       solutions were, so the next one is a new work */
+    deck.designFingerprint = PS.designFingerprint
+      ? PS.designFingerprint(html, { title: deck.title }) : null;
     deck.slides = infos.map(function (info) {
       var s = PS.newSlide("html");
       s.notes = info.notes || "";
@@ -4642,6 +5096,9 @@
      from PS at call time so tests can mock fetch/companion. */
   PS.buildScratchDeck = function (opts) {
     opts = opts || {};
+    if (typeof opts.seed !== "number")
+      opts = Object.assign({}, opts,
+        { seed: Math.floor(Math.random() * 1000000) });
     var request = String(opts.request || "").trim();
     var slideCount = PS.resolveSlideCount(request, opts.slideCount);
     var onStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
@@ -4830,7 +5287,7 @@
           "1280×720, עם כותרת, ויזואליה שמסבירה (SVG עם תוויות בעברית " +
           "על החלקים), תוכן גלוי מהפתיחה ושלבי step רק כשהסדר מלמד, " +
           "והערות דובר ב־<aside class=\"notes\">.",
-        "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
+        "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. בלי זוהר, בלי text-shadow מטושטש או ניאון. אם המשתמש ביקש גרפים במפורש או שהמאמר מספרי, שקפי התוצאות והמסקנות כוללים גרף נתונים אמיתי עם צירים, שנתות וערכים מהמקור. " +
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
           "קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
         VISUAL_LANGUAGE_LINES.join("\n"),
@@ -4895,15 +5352,26 @@
       /* Text over an image with no backdrop is fixed
          deterministically (translucent background behind the
          text), not left to a model rewrite that may keep it. */
+      var glowStrip = PS.stripScratchGlow
+        ? PS.stripScratchGlow(html) : { html: html, stripped: 0 };
+      html = glowStrip.html;
       var backdrop = PS.fixScratchTextOnImageContrast(html);
+      var glowNote = glowStrip.stripped
+        ? " הוסר זוהר מטושטש מ־" + glowStrip.stripped + " מקומות."
+        : "";
       var backdropNote = backdrop.fixed
-        ? " נוספה הילת קריאות ל־" + backdrop.fixed +
+        ? " נוסף משטח קריאות נקי ל־" + backdrop.fixed +
           " טקסטים שישבו על תמונה בלי הגנת קריאות."
         : "";
+      backdropNote += glowNote;
       html = backdrop.html;
-      var review = PS.reviewScratchHtml(html, slideCount,
-        { sources: opts.sources, sourceScope: opts.sourceScope,
-          request: request });
+      var reviewOpts = { sources: opts.sources,
+        sourceScope: opts.sourceScope, request: request,
+        previousDesigns: opts.previousDesigns || [],
+        similarityRelaxed: !!(opts.libraryStyleId ||
+          String(opts.styleGuidance || "").trim() ||
+          opts.styleMode === "fixed") };
+      var review = PS.reviewScratchHtml(html, slideCount, reviewOpts);
       if (!review.issues.length) {
         return Promise.resolve({ html: html,
           summary: "ביקורת עצמית: לא נמצאו ליקויים, " + slideCount +
@@ -4915,6 +5383,9 @@
         issueText,
         "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, קריאות בקלות על מה שמאחורי הטקסט, רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו,",
         "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור תקף בהערות הדובר בלבד או מושמטת או מסומנת בהערות כלא מאומתת, כל מקור או מדד אמינות על השקף הנראה עובר להערות, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. בהצגת מאמר החזר את המסקנות לפי תחום או לפי חלוקת המאמר עצמו לבלוק המרכזי, מפה ופירוט לכל תחום וסינתזה, ומחק שלבי חשיפה שאינם מנגנון או מבנה עם תוויות כך שכל שקף נפתח שלם, שקף פתיחה תמיד שלם, ולכל היותר חשיפה קטנה אחת בסוף, תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
+        PS.previousDesignLines
+          ? PS.previousDesignLines(opts.previousDesigns).join("\n") : "",
+        "בלי זוהר בתיקון: בלי text-shadow מטושטש, הילה או ניאון. אם המשתמש ביקש גרפים במפורש או שהמאמר מספרי, גרף נתונים אמיתי עם צירים, שנתות וערכים מהתוכן חייב להופיע. אם הליקוי הוא דמיון למצגת קודמת, עצב מחדש את העולם החזותי כולו, לא רק גוון.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")
@@ -4928,16 +5399,14 @@
              image; the deterministic backdrop pass runs again */
           var refixed = PS.fixScratchTextOnImageContrast(fixed);
           fixed = refixed.html;
-          var after = PS.reviewScratchHtml(fixed, slideCount,
-          { sources: opts.sources, sourceScope: opts.sourceScope,
-          request: request });
+          var after = PS.reviewScratchHtml(fixed, slideCount, reviewOpts);
           return { html: fixed, summary: "ביקורת עצמית מצאה ותיקנה: " +
             review.issues.map(function (i) { return i.msg; }).join("; ") +
             (after.issues.length
               ? ". נשארו: " + after.issues.map(function (i) { return i.msg; }).join("; ")
               : ". אחרי התיקון לא נשארו ליקויים.") + backdropNote +
             (refixed.fixed
-              ? " נוספה הילת קריאות ל־" + refixed.fixed +
+              ? " נוסף משטח קריאות נקי ל־" + refixed.fixed +
                 " טקסטים על תמונה גם אחרי תיקון המודל."
               : "") };
         })
@@ -4955,7 +5424,8 @@
         themeKey: opts.themeKey, seed: opts.seed,
         sources: opts.sources, sourceScope: opts.sourceScope,
         styleGuidance: opts.styleGuidance,
-        libraryStyleId: opts.libraryStyleId
+        libraryStyleId: opts.libraryStyleId,
+        previousDesigns: opts.previousDesigns
       });
       return generate(prompt, plannerLabel === "Codex מקומי"
         ? "Codex מקומי בונה את המצגת מאפס מהמנוי: עיצוב, פריסה ואנימציות בלי תבניות…"
@@ -5007,6 +5477,7 @@
           var finalHtml = PS.finalizeScratchHtml(withMedia);
           var deck = PS.scratchDeckFromHtml(finalHtml, {
             planner: plannerLabel, slideCount: slideCount,
+            creativeSeed: opts.seed,
             themeKey: opts.themeKey, reviewSummary: reviewed.summary,
             visualSummary: filled.summary });
           /* Final gate: never resolve with fewer (or more) slides
