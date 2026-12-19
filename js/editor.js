@@ -966,9 +966,12 @@
         stageFrameHtml = PS.state.deck.html;
         stageFrameMode = frameMode;
         stageFrameIndex = PS.state.slideIndex;
-        /* Belt and braces on reload (undo/redo): re-assert the
-           editor's slide once the iframe loads, so the restored
-           deck opens exactly where the user was; then swap. */
+        /* No ps-goto on load: the srcdoc already starts at the
+           editor's slide (__PS_START__), exactly like a thumbnail
+           loads at its slide. Re-sending goto re-ran the deck's
+           slide transition on the stage alone, and the geometry
+           enforcement then pinned the slide mid-transition,
+           which is how the stage diverged from the thumbnail. */
         (function (frame, old, idx) {
           var swapped = false;
           function swap() {
@@ -980,9 +983,6 @@
             if (old && old.parentNode === stage) stage.removeChild(old);
           }
           frame.onload = function () {
-            if (frame.contentWindow)
-              frame.contentWindow.postMessage(
-                { type: "ps-goto", index: idx }, "*");
             /* one frame: the restored slide has painted behind
                the old view before it becomes visible */
             requestAnimationFrame(swap);

@@ -3266,12 +3266,12 @@ function geminiText(text) {
           left: 3000, right: 4280, top: 0, bottom: 720 });
       });
       const bb = runBridge(broken, true);
-      assert.strictEqual(broken[0].style.display, "block",
+      assert.notStrictEqual(broken[0].style.display, "none",
         "editor forces first slide on screen when deck goto fails");
       assert.strictEqual(broken[0].style.position, "fixed");
       assert.strictEqual(broken[0].style.width, "1280px");
       bb.send({ type: "ps-goto", index: 2 });
-      assert.strictEqual(broken[2].style.display, "block",
+      assert.notStrictEqual(broken[2].style.display, "none",
         "clicking another thumbnail forces that slide on screen");
       assert.strictEqual(broken[0].style.display, "none");
       const thumbHtml = PS.scratchDisplayHtml(edDeck, 1, { thumb: true });
@@ -3359,6 +3359,27 @@ function geminiText(text) {
       runBridge(stageFull, true);
       assert.notStrictEqual(stageFull[0].style.position, "fixed",
         "stage slide already filling exactly is left alone");
+      /* Regression: stage content top-packed with an empty
+         bottom half while the thumbnail looked right. Pinning
+         the slide to the frame forced display:block, flattening
+         the deck's flex/grid slide layout that distributes
+         content over the full height. The thumbnail loads fresh
+         at its slide, fills exactly and is never pinned, so it
+         kept the layout. Pinning must preserve display. */
+      const flexDeck = corner();
+      flexDeck.forEach((x) => { x.style.display = "flex"; });
+      runBridge(flexDeck, true);
+      assert.strictEqual(flexDeck[0].style.position, "fixed",
+        "flex slide is still pinned to fill the frame");
+      assert.strictEqual(flexDeck[0].style.display, "flex",
+        "pinning preserves the slide flex layout, not block");
+      const gridDeck = corner();
+      gridDeck.forEach((x) => { x.style.display = "grid"; });
+      const gb = runBridge(gridDeck, true);
+      gb.send({ type: "ps-goto", index: 1 });
+      assert.ok(gridDeck[1].style.display !== "block" &&
+        gridDeck[1].style.display !== "none",
+        "goto lets deck CSS restore grid layout, never forces block");
       const thumbCorner = corner();
       runBridge(thumbCorner, true, true);
       assert.strictEqual(thumbCorner[0].style.position, "fixed",
