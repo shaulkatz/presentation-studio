@@ -580,9 +580,20 @@
     });
   };
 
+  /* Cloudflare truncates prompts at 2048 chars. Keep the head
+     (the user's exact request, which dominates) AND the tail
+     (quality/background rules) instead of slicing the tail off. */
+  PS.truncateIllustrationPrompt = function (prompt, max) {
+    var text = String(prompt || "");
+    max = max || 2048;
+    if (text.length <= max) return text;
+    var head = Math.floor(max * 0.68);
+    var tail = max - head - 5;
+    return text.slice(0, head) + "\n...\n" + text.slice(-tail);
+  };
   function cloudflarePayload(prompt, settings) {
     return {
-      prompt: String(prompt || "").slice(0, 2048),
+      prompt: PS.truncateIllustrationPrompt(prompt, 2048),
       model: settings.cloudflareModel || PS.DEFAULT_CLOUDFLARE_MODEL
     };
   }
@@ -619,7 +630,7 @@
     var options;
     if (model.indexOf("flux-2-") >= 0 && typeof FormData !== "undefined") {
       var form = new FormData();
-      form.append("prompt", withBackground(prompt, opts).slice(0, 2048));
+      form.append("prompt", PS.truncateIllustrationPrompt(withBackground(prompt, opts), 2048));
       form.append("width", "1024");
       form.append("height", "1024");
       options = {
@@ -628,7 +639,7 @@
         body: form
       };
     } else {
-      var payload = { prompt: withBackground(prompt, opts).slice(0, 2048) };
+      var payload = { prompt: PS.truncateIllustrationPrompt(withBackground(prompt, opts), 2048) };
       if (/flux-1-schnell$/.test(model)) payload.steps = 8; /* schnell max: 4 steps came out pale */
       options = {
         method: "POST",
