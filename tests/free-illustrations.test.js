@@ -97,7 +97,7 @@ async function scenario(name, fetchMock, settings) {
   let r = await scenario("Codex זמין", async (url) => {
     if (url.endsWith("/health")) return jsonResponse(200, {
       service: "presentation-studio-companion",
-      codex: { ready: true, message: "מוכן" }
+      codex: { ready: true, found: true, loggedIn: true, imageGeneration: true, message: "מוכן" }
     });
     if (url.endsWith("/illustrate")) return jsonResponse(200, {
       ok: true, provider: "codex", mime: "image/png", image: "A".repeat(2000)
@@ -120,7 +120,8 @@ async function scenario(name, fetchMock, settings) {
     assert.match(url, /^https:\/\/api\.cloudflare\.com\/client\/v4\/accounts\/a{32}\/ai\/run\/@cf\/black-forest-labs\/flux-1-schnell$/);
     assert.strictEqual(options.headers.Authorization, "Bearer test-token");
     const body = JSON.parse(options.body);
-    assert.strictEqual(body.steps, 4);
+    assert.strictEqual(body.steps, 8, "schnell at max steps, not pale 4");
+    assert.match(body.prompt, /vivid saturated/, "fallback gets the same quality bar");
     assert.match(body.prompt, /specific scene/);
     return jsonResponse(200, { result: { image: "B".repeat(2000) } });
   }, cfSettings);
@@ -133,7 +134,7 @@ async function scenario(name, fetchMock, settings) {
   r = await scenario("Codex נכשל, Cloudflare דרך השרת המקומי", async (url, options) => {
     if (url.endsWith("/health")) return jsonResponse(200, {
       service: "presentation-studio-companion",
-      codex: { ready: true, message: "מוכן" }
+      codex: { ready: true, found: true, loggedIn: true, imageGeneration: true, message: "מוכן" }
     });
     if (url.endsWith("/illustrate")) {
       codexAttempts++;
@@ -176,6 +177,51 @@ async function scenario(name, fetchMock, settings) {
   assert.strictEqual(cfAttempts, 1);
   assert.deepStrictEqual(r.icons, [1, 1]);
   assert.match(r.deck.visualSummary, /טוקן Cloudflare לא התקבל/);
+
+  // 6. Transient Codex no-image failure: Codex retries before
+  //    any free fallback, and succeeds on the second attempt.
+  let transientAttempts = 0;
+  r = await scenario("Codex נכשל זמנית, מנסה שוב ומצליח", async (url) => {
+    if (url.endsWith("/health")) return jsonResponse(200, {
+      service: "presentation-studio-companion",
+      codex: { ready: true, found: true, loggedIn: true, imageGeneration: true, message: "מוכן" }
+    });
+    if (url.endsWith("/illustrate")) {
+      transientAttempts++;
+      if (transientAttempts === 1) return jsonResponse(502, {
+        ok: false, code: "CODEX_NO_IMAGE", error: "Codex סיים בלי להחזיר קובץ תמונה."
+      });
+      return jsonResponse(200, {
+        ok: true, provider: "codex", mime: "image/png", image: "D".repeat(2000)
+      });
+    }
+    throw new Error("fallback must not be reached after Codex retry: " + url);
+  }, cfSettings);
+  assert.strictEqual(transientAttempts, 3,
+    "first layer retried once, second layer once");
+  assert.deepStrictEqual(r.images, [1, 1]);
+  assert.match(r.deck.visualSummary, /2 שכבות איור נוצרו ב־Codex/);
+  assert.ok(r.statuses.some((t) => /מנסה שוב ב־Codex לפני גיבוי/.test(t)),
+    "status shows the Codex retry before fallback");
+
+  // 7. image_generation flag off in config is NOT a pre-emptive
+  //    block: Codex still tries first (--enable per run).
+  let flagOffAttempts = 0;
+  r = await scenario("דגל image_generation כבוי, Codex עדיין מנסה", async (url) => {
+    if (url.endsWith("/health")) return jsonResponse(200, {
+      service: "presentation-studio-companion",
+      codex: { ready: true, found: true, loggedIn: true, imageGeneration: false, message: "מוכן" }
+    });
+    if (url.endsWith("/illustrate")) {
+      flagOffAttempts++;
+      return jsonResponse(200, {
+        ok: true, provider: "codex", mime: "image/png", image: "E".repeat(2000)
+      });
+    }
+    throw new Error("fallback must not pre-empt Codex: " + url);
+  }, cfSettings);
+  assert.strictEqual(flagOffAttempts, 2);
+  assert.match(r.deck.visualSummary, /2 שכבות איור נוצרו ב־Codex/);
 
   console.log("All free illustration mock tests passed.");
 })().catch((err) => {

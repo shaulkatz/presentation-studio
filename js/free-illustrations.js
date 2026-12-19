@@ -354,16 +354,52 @@
       "line or shadow box, so the subject blends into the slide " +
       "with no visible rectangle.";
   };
+  /* Same quality bar for every provider. The free fallback
+     used to get the bare brief and came out pale and washed
+     out next to Codex images; now Codex, Cloudflare and any
+     other generator all receive the same vivid, detailed,
+     high-contrast standard. */
+  PS.illustrationQualityLine = function () {
+    return "Quality: vivid saturated colours, rich fine detail, " +
+      "strong contrast and clear subject definition, professional " +
+      "presentation illustration. Never pale, washed out, faded, " +
+      "blurry or low contrast.";
+  };
   function withBackground(prompt, opts) {
-    return String(prompt || "") + "\n" +
+    /* Quality and background rules go FIRST: Cloudflare prompts
+       are truncated to 2048 chars, and appended rules were cut
+       off exactly on the long briefs that needed them, which
+       is how the free fallback returned pale images on white
+       rectangles while Codex got the full brief. */
+    return PS.illustrationQualityLine() + "\n" +
       PS.illustrationBackgroundLine(opts && opts.backgroundColor,
-        opts && opts.backgroundMode);
+        opts && opts.backgroundMode) + "\n" +
+      String(prompt || "");
   }
+  /* "#14532d" / "rgb(20,83,45)" -> [20,83,45], else null. */
+  PS.parseCssColor = function (value) {
+    var s = String(value || "").trim();
+    var hex = s.match(/^#([0-9a-f]{3}|[0-9a-f]{6})$/i);
+    if (hex) {
+      var h = hex[1];
+      if (h.length === 3) h = h[0] + h[0] + h[1] + h[1] + h[2] + h[2];
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16),
+        parseInt(h.slice(4, 6), 16)];
+    }
+    var rgb = s.match(/^rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)/i);
+    if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
+    return null;
+  };
   /* Pure pixel keying (testable without canvas): if the border is
      one near-uniform colour, flood from the edges through similar
      pixels and make them transparent, feathering the rim. Mutates
      data only when it decides to key. */
-  PS.keyOutUniformBackground = function (data, width, height) {
+  /* opts.keepRgb: the element HAD a background in this colour.
+     A generated background close to it is kept as the matching
+     background; a foreign one (the white rectangle a free
+     fallback returned over a green slide) is keyed out to
+     transparency instead of being pasted on. */
+  PS.keyOutUniformBackground = function (data, width, height, opts) {
     var total = width * height;
     if (!data || data.length < total * 4 || total < 16)
       return { changed: false, fraction: 0 };
@@ -389,12 +425,18 @@
       return Math.sqrt(dr * dr + dg * dg + db * db);
     }
     var uniform = 0;
-    border.forEach(function (i) { if (dist(i) <= 42) uniform++; });
-    if (uniform < border.length * 0.7)
+    border.forEach(function (i) { if (dist(i) <= 56) uniform++; });
+    if (uniform < border.length * 0.6)
       return { changed: false, fraction: 0 }; /* a real scene, keep it */
+    if (opts && opts.keepRgb) {
+      var kr = bg[0] - opts.keepRgb[0], kg = bg[1] - opts.keepRgb[1],
+          kb = bg[2] - opts.keepRgb[2];
+      if (Math.sqrt(kr * kr + kg * kg + kb * kb) <= 48)
+        return { changed: false, fraction: 0, matched: true };
+    }
     var seen = new Uint8Array(total), stack = [];
     border.forEach(function (i) {
-      if (!seen[i] && dist(i) <= 52) { seen[i] = 1; stack.push(i); }
+      if (!seen[i] && dist(i) <= 64) { seen[i] = 1; stack.push(i); }
     });
     var keyed = 0;
     while (stack.length) {
@@ -404,13 +446,13 @@
                 cy > 0 ? i - width : -1, cy < height - 1 ? i + width : -1];
       for (var k = 0; k < 4; k++) {
         var j = nb[k];
-        if (j >= 0 && !seen[j] && data[j * 4 + 3] >= 250 && dist(j) <= 52) {
+        if (j >= 0 && !seen[j] && data[j * 4 + 3] >= 250 && dist(j) <= 64) {
           seen[j] = 1; stack.push(j);
         }
       }
     }
     var fraction = keyed / total;
-    if (fraction < 0.02 || fraction > 0.94)
+    if (fraction < 0.02 || fraction > 0.97)
       return { changed: false, fraction: fraction };
     for (var n = 0; n < total; n++) {
       if (seen[n]) { data[n * 4 + 3] = 0; continue; }
@@ -423,7 +465,7 @@
           (cy2 > 0 && seen[n - width]) ||
           (cy2 < height - 1 && seen[n + width]);
         if (nearKeyed)
-          data[n * 4 + 3] = Math.round(255 * Math.max(0, (d - 52) / 44));
+          data[n * 4 + 3] = Math.round(255 * Math.max(0, (d - 64) / 32));
       }
     }
     return { changed: true, fraction: fraction,
@@ -434,16 +476,20 @@
      whenever canvas/Image are unavailable, e.g. tests). */
   PS.blendIllustrationBackground = function (src, opts) {
     src = String(src || "");
-    /* element had a background: keep the matching background,
-       never key it away */
-    if (opts && opts.backgroundMode === "match")
-      return Promise.resolve(src);
-    if (!/^data:image\//i.test(src) ||
+    opts = opts || {};
+    /* Every provider goes through the same blending, including
+       the free fallback: a Wikimedia URL that could not be
+       embedded is still loaded (CORS-open) and keyed, instead
+       of being pasted on with its white rectangle. Element had
+       a background: a generated background matching that colour
+       is kept; a foreign one is keyed to transparency. */
+    if (!/^(data:image\/|https?:\/\/)/i.test(src) ||
         typeof document === "undefined" || !document.createElement ||
         typeof Image === "undefined")
       return Promise.resolve(src);
     return new Promise(function (resolve) {
       var img = new Image();
+      if (/^https?:\/\//i.test(src)) img.crossOrigin = "anonymous";
       img.onload = function () {
         try {
           var scale = Math.min(1, 1024 / Math.max(img.width, img.height, 1));
@@ -455,7 +501,10 @@
           if (!ctx) return resolve(src);
           ctx.drawImage(img, 0, 0, w, h);
           var imageData = ctx.getImageData(0, 0, w, h);
-          var result = PS.keyOutUniformBackground(imageData.data, w, h);
+          var result = PS.keyOutUniformBackground(imageData.data, w, h, {
+            keepRgb: opts.backgroundMode === "match"
+              ? PS.parseCssColor(opts.backgroundColor) : null
+          });
           if (!result.changed) return resolve(src);
           ctx.putImageData(imageData, 0, 0);
           resolve(canvas.toDataURL("image/png"));
@@ -472,30 +521,57 @@
      stuck child at the same moment instead of running to the
      old 5-minute text-job timeout. */
   PS.CODEX_ILLUSTRATION_TIMEOUT_MS = 90000;
+  /* Failures a second Codex attempt can fix. Quota, login,
+     missing binary, an unavailable companion, abort and a
+     full timeout are final: retrying them only burns time
+     before the same fallback. */
+  PS.codexIllustrationRetryable = function (err) {
+    return !!(err && {
+      CODEX_NO_IMAGE: 1,
+      CODEX_IMAGE_GENERATION_UNAVAILABLE: 1,
+      CODEX_FAILED: 1,
+      NO_IMAGE: 1,
+      PROVIDER_FAILED: 1
+    }[err.code]);
+  };
   PS.generateCodexIllustration = function (prompt, opts) {
     opts = opts || {};
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
     var timeoutMs = opts.timeoutMs || PS.CODEX_ILLUSTRATION_TIMEOUT_MS;
-    return fetchWithTimeout(base + "/illustrate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: withBackground(prompt, opts),
-        timeoutMs: timeoutMs }),
-      signal: opts.signal
-    }, timeoutMs + 5000,
-      "יצירת האיור ב־Codex לקחה יותר מ־" +
-        Math.round(timeoutMs / 1000) + " שניות ועצרה.")
-      .then(function (res) { return readJsonResponse(res, "Codex מקומי"); })
-      .then(function (src) {
-        return PS.blendIllustrationBackground(src, opts);
-      })
-      .catch(function (err) {
-        if (err instanceof TypeError)
-          throw providerError(
-            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
-            "COMPANION_UNAVAILABLE");
+    function attempt() {
+      return fetchWithTimeout(base + "/illustrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: withBackground(prompt, opts),
+          timeoutMs: timeoutMs }),
+        signal: opts.signal
+      }, timeoutMs + 15000,
+        "יצירת האיור ב־Codex לקחה יותר מ־" +
+          Math.round(timeoutMs / 1000) + " שניות ועצרה.")
+        .then(function (res) { return readJsonResponse(res, "Codex מקומי"); })
+        .then(function (src) {
+          return PS.blendIllustrationBackground(src, opts);
+        })
+        .catch(function (err) {
+          if (err instanceof TypeError)
+            throw providerError(
+              "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+              "COMPANION_UNAVAILABLE");
+          throw err;
+        });
+    }
+    /* Codex tries again before any free fallback. A current
+       companion already retries inside the server with the
+       feature forced on; this second browser attempt covers
+       an older companion and transient failures between the
+       two, so one bad run never demotes the slide to a pale
+       fallback image. */
+    return attempt().catch(function (err) {
+      if (!PS.codexIllustrationRetryable(err) || opts.retries === 0)
         throw err;
-      });
+      if (typeof opts.onRetry === "function") opts.onRetry(err);
+      return attempt();
+    });
   };
 
   function cloudflarePayload(prompt, settings) {
@@ -547,7 +623,7 @@
       };
     } else {
       var payload = { prompt: withBackground(prompt, opts).slice(0, 2048) };
-      if (/flux-1-schnell$/.test(model)) payload.steps = 4;
+      if (/flux-1-schnell$/.test(model)) payload.steps = 8; /* schnell max: 4 steps came out pale */
       options = {
         method: "POST",
         headers: {

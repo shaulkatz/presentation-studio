@@ -706,8 +706,20 @@
         .trim().split(/\s+/).slice(0, 4).join(" ");
     var photo = query
       ? PS.findFreeImage(query).then(function (img) {
-          if (img) { addPhotoToSlide(slide, th, img, kind); return true; }
-          return false;
+          if (!img) return false;
+          /* Free fallback, same background blending as Codex:
+             a uniform foreign rectangle is keyed out instead
+             of pasted over the slide. */
+          var blend = PS.blendIllustrationBackground
+            ? PS.blendIllustrationBackground(img.url,
+                { backgroundMode: "none",
+                  backgroundColor: th && th.bgBase })
+            : Promise.resolve(img.url);
+          return blend.then(function (src) {
+            addPhotoToSlide(slide, th,
+              { url: src, credit: img.credit || "" }, kind);
+            return true;
+          });
         }).catch(function () { return false; })
       : Promise.resolve(false);
     return photo.then(function (placed) {
@@ -779,12 +791,23 @@
         : Promise.resolve(null);
       return photo.then(function (img) {
         if (img) {
-          var srcs = [];
-          for (var k = 0; k < count; k++) srcs.push(img.url);
-          if (placeLayers(slide, item, kind, srcs, img.credit,
-                { title: img.title, query: query, source: "wikimedia" }))
-            return true;
+          var blend = PS.blendIllustrationBackground
+            ? PS.blendIllustrationBackground(img.url,
+                { backgroundMode: "none",
+                  backgroundColor: th && th.bgBase })
+            : Promise.resolve(img.url);
+          return blend.then(function (src) {
+            var srcs = [];
+            for (var k = 0; k < count; k++) srcs.push(src);
+            if (placeLayers(slide, item, kind, srcs, img.credit,
+                  { title: img.title, query: query, source: "wikimedia" }))
+              return true;
+            return false;
+          });
         }
+        return false;
+      }).then(function (placed) {
+        if (placed) return true;
         var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
         if (visual) {
           visual.icon = (item && item.icon) ||
@@ -836,7 +859,12 @@
           codexBroken = true;
           codexReason = "השרת המקומי לא פועל, לכן Codex לא היה זמין.";
           noteStatus("השרת המקומי לא נמצא, מנסים Cloudflare חינמי…");
-        } else if (!health.codex || !health.codex.ready) {
+        } else if (!health.codex || health.codex.found === false ||
+                   health.codex.loggedIn === false) {
+          /* Only a missing binary or a logged-out Codex is a
+             pre-emptive block. A feature flag that is off in
+             config is turned on per illustration run with
+             --enable, so Codex still gets to try first. */
           codexBroken = true;
           codexReason = (health.codex && health.codex.message) ||
             "Codex המקומי אינו מוכן ליצירת איורים.";
@@ -869,16 +897,27 @@
           if (codexBroken) return tryCloudflare();
           return PS.generateCodexIllustration(prompt, {
             companionUrl: opts.companionUrl, signal: opts.signal,
-            backgroundColor: th && th.bgBase, backgroundMode: "none"
+            backgroundColor: th && th.bgBase, backgroundMode: "none",
+            onRetry: function () {
+              noteStatus("Codex לא החזיר תמונה בניסיון הראשון, " +
+                "מנסה שוב ב־Codex לפני גיבוי חינמי…");
+            }
           }).then(function (src) {
             counts.codex++;
             return src;
           }).catch(function (err) {
             if (err && err.code === "ABORTED") throw err;
-            codexBroken = true;
+            /* Only hard failures retire Codex for the remaining
+               layers. A transient no-image failure on one layer
+               must not demote every later layer to the free
+               fallback without Codex trying again. */
+            if (err && {
+              CODEX_QUOTA: 1, CODEX_NOT_LOGGED_IN: 1,
+              CODEX_NOT_FOUND: 1, COMPANION_UNAVAILABLE: 1
+            }[err.code]) codexBroken = true;
             if (!codexReason)
               codexReason = err && err.message ? err.message : "Codex המקומי נכשל.";
-            noteStatus("Codex לא הצליח ליצור שכבה, עוברים ל־Cloudflare חינמי.");
+            noteStatus("Codex לא הצליח ליצור שכבה גם בניסיון החוזר, עוברים ל־Cloudflare חינמי.");
             return tryCloudflare();
           });
         }

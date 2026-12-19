@@ -17,7 +17,12 @@ const path = require("path");
 const args = process.argv.slice(2);
 if (args[0] === "--version") { console.log("codex-cli 9.9.9-test"); process.exit(0); }
 if (args[0] === "login") { console.log("Logged in using ChatGPT"); process.exit(0); }
-if (args[0] === "features") { console.log("image_generation stable true"); process.exit(0); }
+if (args[0] === "features") {
+  const off = process.env.CODEX_HOME &&
+    fs.existsSync(path.join(process.env.CODEX_HOME, "features-off"));
+  console.log("image_generation stable " + (off ? "false" : "true"));
+  process.exit(0);
+}
 if (args[0] === "exec") {
   let prompt = "";
   process.stdin.on("data", (d) => { prompt += d; });
@@ -42,6 +47,20 @@ if (args[0] === "exec") {
         fs.writeFileSync(path.join(process.cwd(), "result.png"), png);
         console.log("DONE");
       }, 4000);
+      return;
+    }
+    if (prompt.includes("RETRY_IMAGE_TEST")) {
+      const countFile = path.join(process.env.CODEX_HOME, "retry-count");
+      const n = fs.existsSync(countFile)
+        ? Number(fs.readFileSync(countFile, "utf8")) + 1 : 1;
+      fs.writeFileSync(countFile, String(n));
+      fs.writeFileSync(path.join(process.env.CODEX_HOME, "last-illustrate.json"),
+        JSON.stringify({ args, prompt }));
+      if (n === 1) { console.log("I cannot create images here."); return; }
+      const png2 = Buffer.alloc(4096);
+      Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(png2);
+      fs.writeFileSync(path.join(process.cwd(), "result.png"), png2);
+      console.log("DONE");
       return;
     }
     if (prompt.includes("QUOTA_TEST")) {
@@ -152,14 +171,14 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 6);
+    assert.strictEqual(health.version, 7);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.fragmentEdit, true);
     assert.strictEqual(health.capabilities.illustrate, true);
     assert.strictEqual(health.capabilities.fastIllustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
-    console.log("✓ companion health v5 with fast illustration path");
+    console.log("✓ companion health v7 with fast illustration path");
 
     /* instant ping + PNA preflight from the public HTTPS studio */
     const ping = await fetch(`http://127.0.0.1:${port}/ping`, {
@@ -376,6 +395,49 @@ async function waitForHealth() {
     assert.ok(Date.now() - t0 < 2500,
       "cancelled illustration freed the queue (" + (Date.now() - t0) + "ms)");
     console.log("✓ cancel kills the Codex child and frees the queue");
+
+    /* No-image run retries inside the server with the feature
+       forced on and higher effort, before any free fallback */
+    const retried = await fetch(`http://127.0.0.1:${port}/illustrate`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "RETRY_IMAGE_TEST specific test scene" })
+    });
+    assert.strictEqual(retried.status, 200,
+      "no-image first attempt retried to success, got " + retried.status);
+    assert.strictEqual(
+      fs.readFileSync(path.join(codexHome, "retry-count"), "utf8"), "2",
+      "exactly two Codex attempts");
+    const retryCall = JSON.parse(fs.readFileSync(
+      path.join(codexHome, "last-illustrate.json"), "utf8"));
+    assert.ok(retryCall.args.includes("--enable"),
+      "retry forces --enable image_generation");
+    assert.ok(retryCall.args.some((a) => a.includes('model_reasoning_effort="low"')),
+      "retry runs at low effort, not minimal");
+    console.log("✓ no-image Codex run retries with feature forced on");
+
+    /* Feature flag off in config must not block pre-emptively:
+       health still ready, illustration runs with --enable */
+    fs.writeFileSync(path.join(codexHome, "features-off"), "1");
+    const offHealth = await (await fetch(
+      `http://127.0.0.1:${port}/health?force=1`,
+      { headers: { Origin: "null" } })).json();
+    assert.strictEqual(offHealth.codex.imageGeneration, false);
+    assert.strictEqual(offHealth.codex.ready, true,
+      "flag off in config does not make Codex unready");
+    const flagOffImg = await fetch(`http://127.0.0.1:${port}/illustrate`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "a specific test scene" })
+    });
+    assert.strictEqual(flagOffImg.status, 200,
+      "illustration runs despite flag off, got " + flagOffImg.status);
+    const flagOffCall = JSON.parse(fs.readFileSync(
+      path.join(codexHome, "last-illustrate.json"), "utf8"));
+    assert.ok(flagOffCall.args.includes("--enable"),
+      "--enable passed when flag is off in config");
+    fs.rmSync(path.join(codexHome, "features-off"), { force: true });
+    console.log("✓ flag off in config: Codex tries with --enable, no pre-emptive block");
 
     console.log("All companion mock tests passed.");
   } finally {

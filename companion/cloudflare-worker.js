@@ -105,7 +105,7 @@ export default {
         input.append("height", "1024");
       } else {
         input = { prompt };
-        if (model.endsWith("flux-1-schnell")) input.steps = 4;
+        if (model.endsWith("flux-1-schnell")) input.steps = 8;
       }
       const result = await env.AI.run(model, input);
       const image = result && result.image;

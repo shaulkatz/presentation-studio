@@ -37,7 +37,13 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    runs at minimal effort for one 1024x576 image. The version is
    shown in the studio status so a stale instance still holding
    the port is visible instead of silently making things slow. */
-const COMPANION_VERSION = 6;
+/* v7: image generation is never blocked pre-emptively by a
+   cached health verdict. A feature flag that is off in config
+   can still be turned on for one run with --enable, and a run
+   that ends without an image is retried once inside the server
+   with the flag forced and slightly higher effort before the
+   studio ever falls back to the free providers. */
+const COMPANION_VERSION = 7;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
@@ -376,6 +382,25 @@ function fastHealth() {
   if (stale) refreshHealth();
   return quickHealth();
 }
+/* Parse `codex features list` for image_generation. The old
+   regex scanned the whole line for the substrings false /
+   disabled / off, so any line merely containing those letters
+   (or a description column) read as "disabled" and every
+   illustration was blocked before Codex ran. Only the enabled
+   column, as a whole token, counts. Returns true / false /
+   null (not listed, unknown). */
+function parseImageGenerationFeature(text) {
+  const lines = String(text || "").split(/\r?\n/);
+  for (const line of lines) {
+    const tokens = line.trim().split(/\s+/);
+    if (tokens[0] !== "image_generation") continue;
+    const last = String(tokens[tokens.length - 1] || "").toLowerCase();
+    if (last === "true" || last === "enabled" || last === "on") return true;
+    if (last === "false" || last === "disabled" || last === "off") return false;
+    return null;
+  }
+  return null;
+}
 async function codexHealth(force) {
   if (!force && healthCache && Date.now() - healthCacheAt < 300000) {
     if (Date.now() - healthCacheAt > 30000) refreshHealth();
@@ -421,26 +446,24 @@ async function codexHealth(force) {
 
   try {
     const features = await runCommand(codexPath, ["features", "list"], { timeoutMs: COMMAND_TIMEOUT_MS });
-    const text = features.stdout + "\n" + features.stderr;
-    if (/image_generation/.test(text)) {
-      health.codex.imageGeneration = !/image_generation[^\n]*(false|disabled|off)/i.test(text);
-    }
+    health.codex.imageGeneration =
+      parseImageGenerationFeature(features.stdout + "\n" + features.stderr);
   } catch (_) { /* older builds may not expose the list */ }
 
   /* ready keeps its v1 meaning (illustrations) so an older studio
      page keeps working against this companion. planningReady is the
      v2 addition: deck planning needs only a logged-in Codex, not
-     image generation. */
-  health.codex.ready = health.codex.found && health.codex.loggedIn &&
-    health.codex.imageGeneration !== false;
+     image generation. A feature flag that is off in config does
+     NOT make Codex unready: --enable image_generation turns it on
+     for the illustration run itself. Blocking on the cached flag
+     was the pre-emptive failure: Codex never even got to try. */
+  health.codex.ready = health.codex.found && health.codex.loggedIn;
   health.codex.planningReady = health.codex.found && health.codex.loggedIn;
   health.codex.message = health.codex.ready
     ? "Codex מקומי מוכן לתכנון המצגת וליצירת איורים מהמנוי."
-    : health.codex.planningReady
-      ? "Codex מקומי מוכן לתכנון המצגת מהמנוי. יצירת תמונות אינה מופעלת ב־Codex CLI הזה, האיורים יעברו לגיבוי."
-      : !health.codex.loggedIn
-        ? "Codex מותקן אבל לא מחובר. הריצו פעם אחת: codex login"
-        : "Codex אינו מוכן. עדכנו את Codex CLI ונסו שוב.";
+    : !health.codex.loggedIn
+      ? "Codex מותקן אבל לא מחובר. הריצו פעם אחת: codex login"
+      : "Codex אינו מוכן. עדכנו את Codex CLI ונסו שוב.";
   healthCache = health; healthCacheAt = Date.now();
   return health;
 }
@@ -534,6 +557,17 @@ function harvestCodexImage(workDir, outputText, startedAt) {
   const inWorkDir = newestImageIn(workDir, startedAt);
   if (inWorkDir) return inWorkDir;
 
+  /* The model sometimes reports the generated file's absolute
+     path instead of copying it into the work dir. That path is
+     a real image the run produced; harvest it rather than
+     declaring NO_IMAGE and falling back to a free provider. */
+  const pathMatches = String(outputText || "")
+    .match(/(?:[A-Za-z]:\\|\/)[^\s"'<>]+\.(?:png|jpe?g|webp)/gi) || [];
+  for (const candidate of pathMatches) {
+    const image = readImageFile(candidate.replace(/[),.;]+$/, ""));
+    if (image) return image;
+  }
+
   const sessionMatch = String(outputText || "").match(/session id:\s*([0-9a-f-]{36})/i);
   const sessionId = sessionMatch ? sessionMatch[1] : "";
   const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
@@ -552,8 +586,14 @@ function classifyCodexFailure(text, code) {
   if (/not logged|logged out|login required|unauthenticated|401|403/.test(lower))
     return { status: 503, code: "CODEX_NOT_LOGGED_IN",
       message: "Codex לא מחובר למנוי. הריצו פעם אחת במחשב: codex login" };
-  if (/image_generation|image generation/.test(lower) &&
-      /disabled|not available|unknown feature|unsupported/.test(lower))
+  /* Narrow on purpose: the full exec output echoes the brief
+     ("image generation tool... do not say you cannot") and tool
+     chatter, so any co-occurrence of "image generation" with
+     "not available" anywhere used to classify a transient
+     no-image run as a permanent missing feature. Only an
+     explicit statement that the feature itself is off counts. */
+  if (/unknown feature[:\s]+image_generation/.test(lower) ||
+      /image[_ ]generation( tool)? (is )?(disabled|not available|unavailable|unsupported|turned off)/.test(lower))
     return { status: 503, code: "CODEX_IMAGE_GENERATION_UNAVAILABLE",
       message: "יצירת תמונות אינה זמינה ב־Codex CLI המותקן. עדכנו את Codex ונסו שוב." };
   if (/rate limit|quota|usage limit|too many requests|429/.test(lower))
@@ -565,14 +605,16 @@ function classifyCodexFailure(text, code) {
 
 async function generateWithCodex(prompt, opts) {
   opts = opts || {};
-  /* Non-blocking health: codexHealth(false) used to await three
-     sequential CLI spawns (version, login, features, up to 15s
-     each on Windows) whenever its cache was over 5 minutes old,
-     so an illustration after idle time waited on health checks
-     before generation even started. Disk state (binary + auth
-     file) is enough to start; the full refresh runs in the
-     background and only a cached "image generation disabled"
-     verdict blocks. */
+  /* Non-blocking health: disk state (binary + auth file) is
+     enough to start; the full CLI refresh runs in the
+     background. Nothing here blocks on a cached verdict: a
+     feature flag that is off in config is turned on for this
+     run with --enable image_generation, and a run that ends
+     without an image is retried once with the flag forced and
+     slightly higher effort. Blocking on the cached flag was
+     the pre-emptive failure the user kept hitting: Codex
+     "failed" before it ever ran, and a pale free fallback
+     took its place. */
   const health = fastHealth();
   if (!health.codex.found) {
     const err = new Error(health.codex.message);
@@ -582,11 +624,6 @@ async function generateWithCodex(prompt, opts) {
   if (!health.codex.loggedIn) {
     const err = new Error(health.codex.message);
     err.status = 503; err.code = "CODEX_NOT_LOGGED_IN";
-    throw err;
-  }
-  if (health.codex.imageGeneration === false) {
-    const err = new Error(health.codex.message);
-    err.status = 503; err.code = "CODEX_IMAGE_GENERATION_UNAVAILABLE";
     throw err;
   }
   if (opts.signal && opts.signal.aborted) {
@@ -600,67 +637,106 @@ async function generateWithCodex(prompt, opts) {
   const startedAt = Date.now();
   const timeoutMs = Math.max(15000, Math.min(180000,
     Number(opts.timeoutMs) || ILLUSTRATE_TIMEOUT_MS));
-  /* One image, minimal agent work around it. The old prompt asked
-     for an unspecified-size landscape illustration at low effort
-     and a file-path reply, which invited a large image, extra
-     reasoning, inspection and retries. Now: exactly one
+  const deadline = startedAt + timeoutMs;
+  /* One image, minimal agent work around it: exactly one
      1024x576 medium-quality image, one copy command, no
-     inspection, no second generation, reply DONE. */
-  const instruction = [
-    "Use the built-in image generation tool exactly once. Do not say you cannot create images.",
-    "Generate ONE 1024x576 landscape image, medium quality, fast.",
-    "No text, letters, numbers, signs, logos or watermark in the image.",
-    "Background rule from the brief is strict: if it names an exact background colour, fill the ENTIRE background with that one flat solid colour edge to edge; if it asks for no background, isolate the subject on transparency or that exact flat colour. Never a white or foreign rectangle, gradient, vignette or backdrop the brief did not ask for.",
-    "Brief: " + prompt,
-    "Then copy the generated image file to ./result.png with one shell command.",
-    "Do not inspect the image, do not regenerate, do not run any other command.",
-    "Reply with only: DONE"
-  ].join("\n");
-
-  const baseArgs = [
-    "exec",
-    "--skip-git-repo-check",
-    "--sandbox", "workspace-write",
-    "--cd", workDir,
-    "-c", "project_doc_max_bytes=0",
-    "-c", 'model_reasoning_effort="minimal"',
-    "-c", 'model_verbosity="low"',
-    "-o", path.join(workDir, "last-message.txt")
-  ];
+     inspection, reply DONE. The retry instruction is firmer
+     about actually calling the tool, because the common
+     no-image failure is the model answering in text (or
+     drawing in code) instead of generating. */
+  function instructionFor(attempt) {
+    const lines = [
+      attempt === 0
+        ? "Use the built-in image generation tool exactly once. Do not say you cannot create images."
+        : "Your first action MUST be one call to the built-in image generation tool. Do not answer in text, do not draw with SVG or code, do not say image generation is unavailable: it is enabled for this run.",
+      "Generate ONE 1024x576 landscape image, medium quality, fast.",
+      "Vivid saturated colours, rich detail, strong contrast. Never pale or washed out.",
+      "No text, letters, numbers, signs, logos or watermark in the image.",
+      "Background rule from the brief is strict: if it names an exact background colour, fill the ENTIRE background with that one flat solid colour edge to edge; if it asks for no background, isolate the subject on transparency or that exact flat colour. Never a white or foreign rectangle, gradient, vignette or backdrop the brief did not ask for.",
+      "Brief: " + prompt,
+      "Then copy the generated image file to ./result.png with one shell command. If the copy fails, reply with the generated file's full path instead.",
+      "Do not inspect the image, do not regenerate, do not run any other command.",
+      "Reply with only: DONE"
+    ];
+    return lines.join("\n");
+  }
+  function argsFor(attempt, enable) {
+    const args = [
+      "exec",
+      "--skip-git-repo-check",
+      "--sandbox", "workspace-write",
+      "--cd", workDir,
+      "-c", "project_doc_max_bytes=0",
+      "-c", 'model_reasoning_effort="' + (attempt === 0 ? "minimal" : "low") + '"',
+      "-c", 'model_verbosity="low"',
+      "-o", path.join(workDir, "last-message.txt")
+    ];
+    if (enable) args.push("--enable", "image_generation");
+    args.push("-");
+    return args;
+  }
+  /* Only failures a changed second attempt can fix are retried:
+     no image returned, feature reported off, generic failure.
+     Quota, login, missing binary, abort and timeout are final:
+     retrying them only burns the user's time. */
+  const RETRYABLE = {
+    CODEX_NO_IMAGE: true,
+    CODEX_IMAGE_GENERATION_UNAVAILABLE: true,
+    CODEX_FAILED: true
+  };
 
   try {
-    /* image_generation is stable and on in current Codex; only
-       pass --enable when health does not already confirm it.
-       An unknown-flag failure exits before any generation, so
-       the retry without the flag never double-generates. */
-    const firstArgs = health.codex.imageGeneration === true
-      ? baseArgs.concat(["-"])
-      : baseArgs.concat(["--enable", "image_generation", "-"]);
-    let result = await runCommand(codexPath, firstArgs,
-      { cwd: workDir, stdin: instruction, timeoutMs, signal: opts.signal });
-    let combined = result.stdout + "\n" + result.stderr;
-    if (result.code !== 0 && firstArgs.includes("--enable") &&
-        /unknown (argument|flag|feature)|unexpected argument|--enable/i.test(combined)) {
-      result = await runCommand(codexPath, baseArgs.concat(["-"]),
-        { cwd: workDir, stdin: instruction, timeoutMs, signal: opts.signal });
-      combined = result.stdout + "\n" + result.stderr;
-    }
+    let lastErr = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const remaining = deadline - Date.now();
+      if (attempt > 0 && remaining < 15000) break;
+      /* Pass --enable whenever health does not already confirm
+         the feature, and always on the retry. An unknown-flag
+         failure exits before any generation, so rerunning
+         without the flag never double-generates. */
+      const enable = attempt > 0 || health.codex.imageGeneration !== true;
+      let result = await runCommand(codexPath, argsFor(attempt, enable),
+        { cwd: workDir, stdin: instructionFor(attempt),
+          timeoutMs: Math.max(10000, remaining), signal: opts.signal });
+      let combined = result.stdout + "\n" + result.stderr;
+      if (result.code !== 0 && enable &&
+          /unknown (argument|flag|feature)|unexpected argument/i.test(combined) &&
+          /--enable|image_generation/.test(combined)) {
+        result = await runCommand(codexPath, argsFor(attempt, false),
+          { cwd: workDir, stdin: instructionFor(attempt),
+            timeoutMs: Math.max(10000, deadline - Date.now()),
+            signal: opts.signal });
+        combined = result.stdout + "\n" + result.stderr;
+      }
+      /* The -o last-message file carries the model's final text,
+         which is where a reported image path or a refusal
+         lives; stdout alone does not always include it. */
+      try {
+        combined += "\n" + fs.readFileSync(
+          path.join(workDir, "last-message.txt"), "utf8");
+      } catch (_) { /* no last message written */ }
 
-    const image = harvestCodexImage(workDir, combined, startedAt);
-    if (image) {
-      console.log("illustrate: Codex image in " +
-        Math.round((Date.now() - startedAt) / 1000) + "s, " +
-        Math.round(image.buffer.length / 1024) + "KB");
-      return image;
-    }
+      const image = harvestCodexImage(workDir, combined, startedAt);
+      if (image) {
+        console.log("illustrate: Codex image in " +
+          Math.round((Date.now() - startedAt) / 1000) + "s" +
+          (attempt ? " (attempt " + (attempt + 1) + ")" : "") + ", " +
+          Math.round(image.buffer.length / 1024) + "KB");
+        return image;
+      }
 
-    const failure = classifyCodexFailure(combined, result.code);
-    const err = new Error(result.code === 0
-      ? "Codex סיים בלי להחזיר קובץ תמונה. ייתכן שיצירת התמונות כבויה או שהמכסה נגמרה."
-      : failure.message);
-    err.status = result.code === 0 ? 502 : failure.status;
-    err.code = result.code === 0 ? "CODEX_NO_IMAGE" : failure.code;
-    throw err;
+      const failure = classifyCodexFailure(combined, result.code);
+      const err = new Error(result.code === 0
+        ? "Codex סיים בלי להחזיר קובץ תמונה."
+        : failure.message);
+      err.status = result.code === 0 ? 502 : failure.status;
+      err.code = result.code === 0 ? "CODEX_NO_IMAGE" : failure.code;
+      lastErr = err;
+      if (!RETRYABLE[err.code] || attempt === 1) throw err;
+      console.log("illustrate: Codex attempt 1 failed (" + err.code +
+        "), retrying once with image_generation forced on");
+    }
+    throw lastErr;
   } catch (err) {
     if (err && err.code === "TIMEOUT") {
       const timeout = new Error("יצירת האיור ב־Codex לקחה יותר מ־" +
@@ -1003,7 +1079,7 @@ async function generateWithCloudflare(body, opts) {
       );
     } else {
       const payload = { prompt: prompt.slice(0, 2048) };
-      if (model.endsWith("flux-1-schnell")) payload.steps = 4;
+      if (model.endsWith("flux-1-schnell")) payload.steps = 8; /* schnell max: 4 steps came out pale */
       response = await fetch(
         "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/ai/run/" + model,
         {
@@ -1241,6 +1317,8 @@ module.exports = {
   buildPlanPromptFromFields,
   extractPlanJson,
   generateWithCloudflare,
+  parseImageGenerationFeature,
+  classifyCodexFailure,
   harvestCodexImage,
   extractBase64ImageFromRollout,
   imageMime,

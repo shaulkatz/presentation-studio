@@ -2284,6 +2284,32 @@ function geminiText(text) {
     }
     assert.strictEqual(PS.keyOutUniformBackground(scene, W, H).changed,
       false, "non-uniform scene border is never keyed");
+    /* match mode: a generated background in the element's own
+       colour is kept, a foreign white one from a free fallback
+       is keyed out instead of pasted over the slide */
+    function heartOn(bg) {
+      const d = new Uint8ClampedArray(W * H * 4);
+      for (let i = 0; i < W * H; i++) {
+        const x = i % W, y = (i / W) | 0;
+        const subject = x > 12 && x < 28 && y > 8 && y < 22;
+        d[i * 4] = subject ? 180 : bg[0];
+        d[i * 4 + 1] = subject ? 40 : bg[1];
+        d[i * 4 + 2] = subject ? 40 : bg[2];
+        d[i * 4 + 3] = 255;
+      }
+      return d;
+    }
+    const greenKeep = PS.parseCssColor("#14532d");
+    assert.strictEqual(greenKeep.join(","), "20,83,45");
+    assert.strictEqual(
+      PS.keyOutUniformBackground(heartOn([22, 85, 47]), W, H,
+        { keepRgb: greenKeep }).changed,
+      false, "matching generated background is kept");
+    const foreign = heartOn([250, 250, 248]);
+    assert.ok(PS.keyOutUniformBackground(foreign, W, H,
+      { keepRgb: greenKeep }).changed,
+      "foreign white background keyed even in match mode");
+    assert.strictEqual(foreign[3], 0, "no white rectangle survives");
     /* end to end: bare heart on green slide -> no-background brief */
     const deckG = PS.scratchDeckFromHtml(
       PS.finalizeScratchHtml(green), { slideCount: 2 });

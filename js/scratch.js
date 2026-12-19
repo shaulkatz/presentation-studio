@@ -3042,7 +3042,7 @@
         function place(src, provider) {
           var blend = PS.blendIllustrationBackground
             ? PS.blendIllustrationBackground(src,
-                { backgroundMode: bg.mode })
+                { backgroundMode: bg.mode, backgroundColor: bg.color })
             : Promise.resolve(src);
           return blend.then(function (blended) {
             used[provider]++;
@@ -3086,7 +3086,12 @@
         var codexTry = (opts.companionAvailable && PS.generateCodexIllustration)
           ? PS.generateCodexIllustration(prompt, {
                 companionUrl: opts.companionUrl, signal: opts.signal,
-                backgroundColor: bg.color, backgroundMode: bg.mode })
+                backgroundColor: bg.color, backgroundMode: bg.mode,
+                onRetry: function (err) {
+                  onStatus("Codex לא החזיר תמונה בניסיון הראשון (" +
+                    (err && err.message ? err.message : "שגיאה") +
+                    "), מנסה שוב ב־Codex לפני גיבוי חינמי…");
+                } })
               .then(function (src) {
                 return place(src, "codex").then(function () { return true; });
               })
