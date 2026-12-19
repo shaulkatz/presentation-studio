@@ -7,26 +7,35 @@ const { spawn } = require("child_process");
 
 const root = path.join(__dirname, "..");
 
-/* update-companion.bat: ASCII + CRLF only, and the PowerShell body is
-   extracted by marker line into a temp .ps1. The old inline
-   -split '###POWERSHELL###' header died in Windows PowerShell with
-   "Unexpected token", so it must not come back. */
+/* update-companion.bat: ASCII + CRLF only, pure batch with no
+   self-extraction. Both earlier designs died on the user's Windows:
+   the inline -split '###POWERSHELL###' header with "Unexpected token",
+   then marker-line extraction into a temp .ps1 with "Could not extract
+   the updater script" (a raw GitHub download can also arrive with LF
+   endings, which breaks goto labels). So: no marker, no reading its
+   own file, no goto/labels. Download via curl.exe + tar.exe (built
+   into Windows 10+), PowerShell only as self-contained one-liners. */
 {
   const bat = fs.readFileSync(
     path.join(root, "companion", "update-companion.bat"));
   assert.ok(bat.every((b) => b < 128), "updater is ASCII only");
   const text = bat.toString("ascii");
   assert.ok(!/(^|[^\r])\n/.test(text), "updater uses CRLF line endings");
-  assert.ok(!text.includes("-split"), "updater header does not use -split");
+  assert.ok(!text.includes("-split"), "updater does not use -split");
   assert.ok(!text.includes("POWERSHELL###"), "no split marker token");
-  const lines = text.split("\r\n");
-  const marker = lines.indexOf("rem POWERSHELL-START");
-  assert.ok(marker > 0, "updater has a PowerShell marker line");
-  assert.strictEqual(lines[marker + 1], "$ErrorActionPreference = 'Stop'",
-    "PowerShell body starts right after the marker");
-  assert.ok(lines.slice(0, marker).some((l) =>
-    l.includes("-File \"%PS_TMP%\"")), "updater runs the extracted .ps1");
-  console.log("✓ update-companion.bat header extracts PowerShell by marker");
+  assert.ok(!text.includes("POWERSHELL-START"), "no extraction marker line");
+  assert.ok(!text.includes("PS_SELF"), "updater never reads its own file");
+  assert.ok(!/^\s*:/m.test(text), "updater has no labels (LF-safe)");
+  assert.ok(!/\bgoto\b/i.test(text), "updater has no goto (LF-safe)");
+  assert.ok(text.includes("curl.exe -L --fail"),
+    "updater downloads with curl.exe");
+  assert.ok(text.includes(
+    "https://github.com/shaulkatz/presentation-studio/archive/refs/heads/main.zip"),
+    "updater downloads the repo zip from GitHub");
+  assert.ok(text.includes("tar.exe -xf"), "updater extracts with tar.exe");
+  assert.ok(text.includes('start /min "" "start-companion.bat"'),
+    "updater restarts the companion minimized");
+  console.log("✓ update-companion.bat is pure batch, no self-extraction");
 }
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-companion-test-"));
