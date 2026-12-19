@@ -94,10 +94,11 @@ function geminiText(text) {
   assert.ok(prompt.includes("אותיות ענק"), "no ghost letters");
   assert.ok(prompt.includes("__PS_GOTO__"), "presenter contract");
   assert.ok(prompt.includes("data-illustration"), "illustration placeholders");
-  assert.ok(prompt.includes("אסור טקסט על תמונה") &&
-    prompt.includes("רקע כהה או בהיר חצי־אטום") &&
-    prompt.includes("גג רכב כחול בהיר"),
-    "no bare text over an image without a backdrop");
+  assert.ok(prompt.includes("אסור קופסאות רקע אפורות") &&
+    prompt.includes("אזור שקט") &&
+    prompt.includes("גג רכב כחול בהיר") &&
+    prompt.includes("שום מילה לא מוסתרת מאחורי איור"),
+    "readable text without grey boxes, nothing hidden behind art");
   assert.ok(prompt.includes("כוריאוגרפיה") &&
     prompt.includes("פעולה אחת בכל קלט") &&
     prompt.includes("כל אנימציה שייכת לשלב, לא ללחיצה") &&
@@ -239,10 +240,12 @@ function geminiText(text) {
     const fixed = PS.fixScratchTextOnImageContrast(html);
     assert.strictEqual(fixed.fixed, 3,
       "white line, dark line and class caption fixed, protected left alone");
-    assert.ok(fixed.html.includes("background:rgba(8,12,20,.62)"),
-      "dark backdrop behind light text");
-    assert.ok(fixed.html.includes("background:rgba(255,255,255,.86)"),
-      "light backdrop behind dark text");
+    assert.ok(!fixed.html.includes("background:rgba(8,12,20"),
+      "no generic grey box behind light text");
+    assert.ok(!fixed.html.includes("background:rgba(255,255,255,.86)"),
+      "no generic grey box behind dark text");
+    assert.ok(fixed.html.includes("text-shadow:0 1px 2px rgba(0,0,0,.9)"),
+      "strong halo behind light text instead of a box");
     assert.strictEqual(
       (fixed.html.match(/data-ps-text-bg/g) || []).length, 3);
     assert.ok(!PS.reviewScratchHtml(fixed.html, 2).issues
@@ -251,7 +254,23 @@ function geminiText(text) {
     assert.strictEqual(
       PS.fixScratchTextOnImageContrast(fixed.html).fixed, 0,
       "fix is idempotent");
-    console.log("✓ טקסט על תמונה: נתפס בביקורת ומקבל רקע מאחוריו");
+    console.log("✓ טקסט על תמונה: נתפס בביקורת ומקבל הילה, בלי קופסה אפורה");
+    const under = "<!DOCTYPE html><html><head><style>" +
+      ".cap{position:absolute;top:300px;left:100px;width:300px;font-size:20px}" +
+      ".legs{position:absolute;top:100px;left:80px;width:340px;height:420px}" +
+      ".box{background:rgba(120,125,130,.55)}" +
+      ".box2{background:rgba(90,95,100,.6)}</style></head><body>" +
+      '<section class="slide" data-slide><h1>פריחה</h1>' +
+      '<p class="cap">מילים מאחורי הרגליים</p>' +
+      '<img class="legs" alt="רגליים">' +
+      '<p class="box">מקרה</p><p class="box2">מקור</p>' +
+      '<aside class="notes">הערות.</aside></section></body></html>';
+    const underReview = PS.reviewScratchHtml(under, 1);
+    assert.ok(underReview.issues.some((i) => i.code === "text-under-image"),
+      "text behind illustration flagged: " + JSON.stringify(underReview.issues));
+    assert.ok(underReview.issues.some((i) => i.code === "grey-text-boxes"),
+      "generic grey boxes flagged");
+    console.log("✓ טקסט מאחורי איור וקופסאות אפורות נתפסים בביקורת");
   }
 
   /* 1. Default mode + Codex available: Codex builds HTML from

@@ -122,7 +122,7 @@
       "- שכבת רקע אחת בלבד לכל שקף: רקע השקופית עצמו (ה־section.slide) הוא הרקע. אסור לערום רקע על רקע: לא div רקע מלא־שקף מעל רקע צבע של השקופית, לא סצנת רקע כפולה מוסתרת מתחת לרקע אחר, ולא שכבת צבע נוספת מתחת לתמונת הרקע. אם יש תמונת או סצנת רקע, היא יושבת ישירות על השקופית והשקופית עצמה בלי רקע צבע מתחרה מתחתיה, מלבד צבע בסיס אחד זהה לגוון הסצנה למקרה של טעינה. כל שכבה ויזואלית חייבת להיות נראית ומוצדקת; שכבה מוסתרת מתחת לאחרת היא פסולת שמבלבלת עריכה.",
       LAYERED_SCENE_LINES.join("\n"),
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
-      "- אסור טקסט על תמונה, איור, SVG או אזור ויזואלי עמוס בלי הגנת קריאות. כל טקסט שיושב מעל תמונה או סצנה חייב רקע כהה או בהיר חצי־אטום מאחוריו (למשל background:rgba(0,0,0,.55) לטקסט בהיר או background:rgba(255,255,255,.85) לטקסט כהה, עם padding ו־border-radius) או צל טקסט חזק ורב־שכבתי. שורת הסבר לבנה על גג רכב כחול בהיר בלי רקע היא בדיוק מה שאסור: היא נעלמת בתוך התמונה. אם אין מקום לרקע מאחורי הטקסט, הזז את הטקסט לאזור שקט וחד־צבעי של השקף.",
+      "- קריאות בלי קופסאות אפורות: אסור קופסאות רקע אפורות, שחורות או לבנות חצי־אטומות מאחורי טקסט, זה נראה גנרי וחוזר בכל מצגת. טקסט קריא כי הוא יושב על אזור שקט וחד־צבעי של השקף בצבע מהפלטה של המצגת הזו, או בדיו בניגודיות גבוהה עם צל טקסט חזק ורב־שכבתי מעל תמונה. רק אם אין שום אזור שקט, פאנל בצבע רווי מהפלטה של המצגת, בצורת החומר של הסצנה, לא מלבן אפור מעוגל. שורת הסבר לבנה על גג רכב כחול בהיר בלי הגנה היא בדיוק מה שאסור.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
@@ -139,7 +139,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, כל סצנה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים ולא מתמונה שטוחה אחת, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, אין צורות שטוחות חצי כוח בסגנון צייר, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת ושום תווית לא חופפת טקסט או תווית אחרת, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט ואין טקסט על תמונה בלי אזור שקט או צל חזק, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, כל סצנה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים ולא מתמונה שטוחה אחת, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, אין צורות שטוחות חצי כוח בסגנון צייר, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -630,14 +630,16 @@
       .forEach(function (risk) {
         var tag = out.slice(risk.start, risk.start + risk.openTag.length);
         if (tag !== risk.openTag) return;
-        var extra = "background:" +
-          (risk.lightText ? "rgba(8,12,20,.62)" : "rgba(255,255,255,.86)") +
-          ";text-shadow:" +
-          (risk.lightText ? "0 1px 3px rgba(0,0,0,.55)"
-                          : "0 1px 2px rgba(255,255,255,.6)") +
-          ";box-decoration-break:clone;-webkit-box-decoration-break:clone" +
-          (risk.hasPadding ? "" : ";padding:.35em .6em") +
-          (risk.hasRadius ? "" : ";border-radius:14px");
+        /* Halo only, never a grey box: generic translucent
+           panels behind text repeated in every deck and the
+           user rejected them. A strong multi-layer shadow
+           keeps words readable over a picture without a box. */
+        var extra = "text-shadow:" +
+          (risk.lightText
+            ? "0 1px 2px rgba(0,0,0,.9),0 0 6px rgba(0,0,0,.85)," +
+              "0 0 14px rgba(0,0,0,.7),0 2px 18px rgba(0,0,0,.6)"
+            : "0 1px 2px rgba(255,255,255,.95),0 0 6px rgba(255,255,255,.9)," +
+              "0 0 14px rgba(255,255,255,.8),0 2px 18px rgba(255,255,255,.7)");
         var fixedTag;
         var styleM = tag.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
         if (styleM) {
@@ -745,6 +747,87 @@
         }
     });
     return overlaps;
+  };
+
+
+  /* Words hidden behind an illustration: an absolutely placed
+     image/SVG box overlapping a text box, painted after it or
+     with a higher z-index, so the picture covers the words
+     (text behind the legs in the HSP slide). */
+  PS.findScratchTextUnderImage = function (html) {
+    var source = String(html || "");
+    var css = cssRulesOf(source);
+    var markup = markupOnly(source);
+    var starts = [], secRe = /<section\b[^>]*>/gi, sm;
+    while ((sm = secRe.exec(markup)) !== null) {
+      var cls = sm[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+      if (/\bdata-slide\b/i.test(sm[0]) ||
+          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
+        starts.push({ at: sm.index, end: sm.index + sm[0].length });
+    }
+    var hits = [];
+    starts.forEach(function (sec, slideIndex) {
+      var body = markup.slice(sec.end,
+        slideIndex + 1 < starts.length ? starts[slideIndex + 1].at
+                                       : markup.length);
+      function boxOf(tag, attrs, order) {
+        var el = { tag: tag, attrs: attrs, id: attrs.id || "",
+          classes: String(attrs.class || "").split(/\s+/).filter(Boolean),
+          style: attrs.style || "" };
+        var d = effectiveDecls(el, css);
+        if (!/^(absolute|fixed)$/i.test(String(d.position || "").trim()))
+          return null;
+        var top = pxNum(d.top), left = pxNum(d.left), right = pxNum(d.right);
+        var w = pxNum(d.width) || pxNum(attrs.width);
+        var h = pxNum(d.height) || pxNum(attrs.height);
+        if (left == null && right != null && w != null) left = 1280 - right - w;
+        if (top == null || left == null || !w || !h) return null;
+        return { x: left, y: top, w: w, h: h, order: order,
+          z: parseInt(d["z-index"], 10) || 0 };
+      }
+      var images = [], texts = [], order = 0, m;
+      var imgRe = /<(img|svg)\b([^>]*)>/gi;
+      while ((m = imgRe.exec(body)) !== null) {
+        var b = boxOf(m[1].toLowerCase(), parseAttrs(m[2]), m.index);
+        if (b && b.w < 1200) images.push(b); /* full-bleed bg excluded */
+      }
+      var txtRe = /<(h[1-6]|p|span|li|figcaption|label|div)\b([^>]*)>([^<]{3,300})<\/\1\s*>/gi;
+      while ((m = txtRe.exec(body)) !== null) {
+        var attrs = parseAttrs(m[2]);
+        var el = { tag: m[1].toLowerCase(), attrs: attrs, id: attrs.id || "",
+          classes: String(attrs.class || "").split(/\s+/).filter(Boolean),
+          style: attrs.style || "" };
+        var d = effectiveDecls(el, css);
+        var font = pxNum(d["font-size"]) || 20;
+        var text = m[3].replace(/\s+/g, " ").trim();
+        if (!attrs.style && !attrs.class) continue;
+        var tb = boxOf(m[1].toLowerCase(), attrs, m.index);
+        if (!tb) {
+          if (!/^(absolute|fixed)$/i.test(String(d.position || "").trim()))
+            continue;
+          var top = pxNum(d.top), left = pxNum(d.left);
+          if (top == null || left == null) continue;
+          var w = pxNum(d.width) || Math.min(900, text.length * font * 0.52);
+          tb = { x: left, y: top, w: w, h: font * 1.6, order: m.index,
+            z: parseInt(d["z-index"], 10) || 0 };
+        }
+        tb.text = text.slice(0, 40);
+        texts.push(tb);
+      }
+      texts.forEach(function (t) {
+        images.forEach(function (im) {
+          var ox = Math.min(t.x + t.w, im.x + im.w) - Math.max(t.x, im.x);
+          var oy = Math.min(t.y + t.h, im.y + im.h) - Math.max(t.y, im.y);
+          if (ox <= 4 || oy <= 4) return;
+          if ((ox * oy) / (t.w * t.h) < 0.25) return;
+          var imageOnTop = im.z > t.z ||
+            (im.z === t.z && im.order > t.order);
+          if (imageOnTop)
+            hits.push({ slideIndex: slideIndex, text: t.text });
+        });
+      });
+    });
+    return hits;
   };
 
   /* Deterministic self-review of the generated HTML: exact slide
@@ -884,10 +967,31 @@
           onSlides.push(r.slideIndex + 1);
       });
       issues.push({ code: "text-on-image",
-        msg: onImage.length + " טקסטים על תמונה או איור בלי רקע מאחוריהם " +
+        msg: onImage.length + " טקסטים על תמונה או איור בלי הגנת קריאות " +
           "(שקופיות " + onSlides.join(", ") +
           "), ניגודיות נמוכה וטקסט עלול להיעלם בתוך התמונה" });
     }
+    /* generic grey translucent boxes behind text: the look
+       that repeated across decks and was rejected */
+    var greyBoxes = 0, gm;
+    var greyRe = /background(?:-color)?\s*:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/gi;
+    while ((gm = greyRe.exec(String(html))) !== null) {
+      var gr = +gm[1], gg = +gm[2], gb = +gm[3], ga = +gm[4];
+      if (Math.max(gr, gg, gb) - Math.min(gr, gg, gb) <= 18 &&
+          ga >= 0.25 && ga <= 0.95) greyBoxes++;
+    }
+    if (greyBoxes >= 2)
+      issues.push({ code: "grey-text-boxes",
+        msg: greyBoxes + " קופסאות רקע אפורות חצי־אטומות מאחורי טקסט. " +
+          "הסר אותן: קריאות מאזור שקט בצבעי הפלטה, ניגודיות וצל חזק, " +
+          "לא מלבנים אפורים גנריים" });
+    var underImage = PS.findScratchTextUnderImage(html);
+    if (underImage.length)
+      issues.push({ code: "text-under-image",
+        msg: underImage.length + " טקסטים מוסתרים מאחורי איור או תמונה " +
+          "(למשל \"" + underImage[0].text + "\" בשקופית " +
+          (underImage[0].slideIndex + 1) + "). הזז את הטקסט או את האיור " +
+          "כך ששום מילה לא מוסתרת מאחורי תמונה" });
     if (/<script[^>]*\ssrc\s*=|<iframe|javascript:/i.test(html))
       issues.push({ code: "external", msg: "נשארו משאבים חיצוניים או קישורים מסוכנים" });
     var placeholders = (String(html).match(/data-illustration/gi) || []).length;
@@ -3329,7 +3433,7 @@
           "class=\"step\" data-step לחשיפה הדרגתית, והערות דובר ב־<aside class=\"notes\">.",
         "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
-          "ואסור טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו.",
+          "ואסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק.",
         CHOREOGRAPHY_LINES.join("\n"),
         MECHANISM_LINES.join("\n"),
         COMPOSITION_LINES.join("\n"),
@@ -3402,7 +3506,7 @@
       var fixPrompt = [
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
-        "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו,",
+        "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, ואסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק,",
         "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
@@ -3772,7 +3876,7 @@
     "- שנה אך ורק את מה שהתבקש. שום שינוי נוסף: לא ניסוח, לא צבע, לא מיקום, לא גודל, לא אנימציה ולא תוכן שלא התבקש במפורש. אם לא בטוח, השאר כמו שהוא.",
     "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות, תאורה ופרספקטיבה כמו בהקשר שסופק. בלי מראה גנרי של AI: בלי גרדיאנט סגול, בלי צורות שטוחות בסגנון צייר, עם גרדיאנט, הצללה ועומק.",
     "- שמור על שלבי class=\"step\" data-step ועל אנימציות קיימות כפי שהן, אלא אם השינוי עצמו נוגע בהן. אנימציה שייכת לשלב ומופעלת ממצבו הגלוי, לא ממטפל click נפרד.",
-    "- תוויות לפחות 16px על החלק שהן מתארות, גוף טקסט לפחות 18px, ניגודיות גבוהה, בלי חפיפת אותיות ובלי גלישה. אסור טקסט על תמונה בלי רקע חצי־אטום או צל חזק מאחוריו.",
+    "- תוויות לפחות 16px על החלק שהן מתארות, גוף טקסט לפחות 18px, ניגודיות גבוהה, בלי חפיפת אותיות ובלי גלישה. אסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק.",
     "- בלי קבצים חיצוניים, בלי fetch/iframe/טפסים/onclick, בלי script חדש. CSS חדש רק בתוך <style> אחד עם סלקטורים ממוקדים לאלמנט או לשקף הזה בלבד, לא סלקטורים גלובליים.",
     "- איורים מוטמעים הוחלפו במצייני מקום data:image/svg+xml,ps-asset-N: שמור כל מציין כזה בדיוק כפי שהוא, אל תשנה ואל תמציא מציינים. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו. סצנה חדשה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים, מתואמים כשלם, לא תמונה שטוחה אחת."
   ];
@@ -3856,7 +3960,7 @@
       COMPOSITION_LINES.join("\n"),
       LAYERED_SCENE_LINES.join("\n"),
       "- תמונות קיימות נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. שימו לב: איורים מוטמעים הוחלפו במצייני מקום קצרים מהצורה data:image/svg+xml,ps-asset-N כדי שהבקשה תהיה קטנה; כל מציין כזה הוא תמונה אמיתית במצגת, שמרו את ה־src שלו בדיוק כפי שהוא, אל תשנו, אל תמחקו ואל תמציאו מציינים חדשים, והמערכת תחזיר את התמונה המקורית אחרי העריכה. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
-      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו.",
+      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
       "לפני החזרה בדוק: השינוי באמת יושם, מספר השקופיות נכון, ושום דבר אחר לא השתנה בלי סיבה.",
