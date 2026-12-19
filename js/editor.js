@@ -590,7 +590,7 @@
         "לחצו על טקסט כדי לערוך אותו במקום. לחצו על תמונה, תרשים או בלוק כדי לבחור, " +
         "גררו להזזה (קווי עזר ורודים מראים מרכז ויישור לאלמנטים אחרים, " +
         "האלמנט מתמגנט לקו בעדינות בלי להילכד, Alt תוך כדי גרירה מבטל מגנט), ידיות לשינוי גודל, " +
-        "חצים מזיזים אלמנט נבחר בצעד של 10px ו־Shift+חץ בצעד של 100px, " +
+        "חצים מזיזים אלמנט נבחר בצעד של 5px ו־Shift+חץ בצעד של 50px, " +
         "ולחיצה ארוכה על חץ מזיזה ברצף ובחלקות כמו גרירה, Esc מבטל גרירה, " +
         "Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
@@ -1123,7 +1123,8 @@
       cancelThumbRefresh();
       if (stageFrame && stageFrame.contentWindow)
         stageFrame.contentWindow.postMessage(
-          { type: "ps-nudge", key: e.key, shift: !!e.shiftKey }, "*");
+          { type: "ps-nudge", key: e.key, shift: !!e.shiftKey,
+            repeat: !!e.repeat }, "*");
       return;
     }
     var el = PS.selectedElement();

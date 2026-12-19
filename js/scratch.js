@@ -63,6 +63,31 @@
     "- כל רכיב שכבה עומד בפני עצמו: מיקום מוחלט או זרימה ברורה, גודל מפורש, בלי תלות בפיקסלים של תמונה מתחתיו, ובלי לחתוך רכיב אחד לשני חצאים בשתי תמונות. תווית של רכיב יושבת בתוך האלמנט שלו או צמודה אליו, כך שהזזת הרכיב מזיזה גם את התווית."
   ];
 
+  /* Mechanism animation + composition contract, shared by build,
+     completion and edit prompts. User feedback on a myocardial
+     infarction deck: composition was messy on many slides, letters
+     overlapped each other, and the animation was flat shapes laid
+     on top of each other half-heartedly, MS-Paint style, instead
+     of a mechanism actually developing over time (plaque ruptures,
+     fibrin arrives, a clot forms; a catheter enters the artery and
+     inflates a balloon). Reveal alone is not animation. */
+  var MECHANISM_LINES = [
+    "אנימציית מנגנון, לא רק חשיפה:",
+    "- לפחות תהליך מרכזי אחד במצגת מונפש באמת לאורך זמן, עם שלבי ביניים: לא אלמנט שנחשף ב־fade וזהו, אלא מנגנון שמתפתח מול העיניים במשך 1.5 עד 4 שניות, מצב התחלתי, מצבי ביניים, ומצב סופי, כך שהקהל רואה סיבה ותוצאה קורות. דוגמאות לרמה הנדרשת: פלאק בדופן עורק נסדק ונשבר, טסיות ופיברין מגיעים בזרם, רשת פיברין נארגת והקריש גדל וחוסם את החלל; צנתר נכנס לתוך העורק לאורך נתיב, מגיע לחסימה, הבלון מתנפח בהדרגה ודוחק את הפלאק לדופן, והזרימה חוזרת. אותו עיקרון בכל נושא: בוכנה שדוחסת ומציתה, חום שזורם במעגל, מים שממלאים, אות שעובר בעצב.",
+    "- טכניקה בקוד: @keyframes עם כמה תחנות ביניים (לא רק from/to), transition ארוך של 1.2 שניות ומעלה על transform/opacity/clip-path, stroke-dashoffset לציור נתיב או זרימה לאורך קו, offset-path או translate לאורך מסלול, scale הדרגתי של בלון או קריש, חלקיקים קטנים שזורמים בכיוון אחד. שלב step אחד יכול להפעיל רצף שלם עם transition-delay מדורג בין רכיבים, כל רכיב מתחיל כשהקודם כמעט סיים, כמו סיפור קצר בתוך השלב.",
+    "- התווית עוקבת אחרי החלק הנע או מופיעה כשהוא מגיע למקומו, לא מרחפת במקום קבוע בזמן שהסצנה משתנה מתחתיה. אם חלק זז מרחק גדול, התווית שלו זזה איתו באותו transform.",
+    "- אסור מראה צורות שטוחות חצי כוח, סגנון צייר: לא עיגולים ומלבנים במילוי שטוח אחד עם קו מתאר שחור שמונחים אחד על השני. כל רכיב סצנה מקבל עומק: גרדיאנט או הצללה, עובי קו משתנה, צל רך, חומריות שמתאימה לעולם החזותי, ופרטים קטנים שמסבירים, חתך דופן עם שכבות, מרקם, ברק. אם רכיב נראה כמו צורה גאומטרית חשופה, הוא לא גמור.",
+    "- אנימציה היא הסבר, לא קישוט: כל תנועה עונה על שאלה, מה זז, לאן, ומה זה גורם. תנועה שלא מסבירה כלום, ריחוף, סיבוב דקורטיבי, פעימה על כל דבר, מוחקת את האפקט של התנועה שכן מסבירה."
+  ];
+  var COMPOSITION_LINES = [
+    "קומפוזיציה מאוזנת בכל שקף, בלי בלגן ובלי חפיפות:",
+    "- נקודת מוקד אחת ברורה לשקף: האלמנט החשוב ביותר הוא הגדול או הבולט ביותר, והעין יודעת לאן ללכת קודם. היררכיה בגדלים: כותרת, ויזואליה מרכזית, הסבר, תוויות, בסדר גודל יורד וברור, לא הכול באותו גודל ובאותו משקל.",
+    "- מרחב נשימה: שוליים של לפחות 48px מקצות השקף, רווח נדיב בין גושים, והויזואליה המרכזית תופסת בערך 40 עד 60 אחוז מהשקף. אזור ריק מכוון הוא חלק מהקומפוזיציה, לא תקלה שצריך למלא. שקף צפוף שבו כל פינה מלאה ושקף ריק שבו הכול קטן באמצע הם שניהם כשל קומפוזיציה.",
+    "- אזור טקסט ואזור ויזואליה מופרדים או משולבים בכוונה: טקסט לא יושב על חלקי תרשים, תווית לא מכסה את החלק שהיא מתארת, ושום אות לא עולה על אות אחרת. לפני החזרה, עבור שקף שקף וודא שאין שתי תיבות טקסט או תוויות שחופפות, אין טקסט שנחתך בקצה, ואין אלמנט שיוצא מגבולות 1280×720.",
+    "- יישור מכוון: אלמנטים חולקים קווי יישור, שוליים, מרכזים, קו בסיס, גם בקומפוזיציה אסימטרית. מיקום שנראה מקרי, כמה פיקסלים מהיישור, נראה כמו בלגן גם כשהתוכן נכון.",
+    "- איזון משקל: גוש כבד בצד אחד מאוזן בכותרת, מספר או מרחב ריק בצד השני. לא כל התוכן דחוס בחצי אחד של השקף כשהחצי השני ריק בלי סיבה."
+  ];
+
   PS.buildScratchPrompt = function (opts) {
     opts = opts || {};
     var request = String(opts.request || "").trim();
@@ -92,6 +117,8 @@
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. לא תמונה יפה ליד טקסט.",
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
       CHOREOGRAPHY_LINES.join("\n"),
+      MECHANISM_LINES.join("\n"),
+      COMPOSITION_LINES.join("\n"),
       "- שכבת רקע אחת בלבד לכל שקף: רקע השקופית עצמו (ה־section.slide) הוא הרקע. אסור לערום רקע על רקע: לא div רקע מלא־שקף מעל רקע צבע של השקופית, לא סצנת רקע כפולה מוסתרת מתחת לרקע אחר, ולא שכבת צבע נוספת מתחת לתמונת הרקע. אם יש תמונת או סצנת רקע, היא יושבת ישירות על השקופית והשקופית עצמה בלי רקע צבע מתחרה מתחתיה, מלבד צבע בסיס אחד זהה לגוון הסצנה למקרה של טעינה. כל שכבה ויזואלית חייבת להיות נראית ומוצדקת; שכבה מוסתרת מתחת לאחרת היא פסולת שמבלבלת עריכה.",
       LAYERED_SCENE_LINES.join("\n"),
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
@@ -112,7 +139,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, כל סצנה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים ולא מתמונה שטוחה אחת, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, כל סצנה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים ולא מתמונה שטוחה אחת, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, אין צורות שטוחות חצי כוח בסגנון צייר, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת ושום תווית לא חופפת טקסט או תווית אחרת, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -629,6 +656,97 @@
     return { html: out, fixed: risks.length, risks: risks };
   };
 
+  /* ---- letters on top of letters ----
+     Static overlap estimate: absolutely positioned leaf text
+     elements (inline style or class rule) get a box from their
+     top/left (or right), explicit width/height when present and
+     a font-size based text estimate otherwise; SVG <text> labels
+     get a box from x/y. Two boxes on the same slide overlapping
+     by more than a quarter of the smaller one means the audience
+     sees letters stacked on letters, the reported mess. This is
+     an estimate without layout, so thresholds are conservative:
+     incidental touching is not flagged, real stacking is. */
+  function pxNum(v) {
+    var m = String(v || "").match(/^(-?\d+(?:\.\d+)?)px$/i);
+    return m ? parseFloat(m[1]) : null;
+  }
+  PS.findScratchTextOverlaps = function (html) {
+    var source = String(html || "");
+    var css = cssRulesOf(source);
+    var markup = markupOnly(source);
+    var starts = [];
+    var secRe = /<section\b[^>]*>/gi, sm;
+    while ((sm = secRe.exec(markup)) !== null) {
+      var cls = sm[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+      if (/\bdata-slide\b/i.test(sm[0]) ||
+          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
+        starts.push({ at: sm.index, end: sm.index + sm[0].length });
+    }
+    var overlaps = [];
+    starts.forEach(function (s, slideIndex) {
+      var body = markup.slice(s.end,
+        slideIndex + 1 < starts.length ? starts[slideIndex + 1].at
+                                       : markup.length)
+        .replace(/<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>[\s\S]*?<\/aside\s*>/gi, "");
+      var boxes = [];
+      var leafRe = /<(h[1-6]|p|span|li|figcaption|label|td|th|div)\b([^>]*)>([^<]{2,300})<\/\1\s*>/gi;
+      var m;
+      while ((m = leafRe.exec(body)) !== null) {
+        var text = m[3].replace(/\s+/g, " ").trim();
+        if (text.length < 2) continue;
+        var attrs = parseAttrs(m[2]);
+        var el = { tag: m[1].toLowerCase(), attrs: attrs,
+          id: attrs.id || "",
+          classes: String(attrs.class || "").split(/\s+/).filter(Boolean),
+          style: attrs.style || "" };
+        var decls = effectiveDecls(el, css);
+        if (!/^(absolute|fixed)$/i.test(String(decls.position || "").trim()))
+          continue;
+        var top = pxNum(decls.top);
+        var left = pxNum(decls.left);
+        var right = pxNum(decls.right);
+        var font = pxNum(decls["font-size"]) || 20;
+        var width = pxNum(decls.width) || pxNum(decls["max-width"]) ||
+          Math.min(900, Math.max(40, text.length * font * 0.52));
+        if (left == null && right != null) left = 1280 - right - width;
+        if (top == null || left == null) continue;
+        var height = pxNum(decls.height) ||
+          Math.ceil(width > 0 ? (text.length * font * 0.52) / width : 1) *
+            font * 1.35;
+        boxes.push({ x: left, y: top, w: width, h: height,
+          text: text.slice(0, 40) });
+      }
+      var svgTextRe = /<text\b([^>]*)>([^<]{2,120})<\/text\s*>/gi;
+      while ((m = svgTextRe.exec(body)) !== null) {
+        var sa = parseAttrs(m[1]);
+        var sx = parseFloat(sa.x), sy = parseFloat(sa.y);
+        if (!isFinite(sx) || !isFinite(sy)) continue;
+        var sfont = parseFloat(sa["font-size"]) || 18;
+        var stext = m[2].replace(/\s+/g, " ").trim();
+        var sw = Math.max(30, stext.length * sfont * 0.52);
+        var anchor = String(sa["text-anchor"] || "").toLowerCase();
+        if (anchor === "middle") sx -= sw / 2;
+        else if (anchor === "end") sx -= sw;
+        boxes.push({ x: sx, y: sy - sfont, w: sw, h: sfont * 1.3,
+          text: stext.slice(0, 40) });
+      }
+      for (var a = 0; a < boxes.length; a++)
+        for (var b = a + 1; b < boxes.length; b++) {
+          var A = boxes[a], B = boxes[b];
+          var ox = Math.min(A.x + A.w, B.x + B.w) - Math.max(A.x, B.x);
+          var oy = Math.min(A.y + A.h, B.y + B.h) - Math.max(A.y, B.y);
+          if (ox <= 4 || oy <= 4) continue;
+          var area = ox * oy;
+          var smaller = Math.min(A.w * A.h, B.w * B.h);
+          if (smaller > 0 && area / smaller > 0.25 && area > 400)
+            overlaps.push({ slideIndex: slideIndex,
+              a: A.text, b: B.text,
+              ratio: Math.round(100 * area / smaller) });
+        }
+    });
+    return overlaps;
+  };
+
   /* Deterministic self-review of the generated HTML: exact slide
      count, readability (tiny text, low contrast pairs), overlap
      risk (many absolutely positioned blocks, overlong slides),
@@ -651,6 +769,82 @@
       if (info.textLength < 12)
         issues.push({ code: "empty", msg: "שקופית " + (i + 1) + " כמעט ריקה" });
     });
+    /* composition per slide: crowded (many elements / absolute
+       blocks / long text together) and sparse (little text and
+       no visual at all) both read as broken layout */
+    (function () {
+      var markup = markupOnly(html);
+      var starts = [];
+      var secRe = /<section\b[^>]*>/gi, sm;
+      while ((sm = secRe.exec(markup)) !== null) {
+        var cls = sm[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+        if (/\bdata-slide\b/i.test(sm[0]) ||
+            (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
+          starts.push({ at: sm.index, end: sm.index + sm[0].length });
+      }
+      starts.forEach(function (s, i) {
+        var body = markup.slice(s.end,
+          i + 1 < starts.length ? starts[i + 1].at : markup.length);
+        var elements = (body.match(/<[a-z][^>]*>/gi) || []).length;
+        var abs = (body.match(/position\s*:\s*absolute/gi) || []).length;
+        var visuals = (body.match(/<(svg|img|canvas)\b/gi) || []).length;
+        var info = infos[i] || { textLength: 0 };
+        if (elements > 90 || abs > 20 ||
+            (info.textLength > 650 && elements > 55))
+          issues.push({ code: "crowded-composition",
+            msg: "שקופית " + (i + 1) + " צפופה: " + elements +
+              " אלמנטים, " + abs + " במיקום מוחלט, אין מרחב נשימה " +
+              "והיררכיה ברורה, סיכון ממשי לבלגן וחפיפות" });
+        else if (info.textLength >= 12 && info.textLength < 70 &&
+                 visuals === 0)
+          issues.push({ code: "sparse-composition",
+            msg: "שקופית " + (i + 1) + " דלילה: מעט טקסט ובלי " +
+              "ויזואליה, נראית ריקה ולא גמורה" });
+      });
+    })();
+    /* letters on top of letters, labels on labels */
+    var overlaps = PS.findScratchTextOverlaps(html);
+    if (overlaps.length) {
+      var oSlides = [];
+      overlaps.forEach(function (o) {
+        if (oSlides.indexOf(o.slideIndex + 1) < 0)
+          oSlides.push(o.slideIndex + 1);
+      });
+      issues.push({ code: "text-overlap",
+        msg: overlaps.length + " חפיפות טקסט או תוויות (שקופיות " +
+          oSlides.join(", ") + "), למשל \"" + overlaps[0].a +
+          "\" על \"" + overlaps[0].b + "\": אותיות עולות אחת על " +
+          "השנייה, חובה להזיז, לקצר או לארגן מחדש את הפריסה" });
+    }
+    /* mechanism animation: reveal-only decks have short fades and
+       nothing that develops over time */
+    (function () {
+      var src = String(html || "");
+      var keyframes = (src.match(/@keyframes\b/gi) || []).length;
+      var longTrans = (src.match(
+        /transition[^;{}]*?(\d+(?:\.\d+)?)s/gi) || []).filter(
+        function (t) {
+          var durs = t.match(/(\d+(?:\.\d+)?)s/gi) || [];
+          return durs.some(function (d) {
+            return parseFloat(d) >= 1.2; });
+        }).length;
+      var pathMotion = (src.match(
+        /stroke-dashoffset|offset-path|offset-distance/gi) || []).length;
+      if (count >= 4 && keyframes === 0 && longTrans < 2 &&
+          pathMotion === 0)
+        issues.push({ code: "no-mechanism-animation",
+          msg: "אין אנימציית מנגנון: רק חשיפות קצרות, בלי @keyframes, " +
+            "בלי מעברים ארוכים ובלי תנועה לאורך נתיב. תהליך מרכזי " +
+            "אחד לפחות חייב להתפתח לאורך זמן עם שלבי ביניים" });
+      var shapes = (src.match(
+        /<(rect|circle|ellipse|polygon)\b/gi) || []).length;
+      var depth = (src.match(
+        /linearGradient|radialGradient|<filter\b|box-shadow|drop-shadow/gi) || []).length;
+      if (shapes >= 14 && depth === 0)
+        issues.push({ code: "flat-shapes",
+          msg: shapes + " צורות גאומטריות שטוחות בלי גרדיאנט, צל או " +
+            "עומק: מראה צייר חצי כוח, צריך הצללה וחומריות" });
+    })();
     var tiny = String(html).match(/font-size\s*:\s*(\d+(?:\.\d+)?)px/gi) || [];
     var tinyCount = tiny.filter(function (s) {
       return parseFloat(s.replace(/[^0-9.]/g, "")) < 14;
@@ -1394,7 +1588,7 @@
      holds a little past the capture point so it is felt, then
      releases gradually with no jump and no trap (Alt disables
      the magnet), and the selected element nudges with arrow keys
-     (10px, Shift+arrow 100px; holding an arrow glides immediately
+     (5px, Shift+arrow 50px; holding an arrow glides immediately
      on rAF, transform-only, and saves once on
      release). Undo/redo patches the live DOM in place instead
      of reloading the iframe, so the element simply moves back. */
@@ -1411,6 +1605,7 @@
     "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
     "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null,nudgeBase='',nudgeDx=0,nudgeDy=0;" +
     "var nudgeHeld={},nudgeShift=false,nudgeLoop=null,nudgeHoldStart=0,nudgeLastTick=0;" +
+    "var nudgeLastSeen=0,nudgeRepeatSeen=false;" +
     "var nudgeRect=null,nudgeStartDx=0,nudgeStartDy=0,nudgeCache=null,nudgeSafetyAt=0;" +
     "var SNAP=12,SNAP_PULL=22,SNAP_HOLD=17,SNAP_RELEASE=30;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
@@ -1551,7 +1746,8 @@
     "freeze:freezeAddrs(freeze,el),transform:el.style.transform||'',nudge:!!nudge},'*');}catch(e){}}" +
     "function nowMs(){return (window.performance&&performance.now)?performance.now():Date.now();}" +
     "function stopNudgeLoop(){if(nudgeLoop!=null){if(window.cancelAnimationFrame)" +
-    "cancelAnimationFrame(nudgeLoop);nudgeLoop=null;}nudgeHeld={};}" +
+    "cancelAnimationFrame(nudgeLoop);clearTimeout(nudgeLoop);nudgeLoop=null;}" +
+    "nudgeHeld={};nudgeRepeatSeen=false;}" +
     "function postNudgeActive(on){try{parent.postMessage(" +
     "{type:'ps-nudge-active',active:!!on},'*');}catch(e){}}" +
     "function flushNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
@@ -1559,7 +1755,13 @@
     "if(!nudgeEl)return;var el=nudgeEl,chain=nudgeChain,freeze=nudgeFreeze;" +
     "var rect=nudgeRect,sdx=nudgeStartDx,sdy=nudgeStartDy,dx=nudgeDx,dy=nudgeDy;" +
     "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;" +
-    "unfreeze(chain,freeze);" +
+    "/* Keep transitions frozen two frames past release: removing" +
+    "   transition:none in the same frame as the final transform" +
+    "   lets the deck transition chase the last position, so the" +
+    "   element keeps sliding after keyup. No inertia. */" +
+    "if(window.requestAnimationFrame)requestAnimationFrame(function(){" +
+    "requestAnimationFrame(function(){unfreeze(chain,freeze);});});" +
+    "else unfreeze(chain,freeze);" +
     "/* Cache geometry for the next hold on the same element: no" +
     "   getComputedStyle / rect read (forced style+layout of the" +
     "   whole scene) before the first frame of movement. */" +
@@ -1769,7 +1971,7 @@
     "if(nudgeTimer)clearTimeout(nudgeTimer);" +
     "nudgeTimer=setTimeout(flushNudge,900);}" +
     "/* Glide starts on the very next frame, no dead delay: the" +
-    "   initial 10/100px step lands instantly on keydown, then" +
+    "   initial 5/50px step lands instantly on keydown, then" +
     "   rAF velocity (transform writes only, cached geometry," +
     "   no layout reads) takes over from 45% speed and reaches" +
     "   full speed in 180ms, so direction is obvious at once" +
@@ -1777,23 +1979,30 @@
     "   still exactly one step. */" +
     "function nudgeTick(ts){nudgeLoop=null;" +
     "if(!selected||!nudgeEl||!Object.keys(nudgeHeld).length)return;" +
+    "/* Lost-keyup guard: once repeats flow, 300ms of silence" +
+    "   means release happened unseen; stop dead, no glide-on. */" +
+    "if(nudgeRepeatSeen&&nowMs()-nudgeLastSeen>300){flushNudge();return;}" +
     "var now=(typeof ts==='number'&&ts)?ts:nowMs();" +
     "var dt=Math.min(50,Math.max(0,now-nudgeLastTick));nudgeLastTick=now;" +
     "var heldMs=Math.max(0,now-nudgeHoldStart);" +
     "var vx=0,vy=0;for(var k in nudgeHeld){vx+=NUDGE_DIRS[k][0];vy+=NUDGE_DIRS[k][1];}" +
     "if((vx||vy)&&dt>0){var len=Math.sqrt(vx*vx+vy*vy);" +
     "var ramp=Math.min(1,heldMs/180);ramp=ramp*ramp*(3-2*ramp);" +
-    "var speed=(nudgeShift?2200:560)*(0.45+0.55*ramp);" +
+    "var speed=(nudgeShift?1100:280)*(0.45+0.55*ramp);" +
     "nudgeDx+=vx/len*speed*dt/1000;nudgeDy+=vy/len*speed*dt/1000;" +
     "applyNudgeVisual();}" +
     "nudgeLoop=window.requestAnimationFrame?requestAnimationFrame(nudgeTick):" +
     "setTimeout(function(){nudgeTick(nowMs());},16);}" +
-    "function startNudgeHold(key,shift){if(!NUDGE_DIRS[key]||!selected||drag)return false;" +
+    "function startNudgeHold(key,shift,repeat){if(!NUDGE_DIRS[key]||!selected||drag)return false;" +
+    "nudgeLastSeen=nowMs();if(repeat)nudgeRepeatSeen=true;" +
+    "/* Queued repeat after keyup must not restart the glide:" +
+    "   repeats only heartbeat a live hold. */" +
+    "if(repeat&&!nudgeHeld[key])return true;" +
     "ensureNudge();nudgeShift=!!shift;armNudgeSafety();" +
     "if(nudgeHeld[key])return true; /* key repeat: loop drives it */" +
     "var first=!Object.keys(nudgeHeld).length;" +
     "nudgeHeld[key]=true;" +
-    "var step=shift?100:10;" +
+    "var step=shift?50:5;" +
     "nudgeDx+=NUDGE_DIRS[key][0]*step;nudgeDy+=NUDGE_DIRS[key][1]*step;" +
     "applyNudgeVisual();" +
     "if(first){nudgeHoldStart=nowMs();nudgeLastTick=nudgeHoldStart;" +
@@ -1913,7 +2122,7 @@
     "try{parent.postMessage({type:'ps-patch-done',ok:ok,changedSlides:changed},'*');}" +
     "catch(e){}}" +
     "window.addEventListener('message',function(e){var d=e.data||{};" +
-    "if(d.type==='ps-nudge')startNudgeHold(d.key,!!d.shift);" +
+    "if(d.type==='ps-nudge')startNudgeHold(d.key,!!d.shift,!!d.repeat);" +
     "else if(d.type==='ps-nudge-end')endNudgeHold(d.key||null);" +
     "else if(d.type==='ps-patch-html')patchDeckHtml(d.html,d.prevHtml);" +
     "else if(d.type==='ps-goto'){flushNudge();select(null);}});" +
@@ -1938,8 +2147,8 @@
     "redo:hk==='y'||!!e.shiftKey},'*');}catch(err){}return;}}" +
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
     "else if(selected)select(null);return;}" +
-    "/* Arrow keys nudge the selected element: 10px per press," +
-    "   Shift+arrow 100px (ten presses). Holding the arrow glides" +
+    "/* Arrow keys nudge the selected element: 5px per press," +
+    "   Shift+arrow 50px (ten presses). Holding the arrow glides" +
     "   immediately on rAF, like dragging; key-repeat" +
     "   events are ignored, the glide loop drives the movement," +
     "   and the whole hold saves once on release. Physical" +
@@ -1953,7 +2162,7 @@
     "if(ae&&(ae.isContentEditable||(ae.closest&&ae.closest('[contenteditable]'))))return;" +
     "if(e.target&&e.target.closest&&e.target.closest('[contenteditable]'))return;" +
     "e.preventDefault();e.stopPropagation();" +
-    "startNudgeHold(e.key,!!e.shiftKey);},true);" +
+    "startNudgeHold(e.key,!!e.shiftKey,!!e.repeat);},true);" +
     "document.addEventListener('keyup',function(e){" +
     "if(e.key==='Shift')nudgeShift=false;" +
     "if(/^Arrow/.test(e.key))endNudgeHold(e.key);},true);" +
@@ -2674,6 +2883,8 @@
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
           "ואסור טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו.",
         CHOREOGRAPHY_LINES.join("\n"),
+        MECHANISM_LINES.join("\n"),
+        COMPOSITION_LINES.join("\n"),
         LAYERED_SCENE_LINES.join("\n"),
         "החזר אך ורק את " + missing + " תגיות ה־section, בלי מסמך HTML, " +
           "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
@@ -2906,6 +3117,8 @@
       "- שמור על החוזה הטכני: section.slide עם data-slide, שלבי class=\"step\" data-step, הערות aside.notes, window.__PS_GOTO__, postMessage ps-slide, בלי קבצים חיצוניים חוץ מ־Google Fonts, בלי fetch/iframe/טפסים/onclick.",
       "- שמור על הכוריאוגרפיה, ואם השינוי נוגע בתנועה או בחשיפה, יישר אותה לפי הכללים האלה בלי לשנות תוכן שלא התבקש:",
       CHOREOGRAPHY_LINES.join("\n"),
+      MECHANISM_LINES.join("\n"),
+      COMPOSITION_LINES.join("\n"),
       LAYERED_SCENE_LINES.join("\n"),
       "- תמונות קיימות נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. שימו לב: איורים מוטמעים הוחלפו במצייני מקום קצרים מהצורה data:image/svg+xml,ps-asset-N כדי שהבקשה תהיה קטנה; כל מציין כזה הוא תמונה אמיתית במצגת, שמרו את ה־src שלו בדיוק כפי שהוא, אל תשנו, אל תמחקו ואל תמציאו מציינים חדשים, והמערכת תחזיר את התמונה המקורית אחרי העריכה. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
       "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו.",

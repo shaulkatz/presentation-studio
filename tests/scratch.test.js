@@ -44,6 +44,9 @@ function scratchHtml(count, opts) {
       '<p style="font-size:22px">הסבר קונקרטי עם דוגמה מהחיים, שלב ' + (i + 1) + ".</p>" +
       '<div class="step" data-step="1">שכבה ראשונה</div>' +
       '<div class="step" data-step="2">שכבה שנייה עם תווית</div>' +
+      '<svg viewBox="0 0 400 200"><defs><linearGradient id="g' + i + '">' +
+      '<stop offset="0" stop-color="#7ec8f7"/><stop offset="1" stop-color="#0b3d91"/>' +
+      '</linearGradient></defs><rect width="400" height="200" fill="url(#g' + i + ')"/></svg>' +
       (opts.illustration && i === 1
         ? '<img data-illustration="air conditioner copper coil cutaway, no text" alt="סליל נחושת">'
         : "") +
@@ -53,7 +56,10 @@ function scratchHtml(count, opts) {
   }
   return "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><meta charset=\"UTF-8\">" +
     "<title>איך מזגן עובד</title><style>.slide{width:1280px;height:720px}" +
-    ".label{font-size:18px}</style></head><body>" + slides.join("\n") +
+    ".label{font-size:18px}" +
+    "@keyframes flow{0%{transform:translateX(0)}50%{transform:translateX(120px)}100%{transform:translateX(240px)}}" +
+    ".step.visible .flow{animation:flow 2.4s ease both;transition:transform 1.6s ease}" +
+    "</style></head><body>" + slides.join("\n") +
     "<script>var i=0;window.__PS_GOTO__=function(n){i=n;};" +
     "document.addEventListener('keydown',function(){});<\/script></body></html>";
 }
@@ -121,6 +127,19 @@ function geminiText(text) {
     editPrompt.includes("סצנות בשכבות"),
     "layered scenes: every component its own named element, " +
     "generated image stays background only");
+  assert.ok(prompt.includes("אנימציית מנגנון, לא רק חשיפה") &&
+    prompt.includes("פלאק") && prompt.includes("פיברין") &&
+    prompt.includes("צנתר") && prompt.includes("בלון מתנפח") &&
+    prompt.includes("שלבי ביניים") &&
+    prompt.includes("סגנון צייר") &&
+    prompt.includes("קומפוזיציה מאוזנת") &&
+    prompt.includes("נקודת מוקד אחת") &&
+    prompt.includes("מרחב נשימה") &&
+    prompt.includes("שום אות לא עולה על אות אחרת") &&
+    editPrompt.includes("אנימציית מנגנון") &&
+    editPrompt.includes("קומפוזיציה מאוזנת"),
+    "mechanism animation + balanced composition contract in " +
+    "build and edit prompts");
   assert.strictEqual(PS.normalizeBuildMode(undefined), "scratch", "default scratch");
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
@@ -153,6 +172,36 @@ function geminiText(text) {
     const good = PS.reviewScratchHtml(scratchHtml(8), 8);
     assert.strictEqual(good.issues.length, 0, JSON.stringify(good.issues));
     console.log("✓ ביקורת עצמית דטרמיניסטית: ספירה, קריאות, הערות");
+    /* composition + mechanism + overlap review: letters stacked
+       on letters, crowded slide, reveal-only deck and flat
+       shapes are all flagged for the repair pass */
+    const messy = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head>" +
+      "<title>אוטם</title><style>.slide{width:1280px;height:720px}" +
+      ".label{position:absolute;font-size:20px}</style></head><body>" +
+      Array.from({ length: 4 }, (_, i) =>
+        '<section class="slide" data-slide><h1>שקופית ' + (i + 1) + "</h1>" +
+        '<p class="label" style="top:200px;left:300px">פלאק נשבר בדופן</p>' +
+        '<p class="label" style="top:205px;left:310px">פיברין מגיע לקריש</p>' +
+        "<svg>" + "<rect width=\"40\" height=\"40\"/>".repeat(16) + "</svg>" +
+        '<aside class="notes">הערות דובר.</aside></section>').join("") +
+      "</body></html>";
+    const messyReview = PS.reviewScratchHtml(messy, 4);
+    assert.ok(messyReview.issues.some((i) => i.code === "text-overlap"),
+      "stacked labels flagged: " + JSON.stringify(messyReview.issues));
+    assert.ok(PS.findScratchTextOverlaps(messy).length >= 4,
+      "overlap finder reports per slide");
+    assert.ok(messyReview.issues.some(
+      (i) => i.code === "no-mechanism-animation"),
+      "reveal-only deck flagged for missing mechanism animation");
+    assert.ok(messyReview.issues.some((i) => i.code === "flat-shapes"),
+      "flat MS-Paint shapes flagged");
+    const crowded = scratchHtml(4).replace("</section>",
+      "<div>".repeat(100) + "</div>".repeat(100) + "</section>");
+    assert.ok(PS.reviewScratchHtml(crowded, 4).issues.some(
+      (i) => i.code === "crowded-composition"),
+      "crowded slide composition flagged");
+    console.log("✓ ביקורת: חפיפת אותיות, קומפוזיציה צפופה, " +
+      "אנימציית מנגנון חסרה, צורות שטוחות");
   }
 
   /* text over an image: white explanation line over a light-blue
@@ -893,18 +942,18 @@ function geminiText(text) {
     assert.strictEqual(img.style.animation, "none",
       "animation stays off after release so position sticks");
     assert.ok(!img.classList.contains("ps-dragging"), "freeze class removed");
-    /* arrow keys: 10px, Shift+arrow 100px, saved once on keyup.
+    /* arrow keys: 5px, Shift+arrow 50px, saved once on keyup.
        A tap is exactly one step: no glide before the delay. */
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-50px,-25px)"),
-      "arrow nudges 10px, got " + img.style.transform);
+    assert.ok(img.style.transform.includes("translate(-55px,-25px)"),
+      "arrow nudges 5px, got " + img.style.transform);
     fireD("keyup", { target: body, key: "ArrowRight" });
     fireD("keydown", { target: body, key: "ArrowDown", shiftKey: true });
-    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
-      "Shift+arrow nudges 100px, got " + img.style.transform);
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+      "Shift+arrow nudges 50px, got " + img.style.transform);
     fireD("keyup", { target: body, key: "ArrowDown" });
     const nudgePost = postedD.filter((d) => d.type === "ps-element-transform").pop();
-    assert.ok(nudgePost.nudge && nudgePost.dx === -50 && nudgePost.dy === 75,
+    assert.ok(nudgePost.nudge && nudgePost.dx === -55 && nudgePost.dy === 25,
       "nudge burst saved once");
     /* Long press glides immediately on rAF, no dead delay: the
        element moves from the first frame in small increments,
@@ -922,25 +971,25 @@ function geminiText(text) {
     const postsBeforeHold = postedD
       .filter((d) => d.type === "ps-element-transform").length;
     fireD("keydown", { target: body, key: "ArrowLeft" });
-    assert.ok(img.style.transform.includes("translate(-60px,75px)"),
+    assert.ok(img.style.transform.includes("translate(-60px,25px)"),
       "initial step lands instantly on keydown, got " + img.style.transform);
     assert.ok(postedD.some((d) => d.type === "ps-nudge-active" && d.active),
       "hold start posted so parent renders nothing during the hold");
     tickNudge(160);
-    const earlyM = img.style.transform.match(/translate\((-?[\d.]+)px,75px\)/);
-    assert.ok(earlyM && +earlyM[1] < -75,
+    const earlyM = img.style.transform.match(/translate\((-?[\d.]+)px,25px\)/);
+    assert.ok(earlyM && +earlyM[1] < -70,
       "glide already moving within 160ms, no dead delay, got " +
       img.style.transform);
     let prevX = +earlyM[1], maxFrameStep = 0;
     for (let t = 0; t < 52; t++) {
       fireD("keydown", { target: body, key: "ArrowLeft", repeat: true });
       tickNudge(16);
-      const m = img.style.transform.match(/translate\((-?[\d.]+)px,75px\)/);
+      const m = img.style.transform.match(/translate\((-?[\d.]+)px,25px\)/);
       maxFrameStep = Math.max(maxFrameStep, Math.abs(+m[1] - prevX));
       prevX = +m[1];
     }
     assert.ok(prevX < -180, "held arrow glides far, got x=" + prevX);
-    assert.ok(maxFrameStep <= 11,
+    assert.ok(maxFrameStep <= 6,
       "glide is smooth, max frame step " + maxFrameStep + "px");
     assert.strictEqual(postedD
       .filter((d) => d.type === "ps-element-transform").length,
@@ -954,19 +1003,28 @@ function geminiText(text) {
     assert.ok(postedD.some((d) => d.type === "ps-nudge-active" && !d.active),
       "hold end posted after the single save");
     fireD("keyup", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
       "opposite hold returns element, got " + img.style.transform);
+    /* release stops dead: no inertia frames, and a queued
+       key-repeat arriving after keyup does not restart glide */
+    tickNudge(500);
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+      "no sliding after release, got " + img.style.transform);
+    fireD("keydown", { target: body, key: "ArrowRight", repeat: true });
+    tickNudge(500);
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+      "late repeat does not restart glide, got " + img.style.transform);
     /* arrows never steal the caret while editing text */
     docD.activeElement = { isContentEditable: true, closest: () => null };
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
       "no nudge while editing text");
     docD.activeElement = body;
     /* Esc mid-drag reverts */
     fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 2 });
     fireD("pointermove", { target: img, clientX: 650, clientY: 350, altKey: true });
     fireD("keydown", { target: body, key: "Escape" });
-    assert.ok(img.style.transform.includes("translate(-50px,75px)"),
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
       "Esc reverts drag, got " + img.style.transform);
     /* visible labeled undo/redo buttons + edit-bridge history
        forwarding + empty-history feedback */
@@ -1164,7 +1222,7 @@ function geminiText(text) {
         sec.appendChild(new DEl("img", "hero"));
         return b;
       };
-      const prevRoot = mkTree("כרטיס טקסט", "transform:translate(-40px,75px)");
+      const prevRoot = mkTree("כרטיס טקסט", "transform:translate(-50px,25px)");
       const nextRoot = mkTree("כרטיס אחרי ביטול", "");
       ctxD.DOMParser = class {
         parseFromString(html) {
@@ -1176,7 +1234,7 @@ function geminiText(text) {
       fireD("pointerup", { target: img, clientX: 600, clientY: 300 });
       assert.ok(img.classList.contains("ps-drag-selected"),
         "image selected before undo");
-      assert.ok(img.style.transform.includes("translate(-40px,75px)"),
+      assert.ok(img.style.transform.includes("translate(-50px,25px)"),
         "pre-undo position, got " + img.style.transform);
       (handlersD.message || []).forEach((fn) => fn({ data: {
         type: "ps-patch-html", html: "PATCH-NEXT", prevHtml: "PATCH-PREV" } }));
