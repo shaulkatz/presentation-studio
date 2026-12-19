@@ -2886,9 +2886,10 @@
       .catch(function () { if (timer) clearTimeout(timer); return url; });
   }
 
-  /* Fill ONLY empty <img data-illustration="..."> placeholders
-     through the existing chain: Codex local, Cloudflare free,
-     Wikimedia fallback. An img that already has a src is a filled
+  /* Fill ONLY empty <img data-illustration="..."> placeholders.
+     Codex local creates the image (user preference, image gen);
+     Cloudflare/Wikimedia are failure fallbacks only, never a
+     faster-source swap. An img that already has a src is a filled
      illustration saved in the deck: it is kept byte-for-byte and
      never regenerated, on load, refresh or AI edit. Sequential,
      capped, with progress. Failures leave a labelled box, never
@@ -2943,7 +2944,7 @@
         if (typeof opts.onProgress === "function")
           opts.onProgress(i + 1, todo.length);
         onStatus("יוצר איור " + (i + 1) + " מתוך " + todo.length +
-          " למצגת מאפס…");
+          " ב־Codex מקומי (image gen, נתיב מהיר)…");
         function place(src, provider) {
           used[provider]++;
           var filled = markFilled(tag, provider);
@@ -2976,9 +2977,16 @@
         }
         if (visualMode === "free") return wikimedia();
         var codexTry = (opts.companionAvailable && PS.generateCodexIllustration)
-          ? PS.generateCodexIllustration(prompt, { companionUrl: opts.companionUrl })
+          ? PS.generateCodexIllustration(prompt, {
+                companionUrl: opts.companionUrl, signal: opts.signal })
               .then(function (src) { place(src, "codex"); return true; })
-              .catch(function () { return false; })
+              .catch(function (err) {
+                if (err && err.code === "ABORTED") throw err;
+                onStatus("Codex לא הצליח ליצור את האיור (" +
+                  (err && err.message ? err.message : "שגיאה") +
+                  "), עוברים לגיבוי חינמי…");
+                return false;
+              })
           : Promise.resolve(false);
         return codexTry.then(function (done) {
           if (done) return null;
@@ -3884,6 +3892,7 @@
       callOpts = callOpts || {};
       return PS.buildHtmlWithCodex(prompt, {
           companionUrl: opts.companionUrl,
+          signal: opts.signal,
           mode: callOpts.mode || "document",
           effort: callOpts.effort ||
             (editSize.size === "small" ? "minimal" : "medium") })
@@ -4028,9 +4037,9 @@
       if (realisticEdit) {
         if (cancelled()) return Promise.reject(cancelError());
         onStatus("החלפה ריאליסטית ב" + scopeLabel +
-          ": בלי מודל טקסט ובלי ציור SVG בקוד. נוצרת משבצת איור " +
-          "והיא מתמלאת בשרשרת האיורים החינמית (Codex מקומי, " +
-          "אחר כך Cloudflare, אחר כך Wikimedia)…");
+          ": בלי מודל טקסט ובלי ציור SVG בקוד. Codex מקומי יוצר " +
+          "את התמונה ב־image gen בנתיב המהיר (תור נפרד, מאמץ " +
+          "מינימלי, תמונה אחת 1024x576)…");
         var slot = '<img data-illustration="' +
           realisticEdit.prompt.replace(/"/g, "&quot;") +
           '" alt="' + realisticEdit.alt.replace(/"/g, "&quot;") +

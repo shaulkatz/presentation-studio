@@ -107,6 +107,12 @@ async function scenario(name, fetchMock, settings) {
   assert.deepStrictEqual(r.images, [1, 1]);
   assert.match(r.deck.visualSummary, /2 שכבות איור נוצרו ב־Codex/);
   assert.strictEqual(r.calls.filter((c) => c.url.endsWith("/illustrate")).length, 2);
+  const illBody = JSON.parse(
+    r.calls.find((c) => c.url.endsWith("/illustrate")).options.body);
+  assert.strictEqual(illBody.timeoutMs, 90000,
+    "Codex illustration ceiling is 90s, not the old 5 minutes");
+  assert.ok(r.statuses.some((s) => /Codex מקומי יוצר את האיורים/.test(s)),
+    "status names Codex as the image creator");
 
   // 2. Companion down: direct Cloudflare fallback.
   r = await scenario("Codex לא זמין, Cloudflare ישיר", async (url, options) => {

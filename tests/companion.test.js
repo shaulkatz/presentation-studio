@@ -22,6 +22,28 @@ if (args[0] === "exec") {
   let prompt = "";
   process.stdin.on("data", (d) => { prompt += d; });
   process.stdin.on("end", () => {
+    if (prompt.includes("1024x576") && process.env.CODEX_HOME) {
+      fs.writeFileSync(path.join(process.env.CODEX_HOME, "last-illustrate.json"),
+        JSON.stringify({ args, prompt }));
+    }
+    if (prompt.includes("SLOW_TEXT_TEST")) {
+      setTimeout(() => {
+        const frag = '<svg class="slow"><path d="M1 1"/></svg>';
+        const oi = args.indexOf("-o");
+        if (oi >= 0) fs.writeFileSync(args[oi + 1], frag);
+        console.log(frag);
+      }, 4000);
+      return;
+    }
+    if (prompt.includes("SLOW_IMAGE_TEST")) {
+      setTimeout(() => {
+        const png = Buffer.alloc(4096);
+        Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(png);
+        fs.writeFileSync(path.join(process.cwd(), "result.png"), png);
+        console.log("DONE");
+      }, 4000);
+      return;
+    }
     if (prompt.includes("QUOTA_TEST")) {
       console.error("rate limit: usage limit reached");
       process.exit(1);
@@ -130,13 +152,14 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 4);
+    assert.strictEqual(health.version, 5);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.fragmentEdit, true);
     assert.strictEqual(health.capabilities.illustrate, true);
+    assert.strictEqual(health.capabilities.fastIllustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
-    console.log("✓ companion health v4 with plan + buildHtml capabilities");
+    console.log("✓ companion health v5 with fast illustration path");
 
     /* instant ping + PNA preflight from the public HTTPS studio */
     const ping = await fetch(`http://127.0.0.1:${port}/ping`, {
@@ -184,6 +207,17 @@ async function waitForHealth() {
     assert.strictEqual(payload.mime, "image/png");
     assert.ok(Buffer.from(payload.image, "base64").length >= 4096);
     console.log("✓ companion generates through fake Codex and returns base64");
+    const illCall = JSON.parse(fs.readFileSync(
+      path.join(codexHome, "last-illustrate.json"), "utf8"));
+    assert.ok(illCall.args.some((a) => a.includes('model_reasoning_effort="minimal"')),
+      "illustration runs at minimal effort, args: " + illCall.args.join(" "));
+    assert.ok(!illCall.args.includes("--enable"),
+      "no --enable retry path when image_generation already on");
+    assert.match(illCall.prompt, /1024x576/);
+    assert.match(illCall.prompt, /medium quality/);
+    assert.match(illCall.prompt, /exactly once/);
+    assert.match(illCall.prompt, /Do not inspect/);
+    console.log("✓ illustration path: minimal effort, one 1024x576 image, no extra turns");
 
     const badCloudflare = await fetch(`http://127.0.0.1:${port}/cloudflare`, {
       method: "POST",
@@ -294,6 +328,54 @@ async function waitForHealth() {
     assert.ok(!fragPayload.html.includes("<!DOCTYPE"),
       "no forced full document in fragment mode");
     console.log("✓ companion fragment mode returns one element only");
+
+    /* Separate queues: an illustration must not wait behind a
+       minutes-long text job (the 150s heart behind a cancelled
+       SVG-drawing edit). */
+    const slowTextAbort = new AbortController();
+    const slowText = fetch(`http://127.0.0.1:${port}/build-html`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "SLOW_TEXT_TEST", mode: "element" }),
+      signal: slowTextAbort.signal
+    }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 300));
+    let t0 = Date.now();
+    const fastImg = await fetch(`http://127.0.0.1:${port}/illustrate`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "a specific test scene", timeoutMs: 90000 })
+    });
+    assert.strictEqual(fastImg.status, 200);
+    assert.ok(Date.now() - t0 < 2500,
+      "illustration did not queue behind slow text job (" +
+        (Date.now() - t0) + "ms)");
+    console.log("✓ illustration queue is separate from text jobs");
+    /* Cancelling the text job kills its Codex child server-side */
+    slowTextAbort.abort();
+    await slowText;
+
+    /* Cancelling an illustration kills it and frees its queue */
+    const slowImgAbort = new AbortController();
+    const slowImg = fetch(`http://127.0.0.1:${port}/illustrate`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "SLOW_IMAGE_TEST heart" }),
+      signal: slowImgAbort.signal
+    }).catch(() => null);
+    await new Promise((r) => setTimeout(r, 300));
+    slowImgAbort.abort();
+    await slowImg;
+    t0 = Date.now();
+    const afterCancel = await fetch(`http://127.0.0.1:${port}/illustrate`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "a specific test scene" })
+    });
+    assert.strictEqual(afterCancel.status, 200);
+    assert.ok(Date.now() - t0 < 2500,
+      "cancelled illustration freed the queue (" + (Date.now() - t0) + "ms)");
+    console.log("✓ cancel kills the Codex child and frees the queue");
 
     console.log("All companion mock tests passed.");
   } finally {

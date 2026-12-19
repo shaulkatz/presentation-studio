@@ -1828,11 +1828,14 @@ function geminiText(text) {
     /* status shows scope + size before the provider check */
     const deckH = deckWith(variants["scene-heart class"]);
     const statuses = [];
-    context.fetch = async (url) => {
+    let illustrateBody = null;
+    context.fetch = async (url, options) => {
       const u = String(url);
-      if (u.endsWith("/illustrate"))
+      if (u.endsWith("/illustrate")) {
+        illustrateBody = JSON.parse(options.body);
         return { ok: true, status: 200, json: async () => ({
           ok: true, mime: "image/png", image: "QUJD".repeat(400) }) };
+      }
       if (u.endsWith("/build-html"))
         throw new Error("realistic edit must not call a text model");
       throw new Error("unexpected fetch " + u);
@@ -1847,6 +1850,11 @@ function geminiText(text) {
     assert.ok(statuses.some((t) =>
       t.includes("בלי מודל טקסט ובלי ציור SVG")),
       "status proves realistic edit skips the text model");
+    assert.ok(statuses.some((t) =>
+      t.includes("Codex מקומי יוצר") && t.includes("image gen")),
+      "status names Codex as image creator: " + statuses.join(" | "));
+    assert.strictEqual(illustrateBody.timeoutMs, 90000,
+      "illustration request carries the 90s fast-path ceiling");
     /* old companion instance (no fragmentEdit) + API key:
        scoped edit routes to the fast API model, not slow Codex */
     let apiPrompt = null, codexBuildCalled = false;

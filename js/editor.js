@@ -798,6 +798,11 @@
            it was unclear whether the cancel had worked. */
         job.cancelled = true;
         job.running = false;
+        /* Abort the actual request, not just the UI: the fetch
+           closes, the companion kills the Codex child, and the
+           queue frees for the next job instead of a cancelled
+           edit blocking illustrations for minutes. */
+        if (job.controller) job.controller.abort();
         if (job.heartbeat) clearInterval(job.heartbeat);
         setAiEditStatus(job, "העריכה בוטלה. המצגת לא שונתה.");
         syncAiEditBox();
@@ -822,7 +827,9 @@
           started: Date.now(),
           cancelled: false,
           running: true,
-          heartbeat: null
+          heartbeat: null,
+          controller: (typeof AbortController !== "undefined")
+            ? new AbortController() : null
         };
         aiEditJob = job;
         aiEditDraft = aiText.value;
@@ -848,6 +855,7 @@
           model: PS.aiLoadModel ? PS.aiLoadModel(provider) : "",
           visualMode: "free-ai",
           isCancelled: function () { return job.cancelled; },
+          signal: job.controller ? job.controller.signal : null,
           onStatus: function (text) { setAiEditStatus(job, text); }
         }).then(function (edited) {
           if (job.cancelled)

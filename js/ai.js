@@ -720,8 +720,9 @@
     });
   }
   /* Visuals per slide, driven by each slide's visualPlan.
-     mode "free-ai" (default): Codex local companion first, then
-       Cloudflare Workers AI, then a free photo / icon.
+     mode "free-ai" (default): Codex local creates the images
+       (image gen, fast path); Cloudflare/free photo/icon are
+       failure fallbacks only.
      mode "ai": paid Gemini illustrations.
      mode "free": one free photo reused across layers (masked
        reveal still plays), or an icon.
@@ -841,7 +842,7 @@
             "Codex המקומי אינו מוכן ליצירת איורים.";
           noteStatus(codexReason + " מנסים Cloudflare חינמי…");
         } else {
-          noteStatus("Codex מקומי מוכן. בונה את הסיפור הויזואלי שכבה על שכבה מהמנוי, בלי עלות נוספת…");
+          noteStatus("Codex מקומי יוצר את האיורים ב־image gen, שכבה על שכבה מהמנוי, בלי עלות נוספת…");
         }
         if (!PS.cloudflareConfigured || !PS.cloudflareConfigured(settings)) {
           cloudflareBroken = true;
@@ -866,11 +867,12 @@
           }
           if (codexBroken) return tryCloudflare();
           return PS.generateCodexIllustration(prompt, {
-            companionUrl: opts.companionUrl
+            companionUrl: opts.companionUrl, signal: opts.signal
           }).then(function (src) {
             counts.codex++;
             return src;
           }).catch(function (err) {
+            if (err && err.code === "ABORTED") throw err;
             codexBroken = true;
             if (!codexReason)
               codexReason = err && err.message ? err.message : "Codex המקומי נכשל.";

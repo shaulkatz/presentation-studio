@@ -24,11 +24,20 @@ const { spawn } = require("child_process");
 const HOST = "127.0.0.1";
 const PORT = Number(process.env.PRESENTATION_STUDIO_COMPANION_PORT || 17321);
 const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS || 300000);
+/* One image should be a ~20s job. 90s is the hard ceiling for the
+   illustration path, not the 5-minute text-job budget: a stuck
+   image must fail over, not hold the editor for minutes. */
+const ILLUSTRATE_TIMEOUT_MS = Number(
+  process.env.PRESENTATION_STUDIO_ILLUSTRATE_TIMEOUT_MS || 90000);
 const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 600000);
-/* v4: fragmentEdit scoped edits. The version is shown in the
-   studio status so a stale instance still holding the port is
-   visible instead of silently making edits slow. */
-const COMPANION_VERSION = 4;
+/* v5: fast illustration path. Illustrations run on their own
+   queue (never behind a minutes-long plan/build/edit job),
+   cancelled browser requests kill the Codex child instead of
+   leaving a zombie job blocking the queue, and image generation
+   runs at minimal effort for one 1024x576 image. The version is
+   shown in the studio status so a stale instance still holding
+   the port is visible instead of silently making things slow. */
+const COMPANION_VERSION = 5;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
@@ -91,6 +100,7 @@ function corsHeaders(req) {
 }
 
 function sendJson(req, res, status, body) {
+  if (res.destroyed || res.writableEnded) return;
   const text = JSON.stringify(body);
   res.writeHead(status, Object.assign({
     "Content-Type": "application/json; charset=utf-8",
@@ -254,9 +264,29 @@ function runCommand(command, args, options) {
 
     let stdout = "", stderr = "", settled = false;
     const timeoutMs = options.timeoutMs || COMMAND_TIMEOUT_MS;
+    /* Browser cancel / race loser / tab refresh aborts the fetch;
+       kill the Codex child with it. Without this the cancelled
+       job kept running for minutes and every later job queued
+       behind a zombie nobody was waiting for. */
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      killTree(child);
+      const err = new Error("הבקשה בוטלה.");
+      err.code = "ABORTED";
+      err.stdout = stdout;
+      err.stderr = stderr;
+      reject(err);
+    };
+    if (options.signal) {
+      if (options.signal.aborted) { killTree(child); }
+      else options.signal.addEventListener("abort", onAbort, { once: true });
+    }
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
+      if (options.signal) options.signal.removeEventListener("abort", onAbort);
       killTree(child);
       const err = new Error("הפקודה לא הסתיימה בזמן.");
       err.code = "TIMEOUT";
@@ -271,6 +301,7 @@ function runCommand(command, args, options) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (options.signal) options.signal.removeEventListener("abort", onAbort);
       err.stdout = stdout;
       err.stderr = stderr;
       reject(err);
@@ -279,9 +310,11 @@ function runCommand(command, args, options) {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      if (options.signal) options.signal.removeEventListener("abort", onAbort);
       resolve({ code: code == null ? 1 : code, stdout, stderr });
     });
 
+    if (options.signal && options.signal.aborted) { onAbort(); return; }
     if (options.stdin != null) child.stdin.end(options.stdin);
     else child.stdin.end();
   });
@@ -302,7 +335,7 @@ function quickHealth() {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -317,7 +350,9 @@ function quickHealth() {
           : "Codex מותקן אבל לא מחובר. הריצו פעם אחת: codex login")
         : "Codex CLI לא נמצא במחשב. התקינו אותו או הגדירו CODEX_PATH."
     },
-    cloudflareProxy: true
+    cloudflareProxy: true,
+    queues: typeof codexQueueDepth !== "undefined"
+      ? Object.assign({}, codexQueueDepth) : { text: 0, illustration: 0 }
   };
 }
 /* The full health shells out to the Codex CLI three times
@@ -352,7 +387,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -528,8 +563,17 @@ function classifyCodexFailure(text, code) {
     message: "Codex לא הצליח ליצור את האיור" + (code != null ? " (קוד יציאה " + code + ")" : "") + "." };
 }
 
-async function generateWithCodex(prompt) {
-  const health = await codexHealth(false);
+async function generateWithCodex(prompt, opts) {
+  opts = opts || {};
+  /* Non-blocking health: codexHealth(false) used to await three
+     sequential CLI spawns (version, login, features, up to 15s
+     each on Windows) whenever its cache was over 5 minutes old,
+     so an illustration after idle time waited on health checks
+     before generation even started. Disk state (binary + auth
+     file) is enough to start; the full refresh runs in the
+     background and only a cached "image generation disabled"
+     verdict blocks. */
+  const health = fastHealth();
   if (!health.codex.found) {
     const err = new Error(health.codex.message);
     err.status = 503; err.code = "CODEX_NOT_FOUND";
@@ -545,19 +589,31 @@ async function generateWithCodex(prompt) {
     err.status = 503; err.code = "CODEX_IMAGE_GENERATION_UNAVAILABLE";
     throw err;
   }
+  if (opts.signal && opts.signal.aborted) {
+    const err = new Error("הבקשה בוטלה.");
+    err.code = "ABORTED";
+    throw err;
+  }
 
   const codexPath = health.codex.path;
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "presentation-studio-codex-"));
   const startedAt = Date.now();
+  const timeoutMs = Math.max(15000, Math.min(180000,
+    Number(opts.timeoutMs) || ILLUSTRATE_TIMEOUT_MS));
+  /* One image, minimal agent work around it. The old prompt asked
+     for an unspecified-size landscape illustration at low effort
+     and a file-path reply, which invited a large image, extra
+     reasoning, inspection and retries. Now: exactly one
+     1024x576 medium-quality image, one copy command, no
+     inspection, no second generation, reply DONE. */
   const instruction = [
-    "You DO have a built-in image generation tool. Use it now; do not say you cannot create images.",
-    "Generate exactly ONE landscape raster illustration for a presentation slide.",
-    "Save or copy the final image to ./result.png in the current working directory.",
-    "Do not create SVG, HTML, code, diagrams made of shapes, or a placeholder.",
+    "Use the built-in image generation tool exactly once. Do not say you cannot create images.",
+    "Generate ONE 1024x576 landscape image, medium quality, fast.",
     "No text, letters, numbers, signs, logos or watermark in the image.",
-    "Illustration brief:",
-    prompt,
-    "When finished, reply with only the file path."
+    "Brief: " + prompt,
+    "Then copy the generated image file to ./result.png with one shell command.",
+    "Do not inspect the image, do not regenerate, do not run any other command.",
+    "Reply with only: DONE"
   ].join("\n");
 
   const baseArgs = [
@@ -566,25 +622,36 @@ async function generateWithCodex(prompt) {
     "--sandbox", "workspace-write",
     "--cd", workDir,
     "-c", "project_doc_max_bytes=0",
-    "-c", 'model_reasoning_effort="low"',
+    "-c", 'model_reasoning_effort="minimal"',
+    "-c", 'model_verbosity="low"',
     "-o", path.join(workDir, "last-message.txt")
   ];
 
   try {
-    let result = await runCommand(
-      codexPath,
-      baseArgs.concat(["--enable", "image_generation", "-"]),
-      { cwd: workDir, stdin: instruction, timeoutMs: CODEX_TIMEOUT_MS }
-    );
+    /* image_generation is stable and on in current Codex; only
+       pass --enable when health does not already confirm it.
+       An unknown-flag failure exits before any generation, so
+       the retry without the flag never double-generates. */
+    const firstArgs = health.codex.imageGeneration === true
+      ? baseArgs.concat(["-"])
+      : baseArgs.concat(["--enable", "image_generation", "-"]);
+    let result = await runCommand(codexPath, firstArgs,
+      { cwd: workDir, stdin: instruction, timeoutMs, signal: opts.signal });
     let combined = result.stdout + "\n" + result.stderr;
-    if (result.code !== 0 && /unknown (argument|flag|feature)|unexpected argument|--enable/i.test(combined)) {
+    if (result.code !== 0 && firstArgs.includes("--enable") &&
+        /unknown (argument|flag|feature)|unexpected argument|--enable/i.test(combined)) {
       result = await runCommand(codexPath, baseArgs.concat(["-"]),
-        { cwd: workDir, stdin: instruction, timeoutMs: CODEX_TIMEOUT_MS });
+        { cwd: workDir, stdin: instruction, timeoutMs, signal: opts.signal });
       combined = result.stdout + "\n" + result.stderr;
     }
 
     const image = harvestCodexImage(workDir, combined, startedAt);
-    if (image) return image;
+    if (image) {
+      console.log("illustrate: Codex image in " +
+        Math.round((Date.now() - startedAt) / 1000) + "s, " +
+        Math.round(image.buffer.length / 1024) + "KB");
+      return image;
+    }
 
     const failure = classifyCodexFailure(combined, result.code);
     const err = new Error(result.code === 0
@@ -595,7 +662,8 @@ async function generateWithCodex(prompt) {
     throw err;
   } catch (err) {
     if (err && err.code === "TIMEOUT") {
-      const timeout = new Error("יצירת האיור ב־Codex לקחה יותר מדי זמן ועצרה.");
+      const timeout = new Error("יצירת האיור ב־Codex לקחה יותר מ־" +
+        Math.round(timeoutMs / 1000) + " שניות ועצרה.");
       timeout.status = 504;
       timeout.code = "CODEX_TIMEOUT";
       throw timeout;
@@ -613,7 +681,6 @@ async function generateWithCodex(prompt) {
     try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {}
   }
 }
-
 
 /* ---- deck planning through local Codex (companion v2) ----
    The studio sends one planning prompt (story arc, free-hand
@@ -651,7 +718,8 @@ function buildPlanPromptFromFields(body) {
   return lines.filter(Boolean).join("\n");
 }
 
-async function planWithCodex(body) {
+async function planWithCodex(body, opts) {
+  opts = opts || {};
   const health = await codexHealth(false);
   if (!health.codex.found) {
     const err = new Error(health.codex.message);
@@ -697,7 +765,8 @@ async function planWithCodex(body) {
         (process.env.PRESENTATION_STUDIO_PLAN_EFFORT || "medium") + '"',
       "-o", lastMessage,
       "-"
-    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS });
+    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
+         signal: opts.signal });
     const combined = result.stdout + "\n" + result.stderr;
     let lastText = "";
     try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
@@ -786,7 +855,8 @@ function buildHtmlPromptFromFields(body) {
   return lines.filter(Boolean).join("\n");
 }
 
-async function buildHtmlWithCodex(body) {
+async function buildHtmlWithCodex(body, opts) {
+  opts = opts || {};
   const health = await codexHealth(false);
   if (!health.codex.found) {
     const err = new Error(health.codex.message);
@@ -847,7 +917,8 @@ async function buildHtmlWithCodex(body) {
       "-c", 'model_reasoning_effort="' + effort + '"',
       "-o", lastMessage,
       "-"
-    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS });
+    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
+         signal: opts.signal });
     const combined = result.stdout + "\n" + result.stderr;
     let lastText = "";
     try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
@@ -889,7 +960,8 @@ async function buildHtmlWithCodex(body) {
   }
 }
 
-async function generateWithCloudflare(body) {
+async function generateWithCloudflare(body, opts) {
+  opts = opts || {};
   const accountId = String(body.accountId || "").trim();
   const token = String(body.token || "").trim();
   const model = String(body.model || "@cf/black-forest-labs/flux-1-schnell").trim();
@@ -925,7 +997,8 @@ async function generateWithCloudflare(body) {
       form.append("height", "1024");
       response = await fetch(
         "https://api.cloudflare.com/client/v4/accounts/" + accountId + "/ai/run/" + model,
-        { method: "POST", headers: { Authorization: "Bearer " + token }, body: form }
+        { method: "POST", headers: { Authorization: "Bearer " + token },
+          body: form, signal: opts.signal }
       );
     } else {
       const payload = { prompt: prompt.slice(0, 2048) };
@@ -938,7 +1011,8 @@ async function generateWithCloudflare(body) {
             Authorization: "Bearer " + token,
             "Content-Type": "application/json"
           },
-          body: JSON.stringify(payload)
+          body: JSON.stringify(payload),
+          signal: opts.signal
         }
       );
     }
@@ -985,16 +1059,39 @@ async function generateWithCloudflare(body) {
   throw err;
 }
 
-/* Serialize Codex jobs: one subscription session at a time keeps quota
-   and latency predictable. Cloudflare proxy calls can run in parallel. */
-let codexQueue = Promise.resolve();
-function enqueueCodexJob(fn) {
-  const job = codexQueue.then(fn);
-  codexQueue = job.catch(() => {});
-  return job;
+/* Two queues, not one. Text jobs (plan/build/edit) serialize
+   among themselves, and illustrations serialize among
+   themselves, but an illustration never waits behind a
+   minutes-long text job. That shared queue was the 150s heart:
+   a cancelled SVG-drawing edit kept running on the server and
+   the image request sat behind it. A job cancelled while queued
+   is skipped without ever spawning Codex. */
+const codexQueues = { text: Promise.resolve(), illustration: Promise.resolve() };
+const codexQueueDepth = { text: 0, illustration: 0 };
+function enqueueCodexJob(fn, opts) {
+  opts = opts || {};
+  const lane = opts.lane === "illustration" ? "illustration" : "text";
+  codexQueueDepth[lane]++;
+  const queuedAt = Date.now();
+  const job = codexQueues[lane].then(() => {
+    if (opts.signal && opts.signal.aborted) {
+      const err = new Error("הבקשה בוטלה לפני שהתחילה.");
+      err.code = "ABORTED";
+      throw err;
+    }
+    const waited = Math.round((Date.now() - queuedAt) / 1000);
+    if (waited >= 2)
+      console.log("codex " + lane + " job waited " + waited + "s in queue");
+    return fn();
+  });
+  codexQueues[lane] = job.catch(() => {});
+  return job.finally(() => { codexQueueDepth[lane]--; });
 }
-function enqueueCodex(prompt) {
-  return enqueueCodexJob(() => generateWithCodex(prompt));
+function enqueueCodex(prompt, opts) {
+  opts = opts || {};
+  return enqueueCodexJob(
+    () => generateWithCodex(prompt, opts),
+    { lane: "illustration", signal: opts.signal });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -1043,13 +1140,23 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    /* Browser cancel/refresh aborts the fetch: propagate it so
+       the Codex child dies and the queue frees immediately. */
+    const requestAbort = new AbortController();
+    res.on("close", () => {
+      if (!res.writableEnded) requestAbort.abort();
+    });
+
     if (req.method === "POST" && url.pathname === "/illustrate") {
       const body = await readJsonBody(req);
       const prompt = String(body.prompt || "").trim();
       if (!prompt) return sendError(req, res, 400, "NO_PROMPT", "חסר תיאור לאיור.");
       if (prompt.length > MAX_PROMPT_CHARS)
         return sendError(req, res, 400, "PROMPT_TOO_LONG", "תיאור האיור ארוך מדי.");
-      const image = await enqueueCodex(prompt);
+      const image = await enqueueCodex(prompt, {
+        signal: requestAbort.signal,
+        timeoutMs: body.timeoutMs
+      });
       sendJson(req, res, 200, {
         ok: true,
         provider: "codex",
@@ -1061,21 +1168,26 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/plan") {
       const body = await readJsonBody(req, MAX_PLAN_BODY_BYTES);
-      const data = await enqueueCodexJob(() => planWithCodex(body));
+      const data = await enqueueCodexJob(
+        () => planWithCodex(body, { signal: requestAbort.signal }),
+        { signal: requestAbort.signal });
       sendJson(req, res, 200, { ok: true, provider: "codex", data });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/build-html") {
       const body = await readJsonBody(req, MAX_BUILD_BODY_BYTES);
-      const html = await enqueueCodexJob(() => buildHtmlWithCodex(body));
+      const html = await enqueueCodexJob(
+        () => buildHtmlWithCodex(body, { signal: requestAbort.signal }),
+        { signal: requestAbort.signal });
       sendJson(req, res, 200, { ok: true, provider: "codex", html });
       return;
     }
 
     if (req.method === "POST" && url.pathname === "/cloudflare") {
       const body = await readJsonBody(req);
-      const image = await generateWithCloudflare(body);
+      const image = await generateWithCloudflare(body,
+        { signal: requestAbort.signal });
       sendJson(req, res, 200, {
         ok: true,
         provider: "cloudflare",

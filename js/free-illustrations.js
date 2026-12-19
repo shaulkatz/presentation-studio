@@ -6,9 +6,12 @@
  * only mediates and renders. Gemini/OpenAI API planning is the
  * fallback when the companion is off, old, or Codex is out of quota.
  *
- * Illustration chain:
- *   1. Local companion -> Muse, using the user's ChatGPT plan.
- *   2. Cloudflare Workers AI free daily allowance.
+ * Illustration chain (user preference: Codex creates the images,
+ * it is good at image generation; do not swap the source to make
+ * it faster, shorten the Codex path instead):
+ *   1. Local companion -> Muse image generation, minimal
+ *      effort, one 1024x576 image, own queue, 90s ceiling.
+ *   2. Only if Codex fails: Cloudflare Workers AI free allowance.
  *   3. Existing Wikimedia photo / icon fallback (handled in ai.js).
  *
  * Cloudflare credentials stay in this browser's localStorage. They are
@@ -81,17 +84,40 @@
     }
     var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var timer = null;
+    var timedOut = false;
+    var externalSignal = options.signal || null;
+    function onExternalAbort() { if (controller) controller.abort(); }
     if (controller) {
       options.signal = controller.signal;
-      timer = setTimeout(function () { controller.abort(); }, ms);
+      timer = setTimeout(function () {
+        timedOut = true;
+        controller.abort();
+      }, ms);
+      /* Caller cancel (editor cancel button) aborts the fetch,
+         which closes the companion request, which kills the
+         Codex child on the server instead of leaving a zombie
+         job blocking the queue for minutes. */
+      if (externalSignal) {
+        if (externalSignal.aborted) controller.abort();
+        else if (externalSignal.addEventListener)
+          externalSignal.addEventListener("abort", onExternalAbort);
+      }
+    }
+    function cleanup() {
+      if (timer) clearTimeout(timer);
+      if (externalSignal && externalSignal.removeEventListener)
+        externalSignal.removeEventListener("abort", onExternalAbort);
     }
     return fetch(url, options).then(function (res) {
-      if (timer) clearTimeout(timer);
+      cleanup();
       return res;
     }, function (err) {
-      if (timer) clearTimeout(timer);
-      if (err && err.name === "AbortError")
-        throw providerError(timeoutMessage || "הבקשה לקחה יותר מדי זמן ועצרה.", "TIMEOUT");
+      cleanup();
+      if (err && err.name === "AbortError") {
+        if (timedOut)
+          throw providerError(timeoutMessage || "הבקשה לקחה יותר מדי זמן ועצרה.", "TIMEOUT");
+        throw providerError("הבקשה בוטלה.", "ABORTED");
+      }
       throw err;
     });
   }
@@ -220,7 +246,8 @@
     return fetchWithTimeout(base + "/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: opts.signal
     }, opts.timeoutMs || 660000,
       "תכנון המצגת ב־Codex לקח יותר מדי זמן ועצר.")
       .then(function (res) {
@@ -263,7 +290,8 @@
     return fetchWithTimeout(base + "/build-html", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body)
+      body: JSON.stringify(body),
+      signal: opts.signal
     }, opts.timeoutMs || 660000,
       "בניית המצגת מאפס ב־Codex לקחה יותר מדי זמן ועצרה.")
       .then(function (res) {
@@ -291,15 +319,24 @@
       });
   };
 
+  /* Codex is the image creator. One image is a ~20s job on the
+     fast path (own queue, minimal effort, 1024x576); 90s is the
+     ceiling, sent to the companion too so the server kills a
+     stuck child at the same moment instead of running to the
+     old 5-minute text-job timeout. */
+  PS.CODEX_ILLUSTRATION_TIMEOUT_MS = 90000;
   PS.generateCodexIllustration = function (prompt, opts) {
     opts = opts || {};
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    var timeoutMs = opts.timeoutMs || PS.CODEX_ILLUSTRATION_TIMEOUT_MS;
     return fetchWithTimeout(base + "/illustrate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt })
-    }, opts.timeoutMs || 330000,
-      "יצירת האיור ב־Codex לקחה יותר מדי זמן ועצרה.")
+      body: JSON.stringify({ prompt: prompt, timeoutMs: timeoutMs }),
+      signal: opts.signal
+    }, timeoutMs + 5000,
+      "יצירת האיור ב־Codex לקחה יותר מ־" +
+        Math.round(timeoutMs / 1000) + " שניות ועצרה.")
       .then(function (res) { return readJsonResponse(res, "Codex מקומי"); })
       .catch(function (err) {
         if (err instanceof TypeError)
