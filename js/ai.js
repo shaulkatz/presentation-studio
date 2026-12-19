@@ -164,7 +164,7 @@
       "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
       first
         ? (styleMode === "free"
-            ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","styleBrief":{"name":"שם הכיוון","concept":"משפט אחד","palette":{"background":"#141a20","surface":"#1e2831","ink":"#f4efe4","muted":"#b9c0c4","accent":"#d9a94f","accent2":"#7fa6a3"},"typography":{"display":"serif","body":"humanist","headlineWeight":900,"headlineScale":1.05,"tracking":"tight"},"material":"in English","composition":"in English","illustrationStyle":"in English","motif":"in English","avoid":["..."]},"visualStyle":"same as illustrationStyle","slides":['
+            ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","styleBrief":{"name":"שם הכיוון","concept":"משפט אחד","palette":{"background":"#hex שהמצאת","surface":"#hex","ink":"#hex","muted":"#hex","accent":"#hex","accent2":"#hex"},"typography":{"display":"serif","body":"humanist","headlineWeight":900,"headlineScale":1.05,"tracking":"tight"},"material":"in English","composition":"in English","illustrationStyle":"in English","motif":"in English","avoid":["..."]},"visualStyle":"same as illustrationStyle","slides":['
             : '{"title":"כותרת המצגת","subtitle":"כותרת משנה","visualStyle":"consistent illustration style in English","slides":[')
         : '{"slides":[',
       '{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English","icon":"gear","imageQuery":"engine cutaway","visualPlan":{"type":"layered-build","baseScene":"side cutaway, fixed camera","steps":[{"title":"שלב","caption":"הסבר","scene":"what is added"}]}},',
@@ -522,6 +522,8 @@
       lines.push("Palette: background tones that sit well with accent " + th.accent +
         " and secondary " + th.accent2 + ". Muted, tasteful, not neon, no purple-indigo gradient.");
     lines = lines.concat(PS.ILLUSTRATION_RULES || []);
+    if (PS.illustrationRelevanceLines)
+      lines = lines.concat(PS.illustrationRelevanceLines(item));
     lines.push(
       "No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
       "Correct anatomy. Avoid close-ups of hands and fingers. Consistent light direction, shadows and reflections.",
@@ -603,10 +605,13 @@
 
     /* Put generated layers where they belong: into the visual-story
        element when the slide has one, else as the classic panel. */
-    function placeLayers(slide, item, kind, srcs, credit) {
+    function placeLayers(slide, item, kind, srcs, credit, meta) {
       var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
       if (visual) {
         if (item && item.icon) visual.icon = item.icon;
+        if (meta) { visual.imageTitle = meta.title || "";
+                    visual.imageQueryUsed = meta.query || "";
+                    visual.imageSource = meta.source || ""; }
         return PS.applyVisualLayers(slide, srcs, credit);
       }
       var src = srcs.filter(Boolean)[srcs.filter(Boolean).length - 1];
@@ -627,7 +632,9 @@
         if (img) {
           var srcs = [];
           for (var k = 0; k < count; k++) srcs.push(img.url);
-          if (placeLayers(slide, item, kind, srcs, img.credit)) return true;
+          if (placeLayers(slide, item, kind, srcs, img.credit,
+                { title: img.title, query: query, source: "wikimedia" }))
+            return true;
         }
         var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
         if (visual) {

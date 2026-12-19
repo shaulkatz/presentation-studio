@@ -140,6 +140,23 @@
     if (art.decoStyle === "shapes")
       S(slide, { shape: "circle", x: M, y: 84, w: 22, h: 22, fill: th.accent2,
         anim: { type: "zoom", delay: 80, duration: 600 } });
+    if (art.decoStyle === "grid")
+      for (var gx = 0; gx < 5; gx++)
+        S(slide, { shape: "rect", x: M + gx * 18, y: 82, w: 3, h: 18,
+          fill: th.hairline, anim: { type: "fade", delay: 0, duration: 700 } });
+    if (art.decoStyle === "band")
+      S(slide, { shape: "rect", x: 0, y: 0, w: 1280, h: 14, fill: th.accent2,
+        anim: { type: "fade", delay: 0, duration: 700 } });
+    if (art.decoStyle === "frame") {
+      S(slide, { shape: "rect", x: 34, y: 34, w: 1212, h: 2, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 700 } });
+      S(slide, { shape: "rect", x: 34, y: 684, w: 1212, h: 2, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 700 } });
+      S(slide, { shape: "rect", x: 34, y: 34, w: 2, h: 652, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 700 } });
+      S(slide, { shape: "rect", x: 1244, y: 34, w: 2, h: 652, fill: th.hairline,
+        anim: { type: "fade", delay: 0, duration: 700 } });
+    }
     if (!opts.noFooter)
       S(slide, { shape: "rect", x: M, y: FOOT, w: CW, h: 1, fill: th.hairline,
         anim: { type: "fade", delay: 0, duration: 800 } });
@@ -257,6 +274,17 @@
         S(s, { shape: "circle", x: 1080, y: -90, w: 300, h: 300, fill: th.deco,
           anim: { type: "fade", delay: 0, duration: 1100 } });
       }
+      if (art.decoStyle === "band") {
+        S(s, { shape: "rect", x: 0, y: 560, w: 1280, h: 160, fill: th.accent2,
+          opacity: 0.24, anim: { type: "fade", delay: 0, duration: 1100 } });
+        S(s, { shape: "rect", x: 0, y: 548, w: 1280, h: 12, fill: th.accent,
+          anim: { type: "slide", delay: 80, duration: 800 } });
+      }
+      if (art.decoStyle === "grid")
+        for (var gi = 0; gi < 9; gi++)
+          S(s, { shape: "rect", x: M + gi * 64, y: 120, w: 2, h: 300,
+            fill: th.hairline, opacity: 0.55,
+            anim: { type: "fade", delay: gi * 40, duration: 700 } });
       chrome(s, th, { noFooter: true });
       if (subtitle) kicker(s, th, subtitle, 96);
       var base = title.length <= 12 ? 172 : title.length <= 24 ? 140 : 116;

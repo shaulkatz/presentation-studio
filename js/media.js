@@ -235,15 +235,43 @@
     });
   };
 
-  /* One best free image for automatic AI-build visuals; null on any failure. */
+  /* Relevance gate for automatic fallback photos. Wikimedia search
+     happily returns a circuit-board photo for a temperature slide;
+     an unrelated picture is worse than an honest icon. The title
+     must share a significant word with the query (stemmed lightly),
+     otherwise the image is rejected. */
+  var STOP_WORDS = { the: 1, and: 1, with: 1, from: 1, image: 1, photo: 1,
+    picture: 1, illustration: 1, diagram: 1, view: 1, close: 1, up: 1 };
+  function significantWords(text) {
+    return String(text || "").toLowerCase().split(/[^a-z]+/)
+      .filter(function (w) { return w.length >= 4 && !STOP_WORDS[w]; })
+      .map(function (w) { return w.replace(/(ing|ers|er|es|s)$/, ""); });
+  }
+  PS.freeImageRelevant = function (query, title) {
+    var q = significantWords(query), t = significantWords(title);
+    if (!q.length || !t.length) return false;
+    return q.some(function (w) {
+      return t.some(function (x) {
+        return x === w || x.indexOf(w) === 0 || w.indexOf(x) === 0;
+      });
+    });
+  };
+
+  /* One best RELEVANT free image for automatic AI-build visuals;
+     null when nothing relevant exists, so callers fall back to an
+     icon instead of an unrelated photo. */
   PS.findFreeImage = function (query) {
     if (!query) return Promise.resolve(null);
     var timeout = new Promise(function (resolve) {
       setTimeout(function () { resolve(null); }, 7000);
     });
     return Promise.race([
-      PS.searchFreeImages(query, 6).then(function (r) { return r[0] || null; })
-        .catch(function () { return null; }),
+      PS.searchFreeImages(query, 12).then(function (r) {
+        var hit = (r || []).filter(function (img) {
+          return PS.freeImageRelevant(query, img.title);
+        })[0];
+        return hit || null;
+      }).catch(function () { return null; }),
       timeout
     ]);
   };

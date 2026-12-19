@@ -99,6 +99,19 @@
     return ink === "#171310" ? "rgba(23,19,16,.78)" : "rgba(255,250,240,.86)";
   };
 
+  /* Label chips sit over busy illustration margins, so they get
+     the strongest readable pairing in the deck, not the panel
+     pairing: near-white chip with near-black ink on dark decks,
+     the reverse on light decks. Contrast clears 12:1 either way,
+     which is what "dark labels, hard to read" was missing. */
+  PS.labelChipColors = function (th) {
+    var bg = (th && th.bgBase) || "#12161f";
+    var dark = PS.contrastRatio("#ffffff", bg) > PS.contrastRatio("#000000", bg);
+    return dark
+      ? { fill: "#fff8ec", ink: "#1d1710" }
+      : { fill: "#211a14", ink: "#fff8ec" };
+  };
+
   /* ---------- plan normalization ---------- */
   var STRUCTURE_WORDS = /מבנה|חלק|שכבה|מנגנון|מערכת|אנטומ|לב|מוח|מנוע|תא |אטום|שלד|בניין|גשר|מכונה|structure|anatomy|engine|mechanism|system|layers?|parts?/i;
   var PROCESS_WORDS = /תהליך|שלבים|מחזור|איך .*עובד|זרימה|מסלול|process|cycle|workflow|how .* works|steps/i;
@@ -211,7 +224,9 @@
       if (synth.steps.length >= 2) { steps = synth.steps; type = synth.type; }
       else type = "annotated-diagram";
     }
-    return { type: type, baseScene: baseScene, steps: steps };
+    return { type: type, baseScene: baseScene, steps: steps,
+      subject: { heading: clean(item && (item.heading || item.caption || item.big)),
+                 imageQuery: String((item && item.imageQuery) || "").trim() } };
   };
 
   /* How many generated images a plan needs. Annotated and hero plans
@@ -238,8 +253,24 @@
     "ONE single continuous scene only. Never a grid, collage, comic strip, storyboard, contact sheet, split screen, before/after panels side by side, or multiple small pictures in one image.",
     "The entire subject is fully inside the frame with generous empty margins on all four sides (at least 12% of the frame). Nothing is cropped or cut off at any edge: no half engines, no clipped parts, no subject touching the border.",
     "Absolutely no text of any size anywhere in the image: no labels, no captions, no stage names, no letters, numbers, signs, logos or watermark, not even tiny annotations. Part labels are added separately by the system as large Hebrew text.",
-    "The image must clearly show exactly what this slide explains, readable at a glance from across a room: one dominant subject, parts visually distinct, no clutter competing with it."
+    "The image must clearly show exactly what this slide explains, readable at a glance from across a room: one dominant subject, parts visually distinct, no clutter competing with it.",
+    "Literal and recognisable: draw the real object or scene the slide is about, with correct real-world appearance. Never an abstract composition, never a metaphor made of shapes, and never an unrelated object: no circuit boards, gears, light bulbs or generic technology imagery unless the slide itself is about that exact thing."
   ];
+  /* Tie the image to THIS slide's content in words the image model
+     cannot drift away from: the heading, the concrete subject, and
+     an explicit ban on stock-metaphor imagery. */
+  PS.illustrationRelevanceLines = function (item) {
+    item = item || {};
+    var head = clean(item.heading || item.caption || item.big || "");
+    var subject = String(item.imageQuery || "").trim();
+    var lines = [];
+    if (head) lines.push("This slide explains: \"" + head +
+      "\". The illustration must depict that exact subject, literally.");
+    if (subject) lines.push("The main recognisable subject in the frame is: " +
+      subject + ". If a viewer cannot name it at a glance, the image failed.");
+    lines.push("Do not substitute a generic metaphor (abstract shapes, glowing orbs, circuit patterns, gears, city skylines) for the real subject.");
+    return lines;
+  };
   /* Every layer shares the base composition verbatim. Cumulative
      types list everything already present, then name the one new
      component, so the model rebuilds the same scene with one addition
@@ -296,6 +327,8 @@
           lines.push("Leave calm empty margins around the subject; labels will be added later as real text, so keep the parts visually distinct and uncluttered.");
       }
       lines = lines.concat(PS.ILLUSTRATION_RULES);
+      if (plan.subject && PS.illustrationRelevanceLines)
+        lines = lines.concat(PS.illustrationRelevanceLines(plan.subject));
       lines.push(
         "No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
         "Correct anatomy and mechanics. Avoid close-ups of hands and fingers. Consistent light direction, shadows and reflections.",
@@ -442,8 +475,9 @@
     var visual = add(slide, "visual", {
       role: "visualStory", x: frame.x, y: frame.y, w: frame.w, h: frame.h,
       radius: art.radius || 10, shadow: true, plan: plan, layers: [],
-      bg: th.panel, labelFill: th.panel,
-      labelInk: PS.contrastInk(th.panel, [th.panelInk], 4.5),
+      bg: th.panel,
+      labelFill: PS.labelChipColors(th).fill,
+      labelInk: PS.labelChipColors(th).ink,
       labelAccent: accentInk,
       chartType: (item && item.chartType) || "bar",
       chartData: asArray(item && item.chartData).map(function (d) {
@@ -544,7 +578,7 @@
           x: Math.round(frame.x + rel.x * frame.w - w / 2),
           y: Math.round(frame.y + rel.y * frame.h - h / 2),
           w: w, h: h, fontSize: fontSize, fontWeight: 800,
-          color: visual.labelInk, fill: th.panel, align: "center",
+          color: visual.labelInk, fill: visual.labelFill, align: "center",
           fontFamily: th.bodyFont, lineHeight: 1.2, revealStep: i,
           anchorX: label.x, anchorY: label.y,
           visualRelX: rel.x, visualRelY: rel.y,

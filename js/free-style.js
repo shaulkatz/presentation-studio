@@ -83,21 +83,75 @@
   }
 
   /* A brief the model failed to return (compact recovery, weak
-     output) still produces a coherent deck: derive a restrained
-     identity from the deck title and the old visualStyle string
-     instead of silently falling back to a fixed theme. */
+     output) still produces a coherent, visibly distinct deck.
+     The old fallback was a near-clone of the cinematic fixed theme
+     (dark navy, gold, serif), so a free-hand deck whose brief was
+     missing or copied looked exactly like the fixed theme and the
+     user rightly said there was no free style. Now the fallback
+     identity is picked deterministically from the deck's own title
+     and visual style, from identities that differ in lightness,
+     hue, typography and decoration. */
+  function seedHash(text) {
+    var h = 5381, str = String(text || "");
+    for (var i = 0; i < str.length; i++)
+      h = ((h << 5) + h + str.charCodeAt(i)) >>> 0;
+    return h;
+  }
+  PS.styleSeedHash = seedHash;
+  var FALLBACK_IDENTITIES = [
+    { name: "נייר חם ודיו", display: "editorial", body: "editorial",
+      palette: { background: "#f4ead8", surface: "#e9dcc2", ink: "#2a1e12",
+                 muted: "#6b5636", accent: "#47624f", accent2: "#b4502a" },
+      material: "warm laid paper, letterpress ink, one rust-red stamp",
+      composition: "editorial columns with ruled margins and folios",
+      illustrationStyle: "woodcut-inspired editorial illustration, warm paper tones" },
+    { name: "מעבדה בהירה", display: "grotesque", body: "humanist",
+      palette: { background: "#eef4f1", surface: "#dbe8e0", ink: "#12312a",
+                 muted: "#46645a", accent: "#274690", accent2: "#d97b2f" },
+      material: "frosted glass, brushed aluminium, measured grid paper",
+      composition: "technical grid, measured diagrams, generous white space",
+      illustrationStyle: "precise technical illustration on pale green-grey" },
+    { name: "לילה ירוק", display: "grotesque", body: "humanist",
+      palette: { background: "#10231c", surface: "#1a362b", ink: "#eef3df",
+                 muted: "#a9bfa4", accent: "#e2703a", accent2: "#5fae8d" },
+      material: "deep green enamel, brass fittings, chalk marks",
+      composition: "bold poster blocks, one dominant shape per slide",
+      illustrationStyle: "poster-like illustration, deep green and brass" },
+    { name: "חול וים", display: "humanist", body: "humanist",
+      palette: { background: "#f2ede2", surface: "#e2d8c4", ink: "#1d2f38",
+                 muted: "#5d6d72", accent: "#7a4a21", accent2: "#16697a" },
+      material: "sand, weathered wood, sea-glass blue",
+      composition: "open horizon composition, calm bands of colour",
+      illustrationStyle: "soft gouache illustration, sand and sea palette" },
+    { name: "פחם וכתום", display: "grotesque", body: "grotesque",
+      palette: { background: "#1c1a17", surface: "#2b2721", ink: "#f7f1e3",
+                 muted: "#c4b9a4", accent: "#e2703a", accent2: "#8fae94" },
+      material: "charcoal, burnt orange enamel, rough concrete",
+      composition: "industrial poster, heavy blocks, sharp angles",
+      illustrationStyle: "bold screen-print illustration, charcoal and orange" },
+    { name: "שזיף ושמנת", display: "serif", body: "humanist",
+      palette: { background: "#f7f0e6", surface: "#ead9c8", ink: "#38202e",
+                 muted: "#75586a", accent: "#7d2e4f", accent2: "#b07d2b" },
+      material: "cream linen, plum ink, gilt edge",
+      composition: "quiet editorial spread, centred titles, fine rules",
+      illustrationStyle: "elegant ink and wash illustration, plum and cream" }
+  ];
   function fallbackBrief(data) {
     var style = String((data && data.visualStyle) || "").trim();
+    var seed = seedHash(((data && data.title) || "") + "|" + style + "|" +
+      ((data && data.subtitle) || ""));
+    var id = FALLBACK_IDENTITIES[seed % FALLBACK_IDENTITIES.length];
     return {
-      name: "כיוון חופשי",
+      name: id.name,
       concept: "שפה חזותית שנבנתה לנושא המצגת, עם פלטה אחת עקבית ואיורים באותו חומר.",
-      palette: { background: "#141a20", surface: "#1e2831", ink: "#f4efe4",
-                 muted: "#b9c0c4", accent: "#d9a94f", accent2: "#7fa6a3" },
-      typography: { display: "serif", body: "humanist", headlineWeight: 900,
-                    headlineScale: 1.04, tracking: "tight" },
-      material: "warm paper grain over deep matte surfaces, one brushed-metal accent",
-      composition: "asymmetric editorial grid, generous empty space, one dominant element per slide",
-      illustrationStyle: style || "editorial illustration with visible hand-made texture, muted warm palette",
+      palette: { background: id.palette.background, surface: id.palette.surface,
+                 ink: id.palette.ink, muted: id.palette.muted,
+                 accent: id.palette.accent, accent2: id.palette.accent2 },
+      typography: { display: id.display, body: id.body, headlineWeight: 900,
+                    headlineScale: 1.06, tracking: "tight" },
+      material: id.material,
+      composition: id.composition,
+      illustrationStyle: style || id.illustrationStyle,
       motif: "one recurring subject-derived shape, used sparingly",
       avoid: ["purple-indigo gradients", "glass panels", "pill labels",
               "generic geometric blobs", "sparkles"]
@@ -127,7 +181,7 @@
         display: pick(t.display, PS.FREE_STYLE_FONT_CHOICES, fb.typography.display),
         body: pick(t.body, PS.FREE_STYLE_FONT_CHOICES, fb.typography.body),
         headlineWeight: Math.round(clamp(t.headlineWeight, 700, 900, 900) / 100) * 100,
-        headlineScale: clamp(t.headlineScale, 0.92, 1.18, 1.04),
+        headlineScale: clamp(t.headlineScale, 0.9, 1.25, 1.06),
         tracking: pick(t.tracking, ["tight", "normal", "wide"], "tight")
       },
       material: clean(raw.material, 240) || fb.material,
@@ -142,11 +196,20 @@
   };
 
   function decoStyleFor(brief) {
-    var text = (brief.composition + " " + brief.material).toLowerCase();
-    if (/grid|blueprint|technical|measured|diagram/.test(text)) return "grid";
-    if (/rule|column|newspaper|magazine|editorial|print/.test(text)) return "rules";
-    if (/shape|circle|bold block|poster|playful/.test(text)) return "shapes";
+    var text = (brief.composition + " " + brief.material + " " +
+      brief.concept).toLowerCase();
+    if (/grid|blueprint|technical|measured|diagram|laboratory|lab\b/.test(text)) return "grid";
+    if (/band|stripe|horizon|layered bands|colour blocks|color blocks/.test(text)) return "band";
+    if (/frame|border|poster frame|gallery/.test(text)) return "frame";
+    if (/rule|column|newspaper|magazine|editorial|print|paper|linen/.test(text)) return "rules";
+    if (/shape|circle|bold block|poster|playful|enamel|screen-print/.test(text)) return "shapes";
     return "ghost";
+  }
+  function panelStyleFor(brief) {
+    var text = (brief.material + " " + brief.composition).toLowerCase();
+    if (/ink|letterpress|stamp|plum|editorial/.test(text)) return "ink";
+    if (/poster|enamel|block|bold|screen-print|industrial/.test(text)) return "block";
+    return "deep";
   }
   function radiusFor(brief) {
     var text = (brief.material + " " + brief.composition).toLowerCase();
@@ -155,12 +218,111 @@
     return 9;
   }
 
+  /* ---------- visible distinctness from the fixed themes ----------
+     A free-hand brief that lands on (or copies) a fixed theme's
+     palette is not a free style, whatever the brief text says.
+     Models copy example palettes and default to dark-navy-plus-gold,
+     so distinctness is enforced mechanically here: measure the
+     palette against every fixed theme, and when it is a near-clone,
+     rotate the hues by a deterministic angle derived from the
+     brief itself. Lightness and contrast survive the rotation;
+     the identity becomes visibly its own. */
+  function rgbDist(a, b) {
+    var ra = rgbOf(a), rb = rgbOf(b);
+    if (!ra || !rb) return 999;
+    return Math.sqrt(Math.pow(ra[0] - rb[0], 2) +
+      Math.pow(ra[1] - rb[1], 2) + Math.pow(ra[2] - rb[2], 2));
+  }
+  function hslOf(color) {
+    var rgb = rgbOf(color);
+    if (!rgb) return [0, 0, 0];
+    var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var l = (max + min) / 2, h = 0, sat = 0;
+    if (max !== min) {
+      var d = max - min;
+      sat = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0)) * 60;
+      else if (max === g) h = ((b - r) / d + 2) * 60;
+      else h = ((r - g) / d + 4) * 60;
+    }
+    return [h, sat, l];
+  }
+  function hexOfHsl(h, sat, l) {
+    h = ((h % 360) + 360) % 360;
+    var c = (1 - Math.abs(2 * l - 1)) * sat;
+    var x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+    var m = l - c / 2, r = 0, g = 0, b = 0;
+    if (h < 60) { r = c; g = x; } else if (h < 120) { r = x; g = c; }
+    else if (h < 180) { g = c; b = x; } else if (h < 240) { g = x; b = c; }
+    else if (h < 300) { r = x; b = c; } else { r = c; b = x; }
+    function part(v) {
+      var n = Math.round((v + m) * 255).toString(16);
+      return n.length === 1 ? "0" + n : n;
+    }
+    return "#" + part(r) + part(g) + part(b);
+  }
+  function rotateHue(color, degrees, satBoost) {
+    var hsl = hslOf(color);
+    if (hsl[1] < 0.04) return color; /* near-grey: nothing to rotate */
+    return hexOfHsl(hsl[0] + degrees,
+      Math.min(0.45, hsl[1] * (satBoost || 1)), hsl[2]);
+  }
+  /* How close is this palette to the nearest fixed theme? A clone
+     needs BOTH background and accent close; sharing only a dark
+     background with a different accent already reads different. */
+  PS.freeStyleDistinctness = function (palette) {
+    var best = { distinct: true, nearest: "", bgDist: 999, accentDist: 999 };
+    Object.keys(PS.THEMES || {}).forEach(function (key) {
+      var th = PS.THEMES[key];
+      if (!th || th.freeStyle) return;
+      var bgD = rgbDist(palette.background, th.bgBase);
+      var acD = rgbDist(palette.accent, th.accent);
+      if (bgD + acD < best.bgDist + best.accentDist)
+        best = { distinct: !(bgD < 30 && acD < 45), nearest: key,
+                 bgDist: Math.round(bgD), accentDist: Math.round(acD) };
+    });
+    return best;
+  };
+  function ensureDistinctPalette(brief) {
+    var check = PS.freeStyleDistinctness(brief.palette);
+    if (check.distinct) return brief;
+    var seed = seedHash(brief.name + "|" + brief.concept + "|" +
+      brief.material + "|" + brief.motif);
+    var original = {};
+    Object.keys(brief.palette).forEach(function (k) {
+      original[k] = brief.palette[k];
+    });
+    /* Try rotations (seeded order) and keep the first that is
+       distinct, else the one furthest from every fixed theme.
+       Light palettes need this: all pale backgrounds are close to
+       each other, so the accent has to move far enough. */
+    var best = null;
+    for (var t = 0; t < 12; t++) {
+      /* smallest rotation that escapes the clone first: a tasteful
+         shift, not the furthest possible hue */
+      var angle = (40 + (seed % 3) * 15 + t * 35) % 360;
+      var candidate = {};
+      Object.keys(original).forEach(function (k) {
+        candidate[k] = rotateHue(original[k], angle, 1.15);
+      });
+      var c = PS.freeStyleDistinctness(candidate);
+      var score = Math.min(c.bgDist, 120) + Math.min(c.accentDist, 160);
+      if (!best || score > best.score)
+        best = { palette: candidate, angle: angle, score: score, check: c };
+      if (c.distinct) break;
+    }
+    brief.palette = best.palette;
+    brief.distinctnessFix = { from: check.nearest, angle: best.angle };
+    return brief;
+  }
+
   /* Brief -> theme object with exactly the shape layouts consume.
      Contrast guards run here, once, so no layout has to re-check:
      body ink clears 4.5:1 on the background, accents clear 3:1 for
      large elements, panel ink clears 4.5:1 on the surface. */
   PS.themeFromStyleBrief = function (rawBrief, data) {
-    var brief = PS.normalizeStyleBrief(rawBrief, data);
+    var brief = ensureDistinctPalette(PS.normalizeStyleBrief(rawBrief, data));
     var p = brief.palette;
     var bg = p.background;
     var ink = PS.contrastInk ? PS.contrastInk(bg, [p.ink], 4.5) : p.ink;
@@ -197,7 +359,7 @@
       art: {
         headScale: brief.typography.headlineScale,
         headWeight: brief.typography.headlineWeight,
-        panelStyle: "deep",
+        panelStyle: panelStyleFor(brief),
         decoStyle: decoStyleFor(brief),
         radius: radiusFor(brief),
         ruleW: brief.typography.tracking === "wide" ? 120
@@ -233,11 +395,34 @@
      floor. No purple-indigo gradient, no glass. */
   PS.freeThemeCssVars = function (theme) {
     if (!theme) return {};
-    return {
-      "--bg": "radial-gradient(1050px 620px at 88% -12%, " + rgba(theme.accent, 0.13) +
+    var deco = theme.art && theme.art.decoStyle;
+    var base = "linear-gradient(168deg, " + theme.card + " 0%, " +
+      theme.bgBase + " 55%, " + theme.bgBase + " 100%)";
+    var bg;
+    if (deco === "grid")
+      bg = "repeating-linear-gradient(0deg, " + rgba(theme.ink, 0.055) +
+        " 0 1px, rgba(0,0,0,0) 1px 56px), repeating-linear-gradient(90deg, " +
+        rgba(theme.ink, 0.055) + " 0 1px, rgba(0,0,0,0) 1px 56px), " + base;
+    else if (deco === "band")
+      bg = "linear-gradient(180deg, rgba(0,0,0,0) 0 62%, " +
+        rgba(theme.accent2, 0.20) + " 62% 78%, " + rgba(theme.accent, 0.16) +
+        " 78% 100%), " + base;
+    else if (deco === "frame")
+      bg = "radial-gradient(900px 600px at 50% 42%, " + rgba(theme.accent, 0.10) +
+        ", rgba(0,0,0,0) 62%), " + base;
+    else if (deco === "rules")
+      bg = "repeating-linear-gradient(0deg, rgba(0,0,0,0) 0 71px, " +
+        rgba(theme.ink, 0.05) + " 71px 72px), " + base;
+    else if (deco === "shapes")
+      bg = "radial-gradient(520px 520px at 108% -14%, " + rgba(theme.accent, 0.20) +
+        ", rgba(0,0,0,0) 62%), radial-gradient(420px 420px at -8% 112%, " +
+        rgba(theme.accent2, 0.22) + ", rgba(0,0,0,0) 62%), " + base;
+    else
+      bg = "radial-gradient(1050px 620px at 88% -12%, " + rgba(theme.accent, 0.13) +
         ", rgba(0,0,0,0) 58%), radial-gradient(900px 700px at -10% 112%, " +
-        rgba(theme.accent2, 0.16) + ", rgba(0,0,0,0) 60%), linear-gradient(168deg, " +
-        theme.card + " 0%, " + theme.bgBase + " 55%, " + theme.bgBase + " 100%)",
+        rgba(theme.accent2, 0.16) + ", rgba(0,0,0,0) 60%), " + base;
+    return {
+      "--bg": bg,
       "--ink": theme.ink,
       "--muted": theme.muted,
       "--faint": theme.faint,
@@ -286,6 +471,7 @@
         ". לא סגנון שמתאים לכל מצגת, אלא שפה שרק המצגת הזו הייתה מקבלת: חומר, מקום, תקופה, כלי עבודה או דימוי מהעולם של הנושא עצמו.",
       "החזר styleBrief מובנה לצד השקפים: {\"name\":\"שם קצר לכיוון, בשפת המצגת\",\"concept\":\"משפט אחד: מה הרעיון החזותי ולמה הוא נובע מהנושא ומהקהל\",\"palette\":{\"background\":\"#hex\",\"surface\":\"#hex\",\"ink\":\"#hex\",\"muted\":\"#hex\",\"accent\":\"#hex\",\"accent2\":\"#hex\"},\"typography\":{\"display\":\"serif|editorial|grotesque|humanist|rounded\",\"body\":\"humanist|grotesque|editorial|rounded\",\"headlineWeight\":700-900,\"headlineScale\":0.92-1.18,\"tracking\":\"tight|normal|wide\"},\"material\":\"חומריות באנגלית, למשל brushed steel and warm paper grain\",\"composition\":\"הרגל קומפוזיציה באנגלית\",\"illustrationStyle\":\"מדיום איור ספציפי באנגלית\",\"motif\":\"מוטיב חוזר מהנושא באנגלית\",\"avoid\":[\"מה לא לעשות במצגת הזו\"]}",
       "כללי פלטה: ink על background חייב להיות קריא בקלות (ניגודיות גבוהה), accent אחד דומיננטי ולא שני צבעים שצועקים, surface קרוב לרקע אבל נבדל ממנו. בלי גרדיאנט סגול-אינדיגו, בלי פאנלי זכוכית, בלי תוויות pill, בלי פס צבעוני בצד כל כרטיס, בלי ניצוצות ובלי צורות מופשטות גנריות.",
+      "אסור ברירת המחדל: לא רקע כהה כחול-נייבי עם זהב וסריף, ולא שום פלטה מהדוגמאות שבפרומפט. בחר במודע בהיר או כהה, וגוון שנובע מהנושא עצמו (למזגן למשל קרח, נחושת ופלסטיק לבן; למנוע שמן ופלדה). אם הפלטה שלך דומה לערכת עיצוב קבועה קיימת, היא תידחה ותשונה אוטומטית. הטיפוגרפיה והקומפוזיציה חייבות להשתנות יחד עם הפלטה, לא רק הצבעים.",
       "ה־styleBrief מחייב את כל השקפים: ה־visualPlan, תיאורי הסצנות וסגנון האיור של כל שקף נכתבים בתוך אותה שפה, כך שהמצגת עקבית אבל לא גנרית. visualStyle, אם תחזיר אותו, יהיה זהה ל־illustrationStyle שב־brief."
     ];
   };

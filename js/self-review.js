@@ -22,9 +22,55 @@
   }
 
   /* ---------- deterministic design audit ---------- */
-  function auditDesign(deck) {
+  /* Recolour a deck built with palette A onto palette B by exact
+     colour mapping, so a style fix after the build actually shows. */
+  function recolorDeck(deck, oldTh, newTh) {
+    var map = {};
+    [["bgBase"], ["ink"], ["accent"], ["accent2"], ["panel"],
+     ["panelInk"], ["kicker"]].forEach(function (pair) {
+      var k = pair[0];
+      if (oldTh[k] && newTh[k] && oldTh[k] !== newTh[k]) map[oldTh[k]] = newTh[k];
+    });
+    deck.slides.forEach(function (slide) {
+      slide.elements.forEach(function (el) {
+        ["color", "fill", "bg", "labelFill", "labelInk"].forEach(function (k) {
+          if (el[k] && map[el[k]]) el[k] = map[el[k]];
+        });
+        /* label chips are self-contained pairings; the contrast
+           pass below re-checks them against the new theme */
+        if (el.type === "visual" && PS.labelChipColors) {
+          var c2 = PS.labelChipColors(newTh);
+          el.labelFill = c2.fill; el.labelInk = c2.ink;
+        }
+      });
+    });
+  }
+
+  function auditDesign(deck, items) {
     var issues = [], fixes = [];
     var th = PS.THEMES[deck.theme] || PS.THEMES.cinematic;
+    /* style that did not change: free-hand mode must produce a
+       palette visibly distinct from every fixed theme. A clone is
+       re-registered through the distinctness enforcement and the
+       deck is recoloured onto it. */
+    if (deck.styleMode === "free" && PS.freeStyleDistinctness) {
+      var palette = { background: th.bgBase, accent: th.accent };
+      var check = PS.freeStyleDistinctness(palette);
+      if (!th.freeStyle || !check.distinct) {
+        issues.push({ slide: 1, kind: "style-unchanged",
+          detail: "הסגנון החופשי זהה לערכה קבועה" +
+            (check.nearest ? " (" + check.nearest + ")" : "") });
+        if (PS.registerFreeTheme) {
+          var reg = PS.registerFreeTheme(deck.styleBrief || null,
+            { title: deck.title });
+          recolorDeck(deck, th, reg.theme);
+          deck.theme = reg.key;
+          deck.styleBrief = reg.brief;
+          th = reg.theme;
+          fixes.push("הסגנון החופשי הובחן מהערכות הקבועות: " + reg.brief.name);
+        }
+      }
+    }
     deck.slides.forEach(function (slide, slideIndex) {
       var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
       var heading = null;
@@ -52,12 +98,19 @@
            label chips on their own fill */
         if (PS.contrastRatio && el.color) {
           var bg = el.role === "visualLabel" ? (el.fill || th.panel) : th.bgBase;
-          var min = (el.fontSize || 24) >= 30 ? 3 : 4.5;
+          /* labels over busy images need far more than body text */
+          var min = el.role === "visualLabel" ? 7
+            : (el.fontSize || 24) >= 30 ? 3 : 4.5;
           if (bg && PS.contrastRatio(el.color, bg) < min &&
               el.role !== "ghost" && el.role !== "credit") {
             issues.push({ slide: slideIndex + 1, kind: "contrast",
               detail: (el.role || "text") + " בניגודיות נמוכה" });
-            el.color = PS.contrastInk(bg, [el.color], min);
+            if (el.role === "visualLabel" && PS.labelChipColors) {
+              var chipColors = PS.labelChipColors(th);
+              el.fill = chipColors.fill; el.color = chipColors.ink;
+            } else {
+              el.color = PS.contrastInk(bg, [el.color], min);
+            }
             fixes.push("תוקנה ניגודיות טקסט בשקף " + (slideIndex + 1));
           }
         }
@@ -103,6 +156,27 @@
         issues.push({ slide: slideIndex + 1, kind: "missing-illustration",
           detail: "שקף בלי שכבת איור" });
       }
+      /* unrelated fallback photo: title shares nothing with the
+         query it was fetched for -> remove it, honest icon instead */
+      if (visual && visual.imageSource === "wikimedia" &&
+          visual.layers && visual.layers.length &&
+          PS.freeImageRelevant &&
+          !PS.freeImageRelevant(visual.imageQueryUsed || "", visual.imageTitle || "")) {
+        issues.push({ slide: slideIndex + 1, kind: "unrelated-illustration",
+          detail: "תמונת גיבוי לא קשורה לתוכן השקף" });
+        visual.layers = [];
+        visual.credit = "";
+        var itemForIcon = items && items[slideIndex - 1];
+        visual.icon = (itemForIcon && itemForIcon.icon) || visual.icon || "star";
+        fixes.push("הוסרה תמונה לא קשורה משקף " + (slideIndex + 1));
+      }
+      /* abstract scene plan: shapes instead of the real subject */
+      if (visual && visual.plan &&
+          /abstract|geometric shapes|glowing orb|gradient blob|metaphor/i
+            .test(String(visual.plan.baseScene || ""))) {
+        issues.push({ slide: slideIndex + 1, kind: "abstract-illustration",
+          detail: "תכנון האיור מופשט ולא מראה את הנושא עצמו" });
+      }
     });
     /* layout audit, then repair, then re-audit for the report */
     var before = [];
@@ -132,7 +206,7 @@
   PS.buildReviewPrompt = function (deck, items) {
     var lines = [
       "אתה עורך ביקורת עצמית למצגת שנבנתה זה עתה. עבור על התוכן ומצא ליקויים אמיתיים בלבד:",
-      "דיוק עובדתי (טעות ברורה, לא ניסוח אחר), כפילות בין כותרת לגוף או בין שקפים, בהירות (משפט לא מובן, מונח לא מוסבר), ורצף (שקף במקום לא נכון, קפיצה לוגית).",
+      "דיוק עובדתי (טעות ברורה, לא ניסוח אחר), כפילות בין כותרת לגוף או בין שקפים, בהירות (משפט לא מובן, מונח לא מוסבר), רצף (שקף במקום לא נכון, קפיצה לוגית), ורלוונטיות איור: סצנה מופשטת או לא קשורה לתוכן השקף היא ליקוי (kind: visual).",
       "אל תמציא ליקויים כדי למלא מכסה. אם שקף תקין, אל תיגע בו. תיקון הוא החלפת טקסט בלבד, באותה שפה ובאורך דומה או קצר יותר, בלי מקף ארוך ובלי אימוג'י.",
       "כותרת שקף: " + JSON.stringify(deck.title),
       "השקפים (אינדקס מתחיל ב־0 לשקפי התוכן):"
@@ -142,6 +216,7 @@
       var bullets = (item.bullets || []).map(clean).filter(Boolean);
       if (bullets.length) parts.push("נקודות: " + bullets.join(" | "));
       var plan = item._visualPlan || item.visualPlan;
+      if (plan && plan.baseScene) parts.push("סצנת איור: " + plan.baseScene);
       if (plan && plan.steps) parts.push("שלבים: " + plan.steps.map(function (s) {
         return clean(s.title) + (s.caption ? " (" + clean(s.caption) + ")" : "");
       }).join(" | "));
@@ -231,7 +306,7 @@
   PS.selfReviewDeck = function (deck, items, data, opts) {
     opts = opts || {};
     var onStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
-    var design = auditDesign(deck);
+    var design = auditDesign(deck, items);
     var review = {
       designIssues: design.issues,
       contentIssues: [],

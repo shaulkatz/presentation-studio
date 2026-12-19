@@ -246,7 +246,7 @@
   box-sizing: border-box;
   line-height: 1.2;
   box-shadow: 0 12px 26px -12px rgba(0,0,0,.55);
-  border: 1.5px solid rgba(255,255,255,.4);
+  border: 2px solid var(--accent);
   z-index: 6;
 }
 .visual-leaders {
@@ -290,7 +290,7 @@
 .visual-leader.reveal-hidden { transform: none; }
 .reveal-active { opacity: 1; }
 .reveal-past { opacity: .58; }
-.visual-label-chip.reveal-past,
+.visual-label-chip.reveal-past { opacity: 1; }
 .el[data-role="stepTick"].reveal-past { opacity: .85; }
 .el[data-role="stepNumber"].reveal-active { transform: scale(1.18); }
 .el[data-role="stepTick"].reveal-hidden { transform: scaleX(.2); }

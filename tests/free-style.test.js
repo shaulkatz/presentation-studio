@@ -73,10 +73,16 @@ function engineItem() {
       accent: "#123" },
     typography: { display: "comic-sans", headlineScale: 4, headlineWeight: 100 }
   }, {});
-  assert.strictEqual(bad.palette.background, "#141a20");
+  assert.notStrictEqual(bad.palette.background, "#141a20",
+    "fallback is not the cinematic clone");
+  const badTheme = PS.themeFromStyleBrief(bad, {});
+  assert(PS.freeStyleDistinctness(
+    { background: badTheme.bgBase, accent: badTheme.accent }).distinct,
+    "fallback theme distinct from fixed themes");
   assert.strictEqual(bad.palette.accent, "#112233");
-  assert.strictEqual(bad.typography.display, "serif");
-  assert.strictEqual(bad.typography.headlineScale, 1.18);
+  assert(PS.FREE_STYLE_FONT_CHOICES.includes(bad.typography.display),
+    "invalid font replaced by a loaded family");
+  assert.strictEqual(bad.typography.headlineScale, 1.25);
   assert.strictEqual(bad.typography.headlineWeight, 700);
   const unreadable = PS.themeFromStyleBrief({
     name: "כהה על כהה",
@@ -393,6 +399,85 @@ function engineItem() {
   assert(chipsInCanvas[1].className.includes("reveal-active"));
   assert(node.style["--accent"] === "#e08a2e", "free theme vars on slide root");
   console.log("✓ מבנה DOM: תוויות וקווים בתוך קנבס התמונה, אותו טרנספורם");
+
+
+  /* clone brief (the exact palette the old prompt example carried,
+     which models copied) is mechanically made distinct */
+  const clone = PS.themeFromStyleBrief({
+    name: "מזגן", concept: "קרח ונחושת",
+    palette: { background: "#141a20", surface: "#1e2831", ink: "#f4efe4",
+               muted: "#b9c0c4", accent: "#d9a94f", accent2: "#7fa6a3" },
+    typography: { display: "serif", body: "humanist" },
+    material: "ice and copper", composition: "band composition",
+    illustrationStyle: "technical illustration", motif: "fan blade"
+  }, { title: "איך מזגן עובד" });
+  assert(PS.freeStyleDistinctness(
+    { background: clone.bgBase, accent: clone.accent }).distinct,
+    "cloned palette rotated to a distinct identity: " + clone.bgBase);
+  assert(clone.styleBrief.distinctnessFix, "distinctness fix recorded");
+  assert.strictEqual(clone.art.decoStyle, "band");
+  assert(PS.contrastRatio(clone.ink, clone.bgBase) >= 4.5);
+  const noBrief = PS.registerFreeTheme(null, { title: "איך מזגן עובד" });
+  assert(PS.freeStyleDistinctness(
+    { background: noBrief.theme.bgBase, accent: noBrief.theme.accent }).distinct,
+    "missing brief still distinct");
+  assert(!freePrompt.includes("#141a20") && !freePrompt.includes("#d9a94f"),
+    "prompt carries no copyable example palette");
+  console.log("✓ פלטה מועתקת מובחנת מכנית, בלי דוגמה להעתקה בפרומפט");
+
+  /* label chips: strongest pairing, contrast far above body text */
+  const darkChip = PS.labelChipColors(PS.THEMES.cinematic);
+  assert(PS.contrastRatio(darkChip.ink, darkChip.fill) >= 10,
+    "dark-deck label contrast " + PS.contrastRatio(darkChip.ink, darkChip.fill));
+  const lightChip = PS.labelChipColors(PS.THEMES.editorial);
+  assert(PS.contrastRatio(lightChip.ink, lightChip.fill) >= 10);
+  labels.forEach((l) => assert(
+    PS.contrastRatio(l.color, l.fill) >= 7, "built label readable: " + l.text));
+  console.log("✓ תוויות בניגודיות גבוהה");
+
+  /* illustration relevance: literal subject, unrelated photo gate */
+  assert(PS.freeImageRelevant("air conditioner unit", "Air conditioner outdoor unit"));
+  assert(!PS.freeImageRelevant("air conditioner temperature", "Circuit board macro"));
+  assert(!PS.freeImageRelevant("heat pump coil", "City skyline at night"));
+  const relLines = PS.illustrationRelevanceLines(
+    { heading: "המדחס דוחס את הגז", imageQuery: "air conditioner compressor" }).join("\n");
+  assert(relLines.includes("air conditioner compressor"));
+  assert(relLines.includes("generic metaphor"));
+  const acPlan = PS.normalizeVisualPlan({
+    heading: "המדחס דוחס את הגז", imageQuery: "air conditioner compressor",
+    visualPlan: { type: "annotated-diagram", baseScene: "split air conditioner cutaway",
+      steps: [{ title: "מדחס", caption: "דוחס", scene: "compressor", labels: [] }] }
+  }, 0);
+  const acPrompts = PS.visualLayerPrompts(acPlan, {}, reg1.theme);
+  assert(acPrompts[0].includes("air conditioner compressor"),
+    "layer prompt names the literal subject");
+  assert(acPrompts[0].includes("never an unrelated object"));
+  console.log("✓ איור מילולי קשור, תמונה לא קשורה נדחית");
+
+  /* self-review catches: style unchanged, unreadable label,
+     unrelated fallback photo */
+  const cloneDeck = PS.deckFromStructured(
+    { title: "מזגן", slides: [engineItem()] }, 3, "cinematic", "free-ai",
+    { styleMode: "fixed" });
+  cloneDeck.styleMode = "free"; /* free in name, fixed palette in fact */
+  const visEl = PS.slideVisualElement(cloneDeck.slides[1]);
+  visEl.layers = ["data:image/png;base64,AAAA"];
+  visEl.imageSource = "wikimedia";
+  visEl.imageTitle = "Circuit board macro";
+  visEl.imageQueryUsed = "air conditioner temperature";
+  const badChip = cloneDeck.slides[1].elements.find((e) => e.role === "visualLabel");
+  badChip.fill = "#2a2f3a"; badChip.color = "#3a4152";
+  const audited = await PS.selfReviewDeck(cloneDeck, [engineItem()], {},
+    { onStatus: () => {} });
+  const kinds = audited.review.designIssues.map((i) => i.kind);
+  assert(kinds.includes("style-unchanged"), "review catches unchanged style: " + kinds);
+  assert(kinds.includes("unrelated-illustration"), "review catches unrelated photo");
+  assert(kinds.includes("contrast"), "review catches unreadable label");
+  assert(cloneDeck.theme.startsWith("free-"), "deck recoloured to free theme");
+  assert.strictEqual(visEl.layers.length, 0, "unrelated photo removed");
+  assert(PS.contrastRatio(badChip.color, badChip.fill) >= 7,
+    "label fixed to readable pairing");
+  console.log("✓ ביקורת עצמית תופסת סגנון זהה, תווית כהה ותמונה לא קשורה");
 
   console.log("All free-style tests passed.");
 })().catch((err) => { console.error(err); process.exit(1); });
