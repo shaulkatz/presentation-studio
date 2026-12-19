@@ -1679,13 +1679,19 @@
     "   so the parent editor never sees Ctrl+Z / Ctrl+Y. Forward" +
     "   history keys to the parent, which owns the undo stack" +
     "   for drag, resize, nudge, text edit and AI edit alike." +
-    "   While actually typing in a text edit, native undo wins. */" +
-    "if((e.ctrlKey||e.metaKey)&&!e.altKey&&/^[zy]$/i.test(e.key)){" +
+    "   While actually typing in a text edit, native undo wins." +
+    "   Match the PHYSICAL key (e.code), not e.key: on a Hebrew" +
+    "   keyboard layout Ctrl+Z reports e.key='ז' and Ctrl+Y" +
+    "   reports 'ט', so a /^[zy]$/ test on e.key silently never" +
+    "   fires and undo looks dead. */" +
+    "var hk=e.code==='KeyZ'?'z':e.code==='KeyY'?'y':" +
+    "(/^[zy]$/i.test(e.key||'')?e.key.toLowerCase():'');" +
+    "if((e.ctrlKey||e.metaKey)&&!e.altKey&&hk){" +
     "var ae0=document.activeElement;" +
     "var typing=ae0&&(ae0.isContentEditable||(ae0.closest&&ae0.closest('[contenteditable]')));" +
     "if(!typing){e.preventDefault();e.stopPropagation();flushNudge();" +
     "try{parent.postMessage({type:'ps-history'," +
-    "redo:e.key.toLowerCase()==='y'||!!e.shiftKey},'*');}catch(err){}return;}}" +
+    "redo:hk==='y'||!!e.shiftKey},'*');}catch(err){}return;}}" +
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
     "else if(selected)select(null);return;}" +
     "/* Arrow keys nudge the selected element: 1px, Shift+arrow 10px." +
@@ -2257,6 +2263,7 @@
         return Promise.reject(new Error("מודל ה־API אינו זמין בבנייה מאפס."));
       return PS.callAiText(opts.provider || "gemini", opts.apiKey, opts.model,
         prompt, onStatus, { retryDelays: opts.retryDelays,
+          retryLabel: "לבנות את המצגת ב־" + (opts.model || "מודל ה־API"),
           timeoutMs: opts.requestTimeoutMs || 300000 });
     }
 
@@ -2550,9 +2557,18 @@
      or structural request uses the strong selected model. */
   PS.classifyScratchEdit = function (instruction) {
     var t = String(instruction || "").trim();
-    var structural = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|כל המצגת|בכל השקופיות|כל השקפים|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|every slide|whole deck|add a slide|new diagram/i.test(t);
-    if (structural)
+    /* Hard-structural requests are large no matter what. But a
+       scope phrase alone ("בכל המצגת") must not promote a simple
+       attribute change to the strong model: "שהמכונית לאורך כל
+       המצגת תהיה אדומה" is a color change, and classifying it
+       large sent it to overloaded Hydrogen and a 429. */
+    var hard = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|add a slide|new diagram/i.test(t);
+    if (hard)
       return { size: "large", reason: "בקשה מבנית או מורכבת" };
+    var scope = /כל המצגת|בכל השקופיות|כל השקפים|לאורך כל|every slide|whole deck/i.test(t);
+    var simpleAttr = /צבע|אדומ|כחול|ירוק|צהוב|שחור|לבן|ורוד|סגול|כתום|אפור|חום|זהב|כסף|גופן|פונט|גודל|הגדל|הקטן|מיקום|הזז|כותרת|ניסוח|מילה|טקסט|color|font|size/i.test(t);
+    if (scope && !simpleAttr)
+      return { size: "large", reason: "שינוי בכל המצגת בלי תכונה ממוקדת" };
     var parts = (t.match(/[,;\n]/g) || []).length +
       (t.match(/וגם|ואז|בנוסף/g) || []).length;
     if (t.length > 220 || parts >= 3)
@@ -2599,6 +2615,7 @@
         return Promise.reject(new Error("מודל ה־API אינו זמין לעריכת AI."));
       return PS.callAiText(apiProvider, opts.apiKey, apiModel,
         prompt, onStatus, { retryDelays: opts.retryDelays,
+          retryLabel: "ליישם את השינוי ב־" + apiModel,
           timeoutMs: opts.requestTimeoutMs || 300000 });
     }
     var providerCall = null;

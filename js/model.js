@@ -89,6 +89,7 @@
     PS.state.slideIndex = Math.min(PS.state.slideIndex, Math.max(0, n - 1));
     PS.state.selectedId = null;
     PS.refreshHistoryButtons();
+    if (PS.invalidateScratchStage) PS.invalidateScratchStage();
     PS.renderAll();
     PS.autosave();
   };

@@ -7,6 +7,12 @@
      postMessage) so text editing and step state are not reset by
      every renderAll; thumbnails are reused the same way. */
   var stageFrame = null, stageFrameHtml = null, scratchSelected = false;
+  /* Undo/redo replaces the deck: force the stage iframe to reload
+     from the restored HTML even when the string compares equal
+     to what the stage last showed (e.g. a drag the model could
+     not persist), otherwise the moved element stays on screen
+     and undo looks like it did nothing. */
+  PS.invalidateScratchStage = function () { stageFrameHtml = null; };
   var thumbKey = null;
   function htmlKey(html) {
     var h = 5381, str = String(html || "");
@@ -952,11 +958,16 @@
     var tag = (e.target.tagName || "").toLowerCase();
     var typing = tag === "input" || tag === "textarea" || tag === "select" ||
                  e.target.isContentEditable;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !e.shiftKey) {
+    /* Physical key via e.code: on a Hebrew layout Ctrl+Z reports
+       e.key "ז", not "z", so matching e.key alone makes undo
+       silently dead for Hebrew keyboard users. */
+    var hk = e.code === "KeyZ" ? "z" : e.code === "KeyY" ? "y" :
+      (/^[zy]$/i.test(e.key || "") ? e.key.toLowerCase() : "");
+    if ((e.ctrlKey || e.metaKey) && hk === "z" && !e.shiftKey) {
       if (!typing) { e.preventDefault(); PS.undo(); } return;
     }
-    if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "y" ||
-        (e.key.toLowerCase() === "z" && e.shiftKey))) {
+    if ((e.ctrlKey || e.metaKey) && (hk === "y" ||
+        (hk === "z" && e.shiftKey))) {
       if (!typing) { e.preventDefault(); PS.redo(); } return;
     }
     if (typing) return;

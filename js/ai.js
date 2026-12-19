@@ -338,6 +338,7 @@
   PS.callAiText = function (provider, key, model, prompt, onStatus, opts) {
     opts = opts || {};
     var callOpts = { retryDelays: opts.retryDelays,
+      label: opts.retryLabel,
       timeoutMs: opts.timeoutMs || 300000 };
     if (provider === "openai") {
       return callModelWithRecovery(function (t, timeoutMs) {
@@ -376,7 +377,8 @@
     function attempt(text) {
       return PS.withTransientRetry(function () {
         return callOnce(text, opts.timeoutMs);
-      }, { onRetry: retryStatus(onStatus, "לבנות את המתווה"), delays: opts.retryDelays });
+      }, { onRetry: retryStatus(onStatus, opts.label || "לבנות את המתווה"),
+           delays: opts.retryDelays });
     }
     return attempt(prompt).catch(function (err) {
       if (err && err.isTimeout && compactPrompt && compactPrompt !== prompt) {

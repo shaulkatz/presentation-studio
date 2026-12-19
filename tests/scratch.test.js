@@ -847,6 +847,55 @@ function geminiText(text) {
     fireD("keydown", { target: body, key: "y", ctrlKey: true });
     assert.ok(postedD.filter((d) => d.type === "ps-history" && d.redo).length >= 2,
       "Ctrl+Y forwarded as redo");
+    /* Hebrew keyboard layout: Ctrl+Z reports e.key "ז" (code
+       KeyZ), Ctrl+Y reports "ט" (code KeyY). Matching e.key
+       alone made undo silently dead for the user. */
+    const histBefore = postedD.filter((d) => d.type === "ps-history").length;
+    fireD("keydown", { target: body, key: "ז", code: "KeyZ", ctrlKey: true });
+    fireD("keydown", { target: body, key: "ט", code: "KeyY", ctrlKey: true });
+    const histNew = postedD.filter((d) => d.type === "ps-history").slice(histBefore);
+    assert.deepStrictEqual(histNew.map((d) => !!d.redo), [false, true],
+      "Hebrew-layout Ctrl+Z/Ctrl+Y forwarded by physical key code");
+    /* End to end: drag transform -> history -> undo restores the
+       original HTML -> redo reapplies the moved HTML, and the
+       stage is invalidated so the iframe actually reloads. */
+    {
+      const deckU = PS.scratchDeckFromHtml(
+        PS.finalizeScratchHtml(withAnim), { slideCount: 4 });
+      const origHtml = deckU.html;
+      let invalidated = 0;
+      const savedRenderAll = PS.renderAll, savedAutosave = PS.autosave;
+      PS.renderAll = () => {};
+      PS.autosave = () => {};
+      PS.invalidateScratchStage = () => { invalidated++; };
+      PS.state.deck = deckU;
+      PS.state.slideIndex = 0;
+      PS.state.history = []; PS.state.future = [];
+      /* parent handler order: pushHistory BEFORE applying */
+      PS.pushHistory();
+      deckU.html = PS.applyScratchElementTransform(origHtml, {
+        slideIndex: 0, path: [5], tag: "IMG", occurrence: 0,
+        dx: 120, dy: 40, width: "", height: "", freeze: [] });
+      assert.ok(deckU.html.includes("translate(120px,40px)"),
+        "drag persisted into deck HTML");
+      PS.undo();
+      assert.strictEqual(PS.state.deck.html, origHtml,
+        "Ctrl+Z restores pre-drag HTML (element back at origin)");
+      PS.redo();
+      assert.ok(PS.state.deck.html.includes("translate(120px,40px)"),
+        "Ctrl+Y reapplies dragged HTML");
+      assert.strictEqual(invalidated, 2,
+        "undo and redo both force stage iframe reload");
+      PS.renderAll = savedRenderAll; PS.autosave = savedAutosave;
+      delete PS.invalidateScratchStage;
+      const editorSrcU = fs.readFileSync(path.join(root, "js/editor.js"), "utf8");
+      const modelSrcU = fs.readFileSync(path.join(root, "js/model.js"), "utf8");
+      assert.ok(editorSrcU.includes('e.code === "KeyZ"') &&
+        editorSrcU.includes("PS.invalidateScratchStage"),
+        "parent editor matches physical key and can force stage reload");
+      assert.ok(modelSrcU.includes("PS.invalidateScratchStage()"),
+        "undo/redo path invalidates scratch stage before render");
+    }
     /* parent-forwarded nudge (focus in parent, element selected) */
     const beforeNudge = img.style.transform;
     (handlersD.message || []).forEach((fn) =>
@@ -888,6 +937,12 @@ function geminiText(text) {
   {
     assert.strictEqual(PS.classifyScratchEdit("שנה את צבע הרכב לכחול").size,
       "small", "color change is small");
+    assert.strictEqual(
+      PS.classifyScratchEdit("אני רוצה שהמכונית לאורך כל המצגת תהיה אדומה").size,
+      "small", "scope phrase does not promote a color change to Hydrogen");
+    assert.strictEqual(
+      PS.classifyScratchEdit("שנה את כל המצגת").size,
+      "large", "whole-deck change with no focused attribute is large");
     assert.strictEqual(PS.classifyScratchEdit("הגדל את התרשים בשקף הזה").size,
       "small", "resize is small");
     assert.strictEqual(PS.classifyScratchEdit("בנה מחדש את כל המצגת בעיצוב אחר").size,
@@ -938,7 +993,9 @@ function geminiText(text) {
       throw new Error("unexpected fetch " + u);
     };
     const editedF = await PS.aiEditScratchDeck({
-      deck: deckR, instruction: "שנה את צבע הרכב לכחול", slideIndex: 0,
+      deck: deckR,
+      instruction: "אני רוצה שהמכונית לאורך כל המצגת תהיה אדומה",
+      slideIndex: 0,
       planner: "api", provider: "gemini", apiKey: "key",
       model: "gemini-4-hydrogen", visualMode: "none",
       onStatus: (s) => statuses2.push(s) });
