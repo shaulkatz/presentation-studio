@@ -65,6 +65,9 @@
            the 1280px iframe is pushed out of the frame (black). */
         node = document.createElement("iframe");
         node.className = "scratch-frame thumb-scratch-frame";
+        if (PS.scratchDeckBackground)
+          node.style.background =
+            PS.scratchDeckBackground(PS.state.deck.html);
         node.setAttribute("sandbox", "allow-scripts");
         node.setAttribute("loading", "lazy");
         node.setAttribute("tabindex", "-1");
@@ -197,6 +200,9 @@
         stage.innerHTML = "";
         stageFrame = document.createElement("iframe");
         stageFrame.className = "scratch-frame";
+        if (PS.scratchDeckBackground)
+          stageFrame.style.background =
+            PS.scratchDeckBackground(PS.state.deck.html);
         stageFrame.setAttribute("sandbox", "allow-scripts");
         stageFrame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
         stageFrame.srcdoc = PS.scratchDisplayHtml(

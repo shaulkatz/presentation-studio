@@ -45,6 +45,8 @@
     "- מעברים נקיים: transition אחד ברור לכל אלמנט, 0.4 עד 0.8 שניות, easing טבעי, בלי קפיצות ובלי הבהובים. המצב הסופי של כל שלב יציב וקריא, וחזרה אחורה מחזירה את המצב הקודם בלי לשבור כלום.",
     "- שקף נפתח במצב התחלתי ברור ולא ריק: מה שלא שייך לשלב גלוי מהפתיחה, שלבים ממוספרים ברצף מ־1, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
     "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי.",
+    "- יחידה אחת, שלב אחד: תמונה או תרשים והכיתוב או ההסבר שלו הם אותו step בדיוק, בתוך אותו אלמנט עם אותו data-step. אסור תמונה בשלב אחד והטקסט שלה בשלב אחר: הקהל לא רואה תמונות ריקות בלי טקסט ואז את כל הטקסט בבת אחת.",
+    "- סדר דטרמיניסטי: data-step ממוספר ברצף ובאותו סדר כמו הופעת האלמנטים במסמך, והחשיפה זהה בכל הרצה. אסור מעבר אוטומטי בלי קלט: בלי setInterval, בלי setTimeout שמקדם שקף או שלב, בלי IntersectionObserver שחושף תוכן מעצמו. רק לחיצה, חץ, רווח, גלגלת או החלקה מקדמים, וכל קלט אחד מקדם בדיוק שלב אחד שנראה לעין, בלי לחיצות ריקות.",
     "- כיוון וגבולות: במצגת עברית RTL חץ ימני הוא תמיד אחורה וחץ שמאלי הוא תמיד קדימה, לחיצה בקצה הימני של המסך חוזרת אחורה וכל לחיצה אחרת מקדמת. אין מעבר מעגלי בשום כיוון: אחורה בשקף הראשון לא עושה כלום, וקדימה בשקף האחרון נשאר עליו, אנימציית סיום יכולה לרוץ אבל לעולם לא חוזרים לשקף הראשון ולא קופצים מהראשון לאחרון."
   ];
 
@@ -797,25 +799,81 @@
     "var hidden=all.filter(function(el){",
     "return isContent(el)&&markedSet.indexOf(el)<0&&!insideMarked(el)&&hiddenReason(el);});",
     "hidden=outermost(hidden);",
-    "var items=marked.map(function(el,i){",
+    "var items=marked.map(function(el){",
     "var raw=el.getAttribute&&el.getAttribute('data-step');",
     "var n=raw==null?NaN:parseFloat(raw);",
-    "return {el:el,key:isNaN(n)?i+1:n,ord:ordOf(el)};});",
-    "var maxKey=items.reduce(function(m,it){return Math.max(m,it.key);},0);",
+    "return {el:el,explicit:isNaN(n)?null:n,marked:true,ord:ordOf(el)};});",
     "hidden.forEach(function(el){",
-    "if(containsMarked(el)){",
-    "var inner=items.filter(function(it){",
-    "var p=it.el.parentElement;while(p&&p!==slide){if(p===el)return true;p=p.parentElement;}return false;});",
-    "var k=inner.length?Math.min.apply(null,inner.map(function(it){return it.key;})):++maxKey;",
-    "items.push({el:el,key:k,ord:ordOf(el)});",
-    "}else{",
-    "items.push({el:el,key:++maxKey,ord:ordOf(el)});}});",
-    "items.sort(function(a,b){return a.key-b.key||a.ord-b.ord;});",
-    "var keys=[];items.forEach(function(it){if(keys.indexOf(it.key)<0)keys.push(it.key);});",
-    "keys.sort(function(a,b){return a-b;});",
-    "var gs=keys.map(function(k){return items.filter(function(it){return it.key===k;})",
-    ".map(function(it){return it.el;});});",
-    "gs.initial=keys.filter(function(k){return k<=0;}).length;",
+    "items.push({el:el,explicit:null,marked:false,ord:ordOf(el)});});",
+    "/* One card, one step: an unmarked hidden picture and the",
+    "   marked caption in the same card (or the reverse) are a",
+    "   single reveal unit. Splitting them showed empty pictures",
+    "   first and all the text afterwards, because hidden items",
+    "   used to be appended after every marked step regardless",
+    "   of where they sat in the slide. A unit is the nearest",
+    "   ancestor holding at most 4 step items; a bigger ancestor",
+    "   is a layout grid, not a card, so its cards stay separate",
+    "   steps. Hidden siblings in one card merge the same way. */",
+    "function itemsIn(anc){return items.filter(function(it){",
+    "var p=it.el;while(p&&p!==slide){if(p===anc)return true;",
+    "p=p.parentElement;}return false;});}",
+    "function unitTarget(it){",
+    "var ancs=ancestorsIn(it.el,slide);",
+    "for(var i=0;i<ancs.length;i++){var inside=itemsIn(ancs[i]);",
+    "if(inside.length>4)break;",
+    "var others=inside.filter(function(o){return o!==it;});",
+    "if(!others.length)continue;",
+    "var markedOthers=others.filter(function(o){return o.marked;});",
+    "var pool=markedOthers.length?markedOthers:others;",
+    "pool.sort(function(a,b){",
+    "return Math.abs(a.ord-it.ord)-Math.abs(b.ord-it.ord)||a.ord-b.ord;});",
+    "return pool[0];}",
+    "return null;}",
+    "var parent=items.map(function(_,i){return i;});",
+    "function find(i){while(parent[i]!==i){",
+    "parent[i]=parent[parent[i]];i=parent[i];}return i;}",
+    "function union(a,b){a=find(a);b=find(b);",
+    "if(a!==b)parent[Math.max(a,b)]=Math.min(a,b);}",
+    "items.forEach(function(it,i){",
+    "if(it.explicit!=null)items.forEach(function(o,j){",
+    "if(o.explicit===it.explicit)union(i,j);});",
+    "if(it.marked)return;",
+    "var target=null;",
+    "if(containsMarked(it.el)){",
+    "var inner=itemsIn(it.el).filter(function(o){return o.marked;});",
+    "inner.sort(function(a,b){return a.ord-b.ord;});",
+    "target=inner[0]||null;}",
+    "if(!target)target=unitTarget(it);",
+    "if(target)union(i,items.indexOf(target));});",
+    "/* Deterministic order, identical on every run: explicit",
+    "   data-step numbering wins; an unnumbered group sorts by",
+    "   its DOM position relative to the numbered steps around",
+    "   it, never by discovery or load timing. */",
+    "var byRoot={};items.forEach(function(it,i){var r=find(i);",
+    "(byRoot[r]=byRoot[r]||[]).push(it);});",
+    "var groupList=Object.keys(byRoot).map(function(r){",
+    "var g=byRoot[r];g.sort(function(a,b){return a.ord-b.ord;});",
+    "var exp=g.filter(function(it){return it.explicit!=null;})",
+    ".map(function(it){return it.explicit;});",
+    "return {items:g,ord:g[0].ord,",
+    "explicit:exp.length?Math.min.apply(null,exp):null};});",
+    "var explicitItems=items.filter(function(it){",
+    "return it.explicit!=null;});",
+    "groupList.forEach(function(g){",
+    "if(g.explicit!=null){g.sort=[g.explicit,0,g.ord];return;}",
+    "var prev=null,next=null;",
+    "explicitItems.forEach(function(it){",
+    "if(it.ord<g.ord&&(!prev||it.ord>prev.ord))prev=it;",
+    "if(it.ord>g.ord&&(!next||it.ord<next.ord))next=it;});",
+    "if(prev)g.sort=[prev.explicit,1,g.ord];",
+    "else if(next)g.sort=[next.explicit,-1,g.ord];",
+    "else g.sort=[0,1,g.ord];});",
+    "groupList.sort(function(a,b){",
+    "return a.sort[0]-b.sort[0]||a.sort[1]-b.sort[1]||a.sort[2]-b.sort[2];});",
+    "var gs=groupList.map(function(g){",
+    "return g.items.map(function(it){return it.el;});});",
+    "gs.initial=groupList.filter(function(g){",
+    "return g.explicit!=null&&g.explicit<=0;}).length;",
     "/* A slide whose only content sits in steps must not open blank:",
     "   show the first group on entry. */",
     "if(!gs.initial&&gs.length){",
@@ -839,13 +897,20 @@
     "origStore.push(rec);return rec;}",
     "function blockDisplay(el){",
     "return /^(SPAN|A|B|STRONG|EM|I|SMALL|LABEL|IMG|SVG)$/.test(el.tagName)?'inline-block':'block';}",
+        "/* !important, so a deck rule like .step.visible{opacity:1",
+    "   !important} cannot keep an unrevealed step on screen and",
+    "   turn its reveal press into an empty click that needs a",
+    "   second press to advance. One press, one visible step. */",
+    "function forceStyle(el,prop,val){",
+    "if(el.style.setProperty)el.style.setProperty(prop,val,'important');",
+    "else el.style[prop]=val;}",
     "function showEl(el){",
     "var o=origOf(el);",
     "if(el.removeAttribute)el.removeAttribute('hidden');",
     "if(el.classList){el.classList.remove('hidden');",
     "['ps-revealed','visible','on','active','revealed','show','in']",
     ".forEach(function(c){el.classList.add(c);});}",
-    "el.style.opacity='1';el.style.visibility='visible';",
+    "forceStyle(el,'opacity','1');forceStyle(el,'visibility','visible');",
     "if(csOf(el).display==='none')",
     "el.style.display=(o.display&&o.display!=='none')?o.display:blockDisplay(el);",
     "if(el.style.clipPath&&/inset\\(\\s*(9[0-9]|100)%|circle\\(\\s*0/.test(el.style.clipPath))",
@@ -867,7 +932,7 @@
     "el.style.display=o.display;el.style.transform=o.transform;",
     "el.style.clipPath=o.clipPath;el.style.color=o.color;",
     "el.style.maxHeight=o.maxHeight;",
-    "el.style.opacity='0';el.style.visibility='hidden';}",
+    "forceStyle(el,'opacity','0');forceStyle(el,'visibility','hidden');}",
     "function applyOne(el,show){",
     "var all=[el].concat([].slice.call(el.querySelectorAll(STEP_SEL)));",
     "all.forEach(function(n){if(show)showEl(n);else hideEl(n);});",
@@ -886,7 +951,8 @@
     "swept.push(el);showEl(el);",
     "ancestorsIn(el,slide).forEach(function(a){if(hiddenReason(a))showEl(a);});}});}",
     "function unsweep(){swept.forEach(function(el){hideEl(el);});swept=[];}",
-    "var cur=0,revealed=0;",
+    "var cur=0,revealed=0,navGen=0,lastNavAt=0;",
+    "function userNav(){navGen++;lastNavAt=Date.now();}",
     "function total(){return slides[cur]?groups(slides[cur]).length:0;}",
     "function initial(){return slides[cur]?(groups(slides[cur]).initial||0):0;}",
     "function setRevealed(n){revealed=Math.max(initial(),Math.min(total(),n));",
@@ -901,7 +967,7 @@
     "if(sig===lastState)return;lastState=sig;",
     "try{parent.postMessage(st,'*');",
     "parent.postMessage({type:'ps-slide',index:cur},'*');}catch(e){}}",
-    "function gotoSlide(i,mode){",
+    "function gotoSlide(i,mode){userNav();",
     "cancelPendingClicks();/* a direct jump resyncs; no late click */",
     "cur=Math.max(0,Math.min(slides.length-1,i));",
     "if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(cur);}",
@@ -949,9 +1015,26 @@
     "if(t>best)best=t;});});});",
     "if(!best)return 450;/* no readable transition: short beat */",
     "return Math.max(280,Math.min(900,Math.round(best)));}",
+    "/* No auto-advance without input: the deck's click handler",
+    "   may read the synthetic animation click as navigation and",
+    "   jump a slide on its own, a beat after the label rose.",
+    "   The bridge owns position: if the visible slide moved",
+    "   somewhere the bridge did not send it, restore it, now",
+    "   and again shortly after for handlers that navigate on",
+    "   a timer. A newer user press cancels the delayed check. */",
+    "function restoreDeckSlide(before){",
+    "var now=visibleIndex();",
+    "if(now===cur||now===before)return false;",
+    "if(typeof window.__PS_GOTO__==='function'){",
+    "try{window.__PS_GOTO__(cur);}catch(e){}}",
+    "else slides.forEach(function(sl,j){",
+    "sl.style.display=j===cur?'':'none';});",
+    "if(PRES)setRevealed(revealed);",
+    "lastState='';announce();return true;}",
     "function dispatchDeckClick(dir,target){",
     "if(firingClick||!target)return;",
     "if(!target.dispatchEvent)return;",
+    "var beforeVisible=visibleIndex(),genAtClick=navGen;",
     "var frac=RTL?(dir>0?0.25:0.9):(dir>0?0.75:0.1);",
     "var x=Math.round((window.innerWidth||1280)*frac);",
     "var y=Math.round((window.innerHeight||720)*0.5);",
@@ -969,7 +1052,10 @@
     "firingClick=false;",
     "/* The deck handler may animate, never navigate: re-assert",
     "   the bridge reveal state it might have flipped. */",
-    "if(PRES&&slides[cur]===target){try{setRevealed(revealed);}catch(e){}}}",
+    "if(PRES&&slides[cur]===target){try{setRevealed(revealed);}catch(e){}}",
+    "if(PRES){restoreDeckSlide(beforeVisible);",
+    "[150,700].forEach(function(ms){setTimeout(function(){",
+    "if(genAtClick===navGen)restoreDeckSlide(beforeVisible);},ms);});}}",
     "function fireDeckClick(dir,delayMs){",
     "if(!slides[cur])return;",
     "var target=slides[cur];",
@@ -987,7 +1073,7 @@
     "function cancelPendingClicks(){",
     "pendingClicks.forEach(function(p){clearTimeout(p.timer);});",
     "pendingClicks=[];}",
-    "function next(fromClick){",
+    "function next(fromClick){userNav();",
     "if(revealed<total()){var group=groups(slides[cur])[revealed];",
     "setRevealed(revealed+1);",
     "if(!fromClick)fireDeckClick(1,revealDelayMs(group));",
@@ -1002,7 +1088,7 @@
     "var afterEnd=visibleIndex();",
     "if(afterEnd!==beforeEnd&&afterEnd!==cur)gotoSlide(cur,'end');}",
     "announce();}",
-    "function prev(fromClick){",
+    "function prev(fromClick){userNav();",
     "if(revealed>initial()){var group=groups(slides[cur])[revealed-1];",
     "setRevealed(revealed-1);",
     "if(!fromClick)fireDeckClick(-1,revealDelayMs(group));",
@@ -1073,18 +1159,46 @@
     "if(e.__psSynthetic)return;/* deck handler's turn, not ours */",
     "e.preventDefault();e.stopPropagation();",
     "flushPendingClicks();/* keep one deck click per input, in order */",
-    "/* back zone mirrors direction: right edge in RTL decks,",
-    "   left edge in LTR; every other click goes forward */",
-    "var backZone=RTL?e.clientX>window.innerWidth*0.78",
-    ":e.clientX<window.innerWidth*0.22;",
-    "if(backZone)prev(true);else next(true);},true);",
+    "/* Back zone is a narrow edge strip only (12%): a wide zone",
+    "   swallowed ordinary forward clicks on the right side of",
+    "   an RTL slide, so the first click went back or nowhere",
+    "   and a second click was needed to advance. */",
+    "var backZone=RTL?e.clientX>window.innerWidth*0.88",
+    ":e.clientX<window.innerWidth*0.12;",
+    "var beforeClick=visibleIndex();",
+    "if(backZone)prev(true);else next(true);",
+    "restoreDeckSlide(beforeClick);},true);",
     "cur=(typeof window.__PS_START__==='number')",
     "?Math.max(0,Math.min(slides.length-1,window.__PS_START__)):visibleIndex();",
     "if(PRES){",
+    "/* Deterministic snapshot: freeze every slide's step groups",
+    "   and original styles NOW, synchronously at load, before",
+    "   the deck's timers, IntersectionObservers or CSS",
+    "   animations can reveal content. Computing groups lazily",
+    "   on arrival at each slide made the same deck reveal in",
+    "   a different order on every run, depending on load",
+    "   timing and on what the deck had already animated. */",
+    "slides.forEach(function(sl){groups(sl).forEach(function(g){",
+    "g.forEach(function(el){origOf(el);});});});",
     "if(cur>0||typeof window.__PS_START__==='number')gotoSlide(cur);",
     "var startStep=(typeof window.__PS_START_STEP__==='number')",
     "?window.__PS_START_STEP__:initial();",
-    "setRevealed(startStep);announce();",
+    "setRevealed(startStep);announce();lastNavAt=Date.now();",
+    "/* Autoplay guard: if the deck moves slides by itself (its",
+    "   own timer/observer) while no input arrived, put it back.",
+    "   Armed only after visible detection agreed with the",
+    "   bridge position, so stacked-slide decks whose visible",
+    "   index never matches are left alone; a grace period",
+    "   after each press lets slide transitions finish. */",
+    "var guardArmed=false,guardWrong=-1,guardSeen=0;",
+    "setInterval(function(){",
+    "if(Date.now()-lastNavAt<1000){guardWrong=-1;guardSeen=0;return;}",
+    "var nowV=visibleIndex();",
+    "if(nowV===cur){guardArmed=true;guardWrong=-1;guardSeen=0;return;}",
+    "if(!guardArmed)return;",
+    "if(guardWrong!==nowV){guardWrong=nowV;guardSeen=1;return;}",
+    "if(++guardSeen>=2){guardArmed=false;guardWrong=-1;guardSeen=0;",
+    "restoreDeckSlide(cur);}},400);",
     "}else{",
     "setInterval(function(){var i=visibleIndex();",
     "if(i!==cur){cur=i;revealed=0;lastState='';announce();}},400);",
@@ -1095,19 +1209,57 @@
   ];
   var BRIDGE = "<script " + BRIDGE_MARKER + ">" +
     BRIDGE_LINES.join("\n") + "<\/script>";
-  var GUARD_CSS = "<style data-ps-guard>.slide{overflow:hidden}" +
-    ".slide img{max-width:100%}.slide aside.notes{display:none}" +
-    "[class*='label']{font-size:max(16px,1em)}</style>";
+  /* The deck's own background colour, for the iframe element
+     and the document body behind crossfading slides. Without
+     it both default to white, so every slide transition in
+     the editor/presenter flashed white over a dark deck. */
+  PS.scratchDeckBackground = function (html) {
+    var css = cssRulesOf(String(html || ""));
+    function colourOfValue(v) {
+      v = String(v || "").trim();
+      var varM = v.match(/var\(\s*(--[\w-]+)/);
+      if (varM) v = css.vars[varM[1]] || "";
+      var hex = v.match(/#[0-9a-f]{3,8}\b/i);
+      if (hex) return hex[0];
+      var rgb = v.match(/rgba?\([^)]*\)/i);
+      if (rgb) return rgb[0];
+      var named = v.match(/\b(black|white|navy|ivory|snow|whitesmoke)\b/i);
+      return named ? named[1] : "";
+    }
+    var sels = ["body", "html", ".slide", "section.slide",
+      "section", ":root"];
+    for (var i = 0; i < sels.length; i++) {
+      for (var j = 0; j < css.rules.length; j++) {
+        if (css.rules[j].selector !== sels[i]) continue;
+        var c = colourOfValue(css.rules[j].decls.background ||
+          css.rules[j].decls["background-color"]);
+        if (c) return c;
+      }
+    }
+    return colourOfValue(css.vars["--bg"] ||
+      css.vars["--background"]) || "#14161f";
+  };
+  function guardCss(html) {
+    return "<style data-ps-guard>html,body{background:" +
+      PS.scratchDeckBackground(html) + "}" +
+      ".slide{overflow:hidden}" +
+      ".slide img{max-width:100%}.slide aside.notes{display:none}" +
+      "[class*='label']{font-size:max(16px,1em)}</style>";
+  }
 
   /* Idempotent mediation layer: readability guard + presenter
      bridge. This is not a template, it only guarantees the deck
      can be navigated and announced inside the studio. */
   PS.finalizeScratchHtml = function (html) {
     var out = String(html || "");
-    if (out.indexOf("data-ps-guard") < 0)
-      out = /<\/head\s*>/i.test(out)
-        ? out.replace(/<\/head\s*>/i, GUARD_CSS + "</head>")
-        : GUARD_CSS + out;
+    /* Always swap in the current guard too: older decks carry a
+       guard without the deck background, which is exactly the
+       white flash on slide transitions. */
+    out = out.replace(
+      /<style[^>]*data-ps-guard[^>]*>[\s\S]*?<\/style\s*>/gi, "");
+    out = /<\/head\s*>/i.test(out)
+      ? out.replace(/<\/head\s*>/i, guardCss(out) + "</head>")
+      : guardCss(out) + out;
     /* Always swap in the current bridge: decks saved by an older
        studio carry an older bridge that cannot reveal steps, and
        they must gain staged reveal without being rebuilt. */

@@ -1313,6 +1313,169 @@ function geminiText(text) {
       console.log("✓ כיוון וגבולות: חץ ימני אחורה בלי היפוך " +
         "בהתחלה, בלי מעבר מעגלי, אזורי לחיצה RTL");
     }
+    /* 18. Deterministic reveal, identical on every run: a card's
+       picture and its caption are one step, groups are frozen
+       at load before deck timers can reveal content, the deck
+       cannot auto-advance on the synthetic animation click,
+       and one press always advances exactly one visible step. */
+    {
+      function fourStrokes(captionMarked) {
+        const slide = new El2("section", "slide", { "data-slide": "" });
+        slide.append(new El2("h1", "", {}, "ארבע פעימות"));
+        const grid = slide.append(new El2("div", "grid", {}, ""));
+        const units = [];
+        for (let i = 1; i <= 4; i++) {
+          const card = grid.append(new El2("div", "card", {}, ""));
+          const fig = card.append(new El2("figure",
+            captionMarked ? "fig" : "fig step",
+            captionMarked ? {} : { "data-step": String(i) },
+            "בוכנה " + i));
+          if (captionMarked) fig.style.opacity = "0";
+          const cap = card.append(new El2("p",
+            captionMarked ? "cap step" : "cap",
+            captionMarked ? { "data-step": String(i) } : {},
+            "פעימה " + i));
+          if (!captionMarked) cap.style.opacity = "0";
+          units.push({ fig, cap });
+        }
+        const next = new El2("section", "slide", { "data-slide": "" });
+        next.append(new El2("h1", "", {}, "סיום"));
+        return { slides: [slide, next], units };
+      }
+      for (const captionMarked of [false, true]) {
+        const sequences = [];
+        for (let run = 0; run < 2; run++) {
+          const deck = fourStrokes(captionMarked);
+          const bb = runBridge2(deck.slides, { manualTimers: true });
+          assert.strictEqual(bb.state().steps, 4,
+            "four cards are four steps, picture+caption together");
+          const seq = [];
+          for (let press = 0; press < 4; press++) {
+            bb.fire("keydown", { key: "ArrowLeft" });
+            bb.runTimers();
+            seq.push(deck.units.map((u) =>
+              (u.fig.style.opacity === "1" ? "F" : "-") +
+              (u.cap.style.opacity === "1" ? "C" : "-")).join(" "));
+            assert.strictEqual(bb.state().index, 0,
+              "no auto-advance to the next slide without a press");
+          }
+          sequences.push(seq);
+          /* one more press, only now the next slide */
+          bb.fire("keydown", { key: "ArrowLeft" });
+          assert.strictEqual(bb.state().index, 1);
+        }
+        assert.deepStrictEqual(sequences[0], sequences[1],
+          "same slide, same reveal order on every run");
+        assert.deepStrictEqual(sequences[0], [
+          "FC -- -- --", "FC FC -- --", "FC FC FC --", "FC FC FC FC"
+        ], "picture and its text rise together, never empty " +
+           "pictures first and all text afterwards");
+      }
+      /* groups frozen at load: deck timer reveals slide-2 content
+         after load, before arrival; order must not change */
+      {
+        const f1 = new El2("section", "slide", { "data-slide": "" });
+        f1.append(new El2("h1", "", {}, "פתיחה"));
+        const f2 = new El2("section", "slide", { "data-slide": "" });
+        f2.append(new El2("h1", "", {}, "שני"));
+        const late = f2.append(new El2("p", "cap", {}, "תוכן מאוחר"));
+        late.style.opacity = "0";
+        const fb = runBridge2([f1, f2], { manualTimers: true });
+        late.style.opacity = "1"; /* deck timer / observer fired */
+        fb.fire("keydown", { key: "ArrowLeft" });
+        assert.deepStrictEqual(
+          [fb.state().index, fb.state().steps], [1, 1],
+          "step groups frozen at load, not recomputed on arrival");
+        assert.strictEqual(late.style.opacity, "0",
+          "frozen step starts hidden however the deck animated");
+        fb.fire("keydown", { key: "ArrowLeft" });
+        assert.strictEqual(late.style.opacity, "1",
+          "one press reveals it");
+      }
+      /* deck handler reads the synthetic animation click as
+         navigation and jumps a slide: bridge restores position */
+      {
+        const a1 = new El2("section", "slide", { "data-slide": "" });
+        a1.append(new El2("h1", "", {}, "פתיחה"));
+        a1.append(new El2("div", "step", { "data-step": "1" }, "תווית"));
+        a1.append(new El2("div", "step", { "data-step": "2" }, "עוד"));
+        const a2 = new El2("section", "slide", { "data-slide": "" });
+        a2.append(new El2("h1", "", {}, "הבא"));
+        const ab = runBridge2([a1, a2], {
+          manualTimers: true,
+          onDeckClick: () => { a1.style.display = "none"; a2.style.display = ""; }
+        });
+        ab.fire("keydown", { key: "ArrowLeft" });
+        assert.deepStrictEqual([ab.state().index, ab.state().step], [0, 1],
+          "label revealed, still on slide 1");
+        ab.runTimers(); /* delayed synthetic animation click fires */
+        assert.strictEqual(ab.state().index, 0,
+          "deck cannot auto-advance on the animation click");
+        assert.notStrictEqual(a1.style.display, "none",
+          "current slide restored after deck tried to jump");
+        assert.strictEqual(a2.style.display, "none");
+        ab.runTimers(); /* delayed restore checks: still stable */
+        assert.strictEqual(ab.state().index, 0);
+      }
+      /* one press = one visible step: narrow back zone, so an
+         ordinary right-side click in RTL advances forward */
+      {
+        const c1 = new El2("section", "slide", { "data-slide": "" });
+        c1.append(new El2("h1", "", {}, "פתיחה"));
+        c1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
+        const c2 = new El2("section", "slide", { "data-slide": "" });
+        c2.append(new El2("h1", "", {}, "המשך"));
+        const cb = runBridge2([c1, c2], { rtl: true });
+        cb.fire("click", { clientX: 1024 }); /* 80% across */
+        assert.deepStrictEqual([cb.state().index, cb.state().step], [0, 1],
+          "right-side click advances, no empty first click");
+        cb.fire("click", { clientX: 1024 });
+        assert.strictEqual(cb.state().index, 1,
+          "second click moves to the next slide");
+      }
+      /* no white flash: deck background on frame + document,
+         presenter resize rescales instead of rebuilding */
+      {
+        const dark = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\">" +
+          "<head><title>כהה</title><style>:root{--bg:#0b1020}" +
+          "body{background:var(--bg)}.slide{background:#101828}" +
+          "</style></head><body>" +
+          "<section class=\"slide\" data-slide><h1>א</h1></section>" +
+          "</body></html>";
+        assert.strictEqual(PS.scratchDeckBackground(dark), "#0b1020",
+          "deck background extracted through CSS variable");
+        const fin = PS.finalizeScratchHtml(dark);
+        assert.ok(fin.includes("html,body{background:#0b1020}"),
+          "guard paints document in deck colour, no white flash");
+        const oldGuard = dark.replace("</head>",
+          "<style data-ps-guard>.slide{overflow:hidden}</style></head>");
+        assert.ok(PS.finalizeScratchHtml(oldGuard)
+          .includes("html,body{background:#0b1020}"),
+          "old deck guard upgraded on display");
+        const css = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
+        assert.ok(!/\.scratch-frame\{[^}]*background:#fff/.test(css),
+          "scratch frame is not white");
+        const presenterSrc2 = fs.readFileSync(
+          path.join(root, "js/presenter.js"), "utf8");
+        assert.ok(presenterSrc2.includes("htmlDeckRef === deck") &&
+          presenterSrc2.includes("only rescale"),
+          "presenter resize/fullscreen rescales, never rebuilds deck");
+        assert.ok(presenterSrc2.includes("enteredFullscreen") &&
+          presenterSrc2.includes("One Escape goes straight back"),
+          "one Escape from fullscreen returns to the editor");
+        const editorSrc = fs.readFileSync(
+          path.join(root, "js/editor.js"), "utf8");
+        assert.ok(editorSrc.includes("scratchDeckBackground"),
+          "editor stage frame uses deck background");
+        const prompt = PS.buildScratchPrompt(
+          { request: "מנוע", slideCount: 8 });
+        assert.ok(prompt.includes("יחידה אחת, שלב אחד") &&
+          prompt.includes("אסור מעבר אוטומטי בלי קלט"),
+          "prompt: picture+caption one step, no auto-advance");
+      }
+      console.log("✓ חשיפה דטרמיניסטית: תמונה וטקסט יחד, אותו סדר " +
+        "בכל הרצה, בלי מעבר אוטומטי ובלי לחיצות ריקות");
+    }
     /* presenter parent also routes wheel/space/arrows via go() */
     const presenterSrc = fs.readFileSync(
       path.join(root, "js/presenter.js"), "utf8");

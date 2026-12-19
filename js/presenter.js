@@ -7,6 +7,13 @@
   var htmlSteps = 1;
   var slideNode = null;
   var htmlFrame = null;
+  var htmlHolder = null, htmlDeckRef = null;
+  /* One Escape from fullscreen straight back to the editor:
+     the browser eats the first Escape to leave fullscreen and
+     the page may never see that keydown, so leaving fullscreen
+     while presenting ends the presentation too, unless we are
+     the ones leaving it (stopPresenter). */
+  var enteredFullscreen = false, stoppingPresenter = false;
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
@@ -19,6 +26,21 @@
   function show() {
     var deck = PS.state.deck;
     var stage = $("presenterStage");
+    if (isHtml() && htmlFrame && htmlDeckRef === deck &&
+        htmlHolder && htmlHolder.parentNode === stage) {
+      /* Resize / fullscreen change: only rescale. Rebuilding the
+         iframe srcdoc here restarted the deck mid-presentation,
+         lost its animation state, recomputed reveal groups at a
+         new load timing (different order each run) and flashed
+         white while the new document painted. */
+      var sc = Math.min(window.innerWidth / PS.W,
+        window.innerHeight / PS.H);
+      htmlHolder.style.width = PS.W * sc + "px";
+      htmlHolder.style.height = PS.H * sc + "px";
+      htmlFrame.style.transform = "scale(" + sc + ")";
+      showCounterOnly();
+      return;
+    }
     stage.innerHTML = "";
     if (isHtml()) {
       /* Same anchoring as the editor stage: the iframe is exactly
@@ -39,6 +61,8 @@
       holder.style.overflow = "hidden";
       htmlFrame = document.createElement("iframe");
       htmlFrame.className = "scratch-frame presenter-frame";
+      if (PS.scratchDeckBackground)
+        htmlFrame.style.background = PS.scratchDeckBackground(deck.html);
       htmlFrame.setAttribute("sandbox", "allow-scripts");
       htmlFrame.setAttribute("title", deck.title || "מצגת מאפס");
       htmlFrame.srcdoc = PS.scratchDisplayHtml(deck, idx,
@@ -48,6 +72,8 @@
       htmlFrame.style.transform = "scale(" + scale + ")";
       holder.appendChild(htmlFrame);
       stage.appendChild(holder);
+      htmlHolder = holder;
+      htmlDeckRef = deck;
       showCounterOnly();
       $("presenterProgressFill").style.width =
         ((idx + 1) / deck.slides.length * 100) + "%";
@@ -55,7 +81,7 @@
       $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
       return;
     }
-    htmlFrame = null;
+    htmlFrame = null; htmlHolder = null; htmlDeckRef = null;
     step = Math.max(0, Math.min(stepCount() - 1, step));
     var node = PS.renderSlide(deck.slides[idx], deck, {
       animate: true, index: idx, total: deck.slides.length,
@@ -140,6 +166,8 @@
     idx = PS.state.slideIndex;
     step = 0;
     htmlSteps = 1;
+    htmlFrame = null; htmlHolder = null; htmlDeckRef = null;
+    enteredFullscreen = false; stoppingPresenter = false;
     $("presenter").classList.remove("hidden");
     $("presenterNotes").classList.add("hidden");
     show();
@@ -149,7 +177,9 @@
 
   PS.stopPresenter = function () {
     if (!active) return;
+    stoppingPresenter = true;
     active = false;
+    htmlFrame = null; htmlHolder = null; htmlDeckRef = null;
     $("presenter").classList.add("hidden");
     PS.state.slideIndex = idx;
     PS.renderAll();
@@ -186,8 +216,8 @@
       var deck = PS.state.deck;
       var rtl = isHtml() && /dir\s*=\s*["']?rtl|lang\s*=\s*["']?(he|ar|fa|ur)\b/i
         .test(deck.html || "");
-      var backZone = rtl ? e.clientX > window.innerWidth * 0.78
-        : e.clientX < window.innerWidth * 0.22;
+      var backZone = rtl ? e.clientX > window.innerWidth * 0.88
+        : e.clientX < window.innerWidth * 0.12;
       go(backZone ? -1 : 1);
     });
     /* Mouse wheel over the presenter (outside the iframe, whose
@@ -233,10 +263,21 @@
       else if (e.key.toLowerCase() === "n") $("presenterNotes").classList.toggle("hidden");
     });
     document.addEventListener("fullscreenchange", function () {
-      if (active && !document.fullscreenElement) {
-        /* user pressed ESC in fullscreen: keep overlay until explicit exit,
-           unless the overlay was already hidden */
+      if (document.fullscreenElement) {
+        enteredFullscreen = true;
+        if (active) show();
+        return;
       }
+      /* Left fullscreen. One Escape goes straight back to the
+         editor: the browser consumed that Escape itself, so
+         waiting for a second one in the overlay was the bug.
+         Only a programmatic stop keeps its own exit path. */
+      if (active && enteredFullscreen && !stoppingPresenter) {
+        enteredFullscreen = false;
+        PS.stopPresenter();
+        return;
+      }
+      enteredFullscreen = false;
       if (active) show();
     });
     window.addEventListener("resize", function () { if (active) show(); });
