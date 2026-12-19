@@ -19,6 +19,19 @@
   }
   var $ = function (id) { return document.getElementById(id); };
 
+  /* Every slide opens complete; a staged sequence only for a
+     visual mechanism/structure plan (layered build, exploded
+     view, process, annotated diagram). Text slides and the
+     opening slide are complete on entry, light motion only. */
+  function stagedSlide() {
+    if (idx === 0 || isHtml()) return false;
+    var slide = PS.state.deck.slides[idx];
+    var visual = PS.slideVisualElement &&
+      PS.slideVisualElement(slide);
+    return !!(visual && visual.plan &&
+      /layered-build|exploded-view|process-flow|annotated-diagram/
+        .test(visual.plan.type || ""));
+  }
   function stepCount() {
     if (isHtml()) return htmlSteps;
     return PS.slideStepCount ? PS.slideStepCount(PS.state.deck.slides[idx]) : 1;
@@ -83,6 +96,7 @@
     }
     htmlFrame = null; htmlHolder = null; htmlDeckRef = null;
     step = Math.max(0, Math.min(stepCount() - 1, step));
+    if (!stagedSlide()) step = stepCount() - 1;
     var node = PS.renderSlide(deck.slides[idx], deck, {
       animate: true, index: idx, total: deck.slides.length,
       revealStep: step
@@ -128,7 +142,7 @@
       return;
     }
     if (delta > 0) {
-      if (step < stepCount() - 1) {
+      if (stagedSlide() && step < stepCount() - 1) {
         step++;
         if (slideNode && PS.applyRevealStep)
           PS.applyRevealStep(slideNode, step, PS.state.deck.slides[idx]);
@@ -137,7 +151,8 @@
       }
       if (idx < n - 1) { idx++; step = 0; show(); }
     } else {
-      if (step > 0) {
+      if (idx === 0) return;
+      if (stagedSlide() && step > 0) {
         step--;
         if (slideNode && PS.applyRevealStep)
           PS.applyRevealStep(slideNode, step, PS.state.deck.slides[idx]);

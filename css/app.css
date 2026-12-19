@@ -371,7 +371,8 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
    inside a centered holder); 100vw/100vh here anchored the absolute
    iframe at the collapsed stage's center, bottom-right on black. */
 .presenter-frame{width:1280px;height:720px}
-.thumb-scratch-frame{pointer-events:none}
+.thumb-scratch-frame{pointer-events:none;width:1280px;height:720px;
+  position:absolute;left:0;top:0;transform-origin:top left}
 #scratchCode{width:100%;margin:10px 0;font-family:ui-monospace,monospace;
   font-size:11px;line-height:1.45}
 

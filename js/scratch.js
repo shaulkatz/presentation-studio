@@ -169,18 +169,22 @@
      instead of freeing the model. */
 
 
-  /* Reveal only when it teaches. User feedback on an article deck:
-     too much staged reveal, slides opening nearly empty with no
-     learning value. The default slide opens substantially
-     complete; a click step is earned by causality, structure
-     building, comparison or prediction, never by a bullet list. */
+  /* Every slide opens complete. User feedback, twice: an article
+     deck opened nearly empty slide after slide, cover included,
+     only a footer showing. Staged reveal is earned only when it
+     is tied to the topic and helps understanding, a mechanism or
+     structure building part by part with its labels, like the
+     engine and the eye. Never forced. Otherwise the slide is
+     complete on entry with at most a light motion entrance, and
+     one small final reveal, an extra sentence, is fine. */
   var REVEAL_POLICY_LINES = [
-    "חשיפה הדרגתית רק כשיש לה ערך לימודי, לא כברירת מחדל:",
-    "- ברירת המחדל: שקף נפתח כמעט שלם. כותרת־טענה, הוויזואליה המרכזית ורוב התוכן גלויים מהפתיחה, לפחות כשני שלישים מהשקף. שקף שנפתח כמעט ריק ומתמלא בלחיצות בלי סיבה לימודית הוא כשל, גם אם האנימציה יפה.",
-    "- שלב לחיצה מרוויח את מקומו רק כשהסדר עצמו מלמד: סיבה ואז תוצאה, מבנה שנבנה חלק אחרי חלק, תהליך בזמן, השוואה שמתגלה מול בסיס שכבר נראה, נתון שמצטבר, או שאלה/ניחוש ואז תשובה. תוויות על תרשים שכבר גלוי יכולות להיחשף אחת אחת רק כשזה מכוון את העין לחלק שמדברים עליו.",
+    "כל שקף נפתח שלם. חשיפה הדרגתית רק אם היא קשורה לנושא ועוזרת להבין, לא בכוח:",
+    "- ברירת המחדל: שקף נפתח שלם. כותרת, ויזואליה וכל התוכן גלויים מהפתיחה. שקף פתיחה תמיד שלם, בלי שלבי חשיפה בכלל. שקף שנפתח כמעט ריק, רק שורת תחתית או כיתוב קטן בצד, ומתמלא בלחיצות הוא כשל מוגזם, גם אם האנימציה יפה.",
+    "- בלי חשיפה מדורגת: הנפשת תנועה קלה בלבד בכניסת השקף, תוכן גלוי וזז בעדינות למקומו, בלי לחכות ללחיצה. חשיפה קטנה אחת בסוף, משפט נוסף או מסקנה קצרה אחרי שהשקף כבר שלם, היא בסדר.",
+    "- רצף מדורג מלא מרוויח את מקומו רק כשהסדר עצמו הוא הנושא: מנוע שנבנה חלק אחרי חלק, עין שמתגלה שכבה אחרי שכבה עם תוויות על החלקים, מנגנון, מבנה או תהליך שהבנייה שלהם היא ההסבר. שקף כזה סמן data-reveal-kind=\"mechanism\" על ה־section, כדי שהמציג ידע שהרצף מכוון. תוויות על תרשים שכבר גלוי יכולות להיחשף אחת אחת רק כשזה מכוון את העין לחלק שמדברים עליו.",
     "- לא חושפים בלחיצות: רשימת נקודות, פסקאות, שורות טבלה, מסקנות לפי תחום, כרטיסים מקבילים או קישוט כניסה. אלה גלויים כולם מהפתיחה, כי הקהל צריך להשוות ולראות את השלם. אנימציית כניסה קצרה שמשחקת מעצמה בפתיחת השקף מותרת, אבל תוכן לא מחכה ללחיצה.",
     "- תקציב שלבים: בדרך כלל אפס עד שני שלבי לחיצה לשקף, ושלושה או ארבעה רק במנגנון או מבנה מורכב שבאמת נבנה בשלבים. רוב השקפים במצגת בלי שלבי לחיצה בכלל. מנגנון מרכזי יכול להתנגן כרצף אחד בפתיחת השקף או בשלב אחד שמפעיל את כולו, במקום לפורר אותו ללחיצה לכל אלמנט.",
-    "- כשיש שלבים, מצב הפתיחה עדיין שלם וקריא: data-step=\"0\" או תוכן בלי step לכותרת, לוויזואליה ולטענה המרכזית, וכל שלב נוסף מוסיף רעיון אחד. לפני החזרה עבור שקף שקף ושאל על כל שלב: מה הקהל לומד מההמתנה ללחיצה הזו? אם אין תשובה, מחק את השלב והצג את התוכן מהפתיחה."
+    "- כשיש רצף מנגנון, מצב הפתיחה עדיין קריא: data-step=\"0\" או תוכן בלי step לכותרת ולבסיס הוויזואליה, וכל שלב מוסיף חלק אחד עם התווית שלו. לפני החזרה עבור שקף שקף ושאל על כל שלב: מה הקהל לומד מההמתנה ללחיצה הזו? אם אין תשובה, מחק את השלב והצג את התוכן מהפתיחה, עם תנועה קלה בלבד."
   ];
 
   /* Choreography contract, shared by the build, slide-completion
@@ -196,7 +200,7 @@
     "- כל אנימציה שייכת לשלב, לא ללחיצה: אלמנט שנחשף, זז או משתנה הוא חלק מאלמנט ה־step שלו, והתנועה שלו מוגדרת ב־CSS על מצב השלב הגלוי, למשל .step{opacity:0;transform:translateY(14px);transition:opacity .55s ease,transform .55s ease} ו־.step.visible{opacity:1;transform:none} ו־.step.visible .car{transform:translateX(-220px);transition:transform .9s ease .5s}. מטפל click נפרד שסופר לחיצות, שרשרת setTimeout שמניחה קצב לחיצות, או אנימציה שעובדת רק בלחיצת עכבר שוברים את האחידות הזו. ככה לחיצה, חצים, רווח, גלגלת ומגע נראים בדיוק אותו דבר.",
     "- סדר בתוך שלב: קודם החשיפה, טקסט, תווית או חלק תרשים נכנסים במעבר של 0.4 עד 0.7 שניות, ורק אחריה תנועת הסצנה, רכב זז, בוכנה נעה, זרימה מתחילה, עם transition-delay של כמשך החשיפה. לא באותו רגע ולא לפני החשיפה. תנועה מרכזית אחת לשלב, לא הכול זז ביחד.",
     "- מעברים נקיים: transition אחד ברור לכל אלמנט, 0.4 עד 0.8 שניות, easing טבעי, בלי קפיצות ובלי הבהובים. המצב הסופי של כל שלב יציב וקריא, וחזרה אחורה מחזירה את המצב הקודם בלי לשבור כלום.",
-    "- שקף נפתח כמעט שלם ולא ריק: כותרת, ויזואליה מרכזית ורוב התוכן גלויים מהפתיחה, שלבים רק כשהסדר מלמד וממוספרים ברצף, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
+    "- כל שקף נפתח שלם ולא ריק, שקף פתיחה תמיד שלם: כותרת, ויזואליה וכל התוכן גלויים מהפתיחה, עם תנועה קלה בכניסה. רצף מדורג רק למנגנון או מבנה שנבנה חלק אחרי חלק עם תוויות, ולכל היותר חשיפה קטנה אחת בסוף.",
     "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי.",
     "- יחידה אחת, שלב אחד: תמונה או תרשים והכיתוב או ההסבר שלו הם אותו step בדיוק, בתוך אותו אלמנט עם אותו data-step. תמונה בשלב אחד והטקסט שלה בשלב אחר משאירים את הקהל עם תמונות ריקות: הקהל לא רואה תמונות ריקות בלי טקסט ואז את כל הטקסט בבת אחת.",
     "- סדר דטרמיניסטי: data-step ממוספר ברצף ובאותו סדר כמו הופעת האלמנטים במסמך, והחשיפה זהה בכל הרצה. מעבר אוטומטי בלי קלט, setInterval, setTimeout שמקדם שקף או שלב, או IntersectionObserver שחושף תוכן מעצמו, שובר את הקצב שהמציג שולט בו. רק לחיצה, חץ, רווח, גלגלת או החלקה מקדמים, וכל קלט אחד מקדם בדיוק שלב אחד שנראה לעין, בלי לחיצות ריקות.",
@@ -337,7 +341,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא עוגן מקור בהערות הדובר בלבד עם data-source-ref תקף בתוך aside.notes, על השקף הנראה אין מקור, מדד אמינות, [S1] או תג ללא עוגן, אין טענה מספרית או רפואית בלי עוגן בהערות ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, בהצגת מאמר המסקנות לפי תחום או לפי חלוקת המאמר עצמו הן הבלוק המרכזי עם מפה, פירוט לכל תחום וסינתזה ולא רק שורת סיום, כל שקף נפתח כמעט שלם ושלבי לחיצה קיימים רק כשהסדר מלמד ולא לרשימות או למסקנות תחומים, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא עוגן מקור בהערות הדובר בלבד עם data-source-ref תקף בתוך aside.notes, על השקף הנראה אין מקור, מדד אמינות, [S1] או תג ללא עוגן, אין טענה מספרית או רפואית בלי עוגן בהערות ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, בהצגת מאמר המסקנות לפי תחום או לפי חלוקת המאמר עצמו הן הבלוק המרכזי עם מפה, פירוט לכל תחום וסינתזה ולא רק שורת סיום, כל שקף נפתח שלם, שקף פתיחה תמיד שלם, ורצף מדורג קיים רק למנגנון או מבנה עם תוויות ולא לרשימות או למסקנות תחומים, לכל היותר חשיפה קטנה אחת בסוף, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -1302,17 +1306,27 @@
         totalGroups += groups;
         if (groups >= 3) heavySlides++;
         var ratio = totalText ? initialText / totalText : 1;
+        var hasVisual = /<(svg|img|canvas|video|picture|figure)\b/i
+          .test(body);
+        var markedMechanism =
+          /data-reveal-kind\s*=\s*["']mechanism["']/i.test(body) ||
+          /data-reveal-kind\s*=\s*["']mechanism["']/i
+            .test(html.slice(st.at, st.end));
         if (groups >= 5 ||
-            (groups >= 2 && totalText >= 90 && ratio < 0.42))
+            (groups >= 2 && totalText >= 90 && ratio < 0.42) ||
+            (slideIndex === 0 && groups >= 1 && ratio < 0.55) ||
+            (groups >= 2 && !hasVisual && !markedMechanism))
           badSlides.push(slideIndex + 1);
       });
       if (badSlides.length)
         issues.push({ code: "excessive-reveal",
           msg: "חשיפה הדרגתית מופרזת בשקופיות " + badSlides.join(", ") +
             ": השקף נפתח כמעט ריק ומתמלא בלחיצות בלי ערך לימודי. " +
-            "הצג את הכותרת, הוויזואליה ורוב התוכן מהפתיחה, והשאר " +
-            "שלבי לחיצה רק לרצף סיבתי, בניית מבנה, השוואה או " +
-            "שאלה ותשובה, בדרך כלל עד שניים לשקף" });
+            "כל שקף נפתח שלם, שקף פתיחה תמיד שלם בלי שלבים, " +
+            "ורצף מדורג מלא רק למנגנון או מבנה שנבנה חלק אחרי " +
+            "חלק עם תוויות (data-reveal-kind=\"mechanism\"). אחרת " +
+            "תנועה קלה בכניסה בלבד, ולכל היותר חשיפה קטנה אחת " +
+            "בסוף, משפט נוסף" });
       else if (startsR.length >= 6 &&
                (heavySlides / startsR.length > 0.4 ||
                 totalGroups / startsR.length > 2))
@@ -1503,6 +1517,11 @@
     "(function(){",
     "var PRES=!!window.__PS_PRESENTER__;",
     "var EDITOR=!PRES&&!!window.__PS_EDITOR__;",
+    "/* Thumbnail preview: one slide, deck scripts stripped for",
+    "   weight, so the deck's own fit/position script never runs",
+    "   and the slide can sit at its CSS default, a small corner",
+    "   of the frame. The bridge must land it filling the frame. */",
+    "var THUMB=EDITOR&&!!window.__PS_THUMB__;",
     "/* Deck direction decides click zones: Hebrew RTL decks go",
     "   forward to the left, so back is the right edge. Arrows",
     "   are fixed either way: ArrowRight back, ArrowLeft fwd. */",
@@ -1651,6 +1670,12 @@
     "var inGroups=all.filter(function(el){",
     "return gs.some(function(g){return g.indexOf(el)>=0;});});",
     "var visibleOutside=all.some(function(el){",
+    "/* a footer/folio/credit line alone is an empty opening,",
+    "   not content: the cover showed only its bottom line */",
+    "var clsId=String(el.className||'')+' '+String(el.id||'');",
+    "if(/^(FOOTER|CITE|SMALL)$/.test(el.tagName)||",
+    "/footer|folio|page[-_ ]?num|credit|source-cite/i.test(clsId))",
+    "return false;",
     "return isContent(el)&&inGroups.indexOf(el)<0&&!insideMarked(el)&&",
     "!hiddenReason(el)&&ancestorsIn(el,slide).every(function(a){return !hiddenReason(a);});});",
     "if(!visibleOutside)gs.initial=1;}",
@@ -1729,7 +1754,75 @@
     "var cur=0,revealed=0,navGen=0,lastNavAt=0,startLocked=false;",
     "function userNav(){navGen++;lastNavAt=Date.now();}",
     "function total(){return slides[cur]?groups(slides[cur]).length:0;}",
-    "function initial(){return slides[cur]?(groups(slides[cur]).initial||0):0;}",
+    "/* Every slide opens complete. A full staged sequence is",
+    "   kept only where it is tied to the topic and helps: a",
+    "   mechanism/structure building part by part with labels,",
+    "   like the engine and the eye, marked",
+    "   data-reveal-kind=mechanism or recognisable as short",
+    "   labels/parts on a visual. Anything else opens complete,",
+    "   at most one small final reveal (an extra sentence) when",
+    "   the slide is already substantially visible without it.",
+    "   Forced reveal on text slides opened them nearly empty. */",
+    "function stagedReveal(slide){",
+    "var kind=slide.getAttribute?String(slide.getAttribute(",
+    "'data-reveal-kind')||''):'';",
+    "if(/mechanism|structure|process|diagram/i.test(kind))return true;",
+    "if(kind)return false;",
+    "var visual=slide.querySelectorAll?",
+    "slide.querySelectorAll('svg,img,canvas,video,picture,figure'):[];",
+    "if(!visual.length)return false;",
+    "var els=[];groups(slide).forEach(function(g){",
+    "g.forEach(function(el){els.push(el);});});",
+    "if(!els.length)return false;",
+    "var longText=els.filter(function(el){",
+    "return String(el.textContent||'').replace(/\\s+/g,' ')",
+    ".trim().length>90;}).length;",
+    "if(longText>els.length/2)return false;",
+    "return els.some(function(el){",
+    "if(/^(SVG|IMG|CANVAS|VIDEO|PICTURE|FIGURE)$/.test(el.tagName))",
+    "return true;",
+    "if(el.querySelectorAll&&el.querySelectorAll(",
+    "'svg,img,canvas,video,picture,figure').length)return true;",
+    "var cls=String(el.className||'');",
+    "if(/label|annotation|part|layer|diagram|scene/i.test(cls))",
+    "return true;",
+    "return String(el.textContent||'').replace(/\\s+/g,' ')",
+    ".trim().length<=60;});}",
+    "function initial(){if(!slides[cur])return 0;",
+    "var t=total();if(!t)return 0;",
+    "if(cur===0)return t;/* opening slide opens complete */",
+    "if(stagedReveal(slides[cur])){",
+    "var gi=groups(slides[cur]).initial||0;",
+    "/* base visual already showing: labels reveal from zero;",
+    "   visual itself is a step: first part shows on entry,",
+    "   never a title alone over an empty slide */",
+    "var stepEls=[];groups(slides[cur]).forEach(function(g){",
+    "g.forEach(function(el){stepEls.push(el);});});",
+    "var visualOutside=[].slice.call(slides[cur]",
+    ".querySelectorAll('svg,img,canvas,video,picture,figure'))",
+    ".some(function(el){return stepEls.indexOf(el)<0&&",
+    "!stepEls.some(function(st){var p=el.parentElement;",
+    "while(p){if(p===st)return true;p=p.parentElement;}",
+    "/* picture in a card whose caption is the step is inside",
+    "   that unit, not a base visual already showing */",
+    "if(el.parentElement&&el.parentElement!==slides[cur]){",
+    "var q=st.parentElement;",
+    "while(q){if(q===el.parentElement)return true;",
+    "q=q.parentElement;}}",
+    "return false;})&&!hiddenReason(el);});",
+    "return visualOutside?gi:Math.min(t,Math.max(1,gi));}",
+    "if(t===1){",
+    "var stepText=0,outsideText=0;",
+    "[].slice.call(slides[cur].querySelectorAll('*'))",
+    ".forEach(function(el){if(!isContent(el))return;",
+    "var inStep=groups(slides[cur]).some(function(g){",
+    "return g.indexOf(el)>=0;});",
+    "var len=String(el.textContent||'').replace(/\\s+/g,' ')",
+    ".trim().length;",
+    "if(inStep)stepText=Math.max(stepText,len);",
+    "else outsideText=Math.max(outsideText,len);});",
+    "return outsideText>=40&&outsideText>=stepText?0:1;}",
+    "return t-1;}",
     "function setRevealed(n){revealed=Math.max(initial(),Math.min(total(),n));",
     "groups(slides[cur]).forEach(function(g,i){",
     "g.forEach(function(el){applyOne(el,i<revealed);});});",
@@ -1792,7 +1885,8 @@
     "setTimeout(function(){pending=false;revealAllEditor(slides[cur]);},60);});",
     "try{editorObserver.observe(document.body,",
     "{subtree:true,attributes:true,attributeFilter:['class','style','hidden']});}catch(e){}}",
-    "setInterval(function(){revealAllEditor(slides[cur]);},1000);}",
+    "setInterval(function(){revealAllEditor(slides[cur]);",
+    "if(THUMB)forceEditorSlide();},1000);}",
     "var lastState='';",
     "function announce(){",
     "var st={type:'ps-state',index:cur,step:revealed,steps:total(),",
@@ -1808,6 +1902,18 @@
     "   the stage show only the deck background. Verify the chosen",
     "   slide is actually visible in the viewport; if it is not,",
     "   force exactly that slide onto the screen, editor-only. */",
+    "/* Thumbnail: partially visible is not enough. A slide the",
+    "   deck script would have fitted to the screen sits, without",
+    "   that script, wherever its CSS default puts it (centred",
+    "   wrapper, translate/scale var never set): a small rect in",
+    "   one corner passed the old on-screen check and the preview",
+    "   showed only that corner. It must fill the frame. */",
+    "function slideFillsScreen(slide){if(!slideOnScreen(slide))return false;",
+    "if(!slide.getBoundingClientRect)return true;",
+    "try{var r=slide.getBoundingClientRect();",
+    "var vw=window.innerWidth||1280,vh=window.innerHeight||720;",
+    "return r.left<=vw*0.02&&r.top<=vh*0.02&&",
+    "r.right>=vw*0.98&&r.bottom>=vh*0.98;}catch(e){return true;}}",
     "function slideOnScreen(slide){if(!slide)return false;",
     "var cs=csOf(slide);if(cs.display==='none'||cs.visibility==='hidden'||",
     "cs.visibility==='collapse'||+cs.opacity<=0.05)return false;",
@@ -1820,8 +1926,12 @@
     "slides.forEach(function(sl,j){if(sl.classList){",
     "['active','current','visible','on'].forEach(function(c){",
     "if(j===cur)sl.classList.add(c);else sl.classList.remove(c);});}});",
-    "if(slideOnScreen(target))return;",
+    "if(THUMB?slideFillsScreen(target):slideOnScreen(target))return;",
     "slides.forEach(function(sl,j){if(j!==cur)sl.style.display='none';});",
+    "if(document.body){document.body.style.transform='none';",
+    "document.body.style.margin='0';}",
+    "if(document.documentElement)",
+    "document.documentElement.style.transform='none';",
     "var anc=target.parentElement;",
     "while(anc&&anc!==document.body){anc.style.opacity='1';",
     "anc.style.visibility='visible';anc.style.transform='none';",
@@ -4128,7 +4238,9 @@
         ? "window.__PS_PRESENTER__=true;window.__PS_START_STEP__=" +
           Math.max(0, parseInt(opts.startStep, 10) || 0) + ";"
         : (opts && (opts.editable || opts.thumb)
-          ? "window.__PS_EDITOR__=true;" : "")) +
+          ? "window.__PS_EDITOR__=true;" +
+            (opts && opts.thumb ? "window.__PS_THUMB__=true;" : "")
+          : "")) +
       "<\/script>";
     if (/<body[^>]*>/i.test(html))
       html = html.replace(/<body[^>]*>/i, function (m) { return m + start; });
@@ -4802,7 +4914,7 @@
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
         "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, קריאות בקלות על מה שמאחורי הטקסט, רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו,",
-        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור תקף בהערות הדובר בלבד או מושמטת או מסומנת בהערות כלא מאומתת, כל מקור או מדד אמינות על השקף הנראה עובר להערות, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. בהצגת מאמר החזר את המסקנות לפי תחום או לפי חלוקת המאמר עצמו לבלוק המרכזי, מפה ופירוט לכל תחום וסינתזה, ומחק שלבי חשיפה שאין להם ערך לימודי כך שכל שקף נפתח כמעט שלם, תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
+        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור תקף בהערות הדובר בלבד או מושמטת או מסומנת בהערות כלא מאומתת, כל מקור או מדד אמינות על השקף הנראה עובר להערות, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. בהצגת מאמר החזר את המסקנות לפי תחום או לפי חלוקת המאמר עצמו לבלוק המרכזי, מפה ופירוט לכל תחום וסינתזה, ומחק שלבי חשיפה שאינם מנגנון או מבנה עם תוויות כך שכל שקף נפתח שלם, שקף פתיחה תמיד שלם, ולכל היותר חשיפה קטנה אחת בסוף, תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")

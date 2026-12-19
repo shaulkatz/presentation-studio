@@ -259,8 +259,8 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
                           "מסקנות לפי תחום א",
                           "סינתזה בין התחומים",
                           "המלצות לפי תחום",
-                          "חשיפה הדרגתית רק כשיש לה ערך לימודי",
-                          "שקף נפתח כמעט שלם",
+                          "כל שקף נפתח שלם",
+                          "שקף פתיחה תמיד שלם",
                           "לא חושפים בלחיצות"])
       assert(domainPrompt.includes(phrase), "prompt missing: " + phrase);
     assert.strictEqual(PS.articleSlideRoles(15).filter((r) =>

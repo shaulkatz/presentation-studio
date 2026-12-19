@@ -415,6 +415,23 @@
      after the stage has had its turn. Creating fifteen preview
      iframes in the same frame as the stage starved the stage
      itself, which could sit dark and empty. */
+  /* One place owns thumbnail geometry: the 1280x720 preview is
+     anchored at the frame's physical top-left and scaled by the
+     frame's real size (both axes). Inline, not only CSS, so an
+     RTL rail or a stale stylesheet can never leave it offset,
+     and re-applied after load and on every render/resize, so a
+     frame measured before layout cannot keep a wrong scale. */
+  function scaleThumbFrame(frameEl, node) {
+    if (!frameEl || !node) return;
+    var w = frameEl.clientWidth, h = frameEl.clientHeight;
+    if (!w) return;
+    var scale = Math.min(w / PS.W, (h || w * PS.H / PS.W) / PS.H);
+    node.style.position = "absolute";
+    node.style.left = "0";
+    node.style.top = "0";
+    node.style.transformOrigin = "top left";
+    node.style.transform = "scale(" + scale + ")";
+  }
   function scheduleThumbLoads() {
     if (thumbLoading || !thumbLoadQueue.length) return;
     thumbLoading = true;
@@ -430,7 +447,10 @@
         done = true;
         setTimeout(run, 40);
       };
-      item.node.onload = next;
+      item.node.onload = function () {
+        scaleThumbFrame(item.frame, item.node);
+        next();
+      };
       setTimeout(next, 3000);
       item.node.srcdoc = item.html;
     };
@@ -457,13 +477,15 @@
     node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i, { thumb: true });
     node.style.width = PS.W + "px";
     node.style.height = PS.H + "px";
-    node.style.transform = old.style.transform;
+    scaleThumbFrame(frame, node);
+    if (!node.style.transform) node.style.transform = old.style.transform;
     node.style.visibility = "hidden";
     var swapped = false;
     node.onload = function () {
       if (swapped || node.parentNode !== frame) return;
       swapped = true;
       requestAnimationFrame(function () {
+        scaleThumbFrame(frame, node);
         node.style.visibility = "";
         if (old.parentNode === frame) frame.removeChild(old);
         if (PS.state.deck.html !== htmlAtStart) scheduleThumbRefresh([i]);
@@ -594,10 +616,8 @@
            never reload the thumbnail iframes */
         Array.prototype.forEach.call(wrap.children, function (thumb, i) {
           thumb.classList.toggle("active", i === PS.state.slideIndex);
-          var fr = thumb.querySelector(".thumb-scratch-frame");
-          var frameEl = thumb.querySelector(".thumb-frame");
-          if (fr && frameEl && frameEl.clientWidth)
-            fr.style.transform = "scale(" + (frameEl.clientWidth / PS.W) + ")";
+          scaleThumbFrame(thumb.querySelector(".thumb-frame"),
+            thumb.querySelector(".thumb-scratch-frame"));
         });
         return;
       }
@@ -665,7 +685,7 @@
         node.setAttribute("tabindex", "-1");
         node.setAttribute("aria-hidden", "true");
         node.setAttribute("title", slide.heading || ("שקופית " + (i + 1)));
-        thumbLoadQueue.push({ node: node, index: i,
+        thumbLoadQueue.push({ node: node, frame: frame, index: i,
           html: PS.scratchDisplayHtml(PS.state.deck, i, { thumb: true }) });
         node.style.width = PS.W + "px";
         node.style.height = PS.H + "px";
@@ -717,9 +737,9 @@
       });
 
       wrap.appendChild(thumb);
+      scaleThumbFrame(frame, node);
       requestAnimationFrame(function () {
-        var w = frame.clientWidth || 168;
-        node.style.transform = "scale(" + (w / PS.W) + ")";
+        scaleThumbFrame(frame, node);
       });
     });
     thumbLoadQueue.sort(function (a, b) {

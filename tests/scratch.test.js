@@ -2836,7 +2836,7 @@ function geminiText(text) {
       }
       return slides;
     }
-    function runBridge(slides, editor) {
+    function runBridge(slides, editor, thumb) {
       const finalized = PS.finalizeScratchHtml(scratchHtml(3));
       const m = finalized.match(
         /<script data-ps-bridge>([\s\S]*?)<\/script>/);
@@ -2864,7 +2864,8 @@ function geminiText(text) {
       ctx.window = ctx;
       ctx.innerWidth = 1280;
       if (editor) ctx.__PS_EDITOR__ = true;
-      else ctx.__PS_PRESENTER__ = true;
+      if (thumb) ctx.__PS_THUMB__ = true;
+      if (!editor) ctx.__PS_PRESENTER__ = true;
       ctx.__PS_START__ = 0;
       ctx.addEventListener = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); };
       vm.createContext(ctx);
@@ -2876,41 +2877,45 @@ function geminiText(text) {
     const slides = mockDeck();
     const b = runBridge(slides);
     const steps0 = slides[0].querySelectorAll(".step,.reveal");
+    /* opening slide opens complete, never empty but for a footer */
     assert.deepStrictEqual(
       [b.state().index, b.state().step, b.state().steps, b.state().remaining],
-      [0, 0, 3, 3], "slide 1 starts with 3 unrevealed step groups");
-    assert.ok(steps0.every((el) => el.style.opacity === "0"),
-      "steps hidden at slide start");
-    b.send({ type: "ps-next" });
-    assert.strictEqual(b.state().index, 0, "forward reveals, no slide jump");
-    assert.strictEqual(b.state().step, 1, "one group revealed");
-    assert.strictEqual(steps0[0].style.opacity, "1", "step 1 visible");
-    assert.strictEqual(steps0[1].style.opacity, "0", "step 2 still hidden");
-    b.send({ type: "ps-next" });
-    assert.strictEqual(steps0[1].style.opacity, "1", "step 2 visible");
-    assert.strictEqual(steps0[2].style.opacity, "1",
-      "same data-step reveals together");
-    b.send({ type: "ps-next" });
-    assert.deepStrictEqual([b.state().index, b.state().step], [0, 3],
-      "all steps revealed, still on slide 1");
-    b.send({ type: "ps-next" });
-    assert.deepStrictEqual(
-      [b.state().index, b.state().step, b.state().steps], [1, 0, 2],
-      "only now moves to slide 2, hidden content inferred as steps");
+      [0, 3, 3, 0], "opening slide opens complete");
+    assert.ok(steps0.every((el) => el.style.opacity === "1"),
+      "cover steps all visible at open");
     b.send({ type: "ps-prev" });
     assert.deepStrictEqual([b.state().index, b.state().step], [0, 3],
+      "back at the complete cover is a no-op");
+    b.send({ type: "ps-next" });
+    /* text slide: complete but for one small final reveal */
+    const hiddenPs = slides[1].children.filter((el) => el.tagName === "P");
+    assert.deepStrictEqual(
+      [b.state().index, b.state().step, b.state().steps], [1, 1, 2],
+      "text slide opens substantially complete, one small reveal left");
+    assert.strictEqual(hiddenPs[0].style.opacity, "1");
+    assert.strictEqual(hiddenPs[1].style.opacity, "0",
+      "only the final small reveal waits");
+    b.send({ type: "ps-next" });
+    assert.deepStrictEqual([b.state().index, b.state().step], [1, 2],
+      "forward reveals the final sentence, no slide jump");
+    assert.strictEqual(hiddenPs[1].style.opacity, "1");
+    b.send({ type: "ps-next" });
+    assert.deepStrictEqual([b.state().index, b.state().step], [2, 0],
+      "only now moves to slide 3");
+    b.send({ type: "ps-prev" });
+    assert.deepStrictEqual([b.state().index, b.state().step], [1, 2],
       "backward lands on previous slide fully built");
     b.send({ type: "ps-prev" });
-    assert.deepStrictEqual([b.state().index, b.state().step], [0, 2],
-      "backward hides last step before leaving the slide");
-    assert.strictEqual(steps0[3].style.opacity, "0", "last step hidden again");
+    assert.deepStrictEqual([b.state().index, b.state().step], [1, 1],
+      "backward hides only the small final reveal");
+    assert.strictEqual(hiddenPs[1].style.opacity, "0");
     /* click inside the iframe is captured by the bridge */
     let prevented = false;
     b.handlers.click.forEach((fn) => fn({
       clientX: 900, preventDefault: () => { prevented = true; },
       stopPropagation: () => {} }));
-    assert.ok(prevented && b.state().step === 3,
-      "click reveals next step instead of skipping the slide");
+    assert.ok(prevented && b.state().step === 2,
+      "click reveals the final step instead of skipping the slide");
     /* presenter wiring + old decks gain the new bridge */
     const presenterSrc = fs.readFileSync(
       path.join(root, "js/presenter.js"), "utf8");
@@ -2994,6 +2999,73 @@ function geminiText(text) {
       assert(editorSrc.includes("scheduleThumbLoads") &&
         editorSrc.includes("thumbLoadQueue"),
         "thumbnails load one at a time after the stage");
+      /* Regression: stage fine, thumbnails showed only a small
+         bottom-right corner of the slide. Thumbnail HTML strips
+         the deck scripts, so the deck's own fit/position script
+         never runs and the slide sits at its CSS default; the
+         old on-screen check passed a partially visible corner.
+         A thumbnail slide must fill its frame. */
+      const corner = () => {
+        const sl = mockDeck();
+        sl.forEach((x) => {
+          x.getBoundingClientRect = () => ({ width: 614, height: 302,
+            left: 666, right: 1280, top: 418, bottom: 720 });
+        });
+        return sl;
+      };
+      const stageCorner = corner();
+      runBridge(stageCorner, true);
+      assert.notStrictEqual(stageCorner[0].style.position, "fixed",
+        "stage keeps the deck's own placement when slide is visible");
+      const thumbCorner = corner();
+      runBridge(thumbCorner, true, true);
+      assert.strictEqual(thumbCorner[0].style.position, "fixed",
+        "thumbnail forces a corner slide to fill the frame");
+      assert.strictEqual(thumbCorner[0].style.left, "0");
+      assert.strictEqual(thumbCorner[0].style.top, "0");
+      assert.strictEqual(thumbCorner[0].style.width, "1280px");
+      assert.strictEqual(thumbCorner[0].style.height, "720px");
+      assert.strictEqual(thumbCorner[0].style.transform, "none");
+      const thumbFull = mockDeck();
+      thumbFull.forEach((x) => {
+        x.getBoundingClientRect = () => ({ width: 1280, height: 720,
+          left: 0, right: 1280, top: 0, bottom: 720 });
+      });
+      runBridge(thumbFull, true, true);
+      assert.notStrictEqual(thumbFull[0].style.position, "fixed",
+        "thumbnail slide already filling the frame is left alone");
+      assert(thumbHtml.includes("window.__PS_THUMB__=true"),
+        "thumbnail display html carries the thumb flag");
+      assert(!PS.scratchDisplayHtml(edDeck, 0, { editable: true })
+        .includes("window.__PS_THUMB__=true"),
+        "editor stage is not a thumbnail");
+      assert(editorSrc.includes("scaleThumbFrame") &&
+        editorSrc.includes("item.frame"),
+        "thumbnail scale computed from the real frame, re-applied on load");
+      console.log("✓ ממוזערות: השקף ממלא את המסגרת, לא פינה קטנה");
+      /* every slide opens complete; staged only for mechanism */
+      const revealPrompt = PS.buildScratchPrompt({
+        request: "מצגת על מאמר", slideCount: 8 });
+      assert(/כל שקף נפתח שלם/.test(revealPrompt) &&
+        /שקף פתיחה תמיד שלם/.test(revealPrompt) &&
+        /data-reveal-kind="mechanism"/.test(revealPrompt) &&
+        /חשיפה קטנה אחת בסוף/.test(revealPrompt) &&
+        /הנפשת תנועה קלה בלבד/.test(revealPrompt),
+        "build prompt: complete opening, mechanism-only staging");
+      const emptyCover = "<html><body>" +
+        '<section class="slide" data-slide><footer>שורת תחתית</footer>' +
+        '<div class="step" data-step="1"><h1>כותרת ראשית ארוכה</h1>' +
+        '<p style="font-size:24px">כל תוכן הפתיחה מחכה ללחיצה במקום ' +
+        'להיות גלוי מיד לקהל בפתיחת המצגת כולה.</p></div>' +
+        '<aside class="notes">הערות</aside></section>' +
+        Array.from({ length: 4 }, (_, i) =>
+          '<section class="slide" data-slide><h1>שקף ' + (i + 2) +
+          '</h1><p style="font-size:22px">תוכן שלם וגלוי מהפתיחה ' +
+          'עם הסבר ברור לקהל.</p><aside class="notes">הערות' +
+          "</aside></section>").join("") + "</body></html>";
+      assert(PS.reviewScratchHtml(emptyCover, 5, {}).issues.some(
+        (i) => i.code === "excessive-reveal"),
+        "cover opening empty but for a footer is flagged");
     }
 
   }
@@ -3342,7 +3414,7 @@ function geminiText(text) {
       ctx.innerWidth = 1280;
       ctx.innerHeight = 720;
       ctx.__PS_PRESENTER__ = true;
-      ctx.__PS_START__ = 0;
+      ctx.__PS_START__ = opts.start || 0;
       ctx.addEventListener = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); };
       vm.createContext(ctx);
       vm.runInContext(m[1], ctx, { filename: "bridge2.js" });
@@ -3356,10 +3428,16 @@ function geminiText(text) {
       };
       return { posted, handlers, fire, state, deckClicks, timers, runTimers };
     }
-    /* slide 1: marked step + unmarked hidden panel/card/hidden-attr;
-       slide 2: only step content; slide 3: clip/scale hidden */
-    const s1 = new El2("section", "slide", { "data-slide": "" });
+    /* cover opens complete; mechanism slide: marked step +
+       unmarked hidden panel/card/hidden-attr on a diagram;
+       then only-step content; then clip/scale hidden */
+    const s0 = new El2("section", "slide", { "data-slide": "" });
+    s0.append(new El2("h1", "", {}, "פתיחה"));
+    s0.append(new El2("div", "step", { "data-step": "1" }, "כותרת משנה"));
+    const s1 = new El2("section", "slide",
+      { "data-slide": "", "data-reveal-kind": "mechanism" });
     s1.append(new El2("h1", "", {}, "איך דלק מסובב גלגלים"));
+    s1.append(new El2("svg", "", {}, ""));
     const marked = s1.append(new El2("div", "step",
       { "data-step": "1" }, "שלב מסומן"));
     const panel = s1.append(new El2("div", "panel", {}, "מידע בפאנל מוסתר"));
@@ -3380,13 +3458,17 @@ function geminiText(text) {
     const scaled = s3.append(new El2("div", "diagram", {}, "תרשים מכווץ"));
     scaled.style.transform = "scale(0)";
 
-    const b = runBridge2([s1, s2, s3]);
+    const coverCheck = runBridge2([s0, s1, s2, s3]);
+    assert.deepStrictEqual(
+      [coverCheck.state().index, coverCheck.state().remaining], [0, 0],
+      "presenter cover opens complete, no click needed");
+    const b = runBridge2([s0, s1, s2, s3], { start: 1 });
     assert.strictEqual(b.state().steps, 4,
       "marked step + 3 unmarked hidden contents are all steps");
     assert.strictEqual(b.state().step, 0);
     /* wheel advances one step, throttled, never skips the slide */
     b.fire("wheel", { deltaY: 120 });
-    assert.deepStrictEqual([b.state().index, b.state().step], [0, 1],
+    assert.deepStrictEqual([b.state().index, b.state().step], [1, 1],
       "wheel reveals one step");
     assert.strictEqual(marked.style.opacity, "1");
     assert.strictEqual(b.deckClicks.length, 1,
@@ -3401,7 +3483,7 @@ function geminiText(text) {
       "throttled wheel does not re-fire the click animation");
     /* space advances one step */
     b.fire("keydown", { key: " " });
-    assert.deepStrictEqual([b.state().index, b.state().step], [0, 2],
+    assert.deepStrictEqual([b.state().index, b.state().step], [1, 2],
       "space reveals one step, no slide skip");
     assert.strictEqual(b.deckClicks.length, 2,
       "space also fires the deck's click animation");
@@ -3411,7 +3493,7 @@ function geminiText(text) {
     b.fire("keydown", { key: "ArrowLeft" });
     b.fire("keydown", { key: "Enter" });
     assert.deepStrictEqual([b.state().index, b.state().step,
-      b.state().remaining], [0, 4, 0], "all steps revealed on slide 1");
+      b.state().remaining], [1, 4, 0], "all steps revealed on mechanism slide");
     [marked, panel, card, hattr].forEach((el) => {
       assert.strictEqual(el.style.opacity, "1", "end state visible");
       assert.strictEqual(el.style.visibility, "visible");
@@ -3423,7 +3505,7 @@ function geminiText(text) {
     /* next click moves to slide 2, which opens non-blank; the
        deck already saw the physical click, so no synthetic twin */
     b.fire("click", { clientX: 900 });
-    assert.strictEqual(b.state().index, 1);
+    assert.strictEqual(b.state().index, 2);
     assert.strictEqual(b.deckClicks.length, 5,
       "physical click reaches the deck exactly once, never doubled");
     assert.ok(b.state().step >= 1, "step-only slide opens with content");
@@ -3432,14 +3514,14 @@ function geminiText(text) {
     /* touch swipe up advances one step */
     b.fire("touchstart", { touches: [{ clientX: 600, clientY: 600 }] });
     b.fire("touchend", { changedTouches: [{ clientX: 600, clientY: 420 }] });
-    assert.deepStrictEqual([b.state().index, b.state().step], [1, 2],
+    assert.deepStrictEqual([b.state().index, b.state().step], [2, 2],
       "swipe reveals the next step");
     assert.strictEqual(only2.style.opacity, "1");
     assert.strictEqual(b.deckClicks.length, 6,
       "swipe also fires the deck's click animation");
     /* slide 3: clip/scale-hidden content is full at the end */
     b.fire("keydown", { key: "PageDown" });
-    assert.strictEqual(b.state().index, 2);
+    assert.strictEqual(b.state().index, 3);
     let guard = 0;
     while (b.state().remaining > 0 && guard++ < 10)
       b.fire("keydown", { key: " " });
@@ -3467,14 +3549,18 @@ function geminiText(text) {
        deck's click animation follows after the reveal transition,
        never in the same frame (the merged-transition bug) */
     {
-      const ts1 = new El2("section", "slide", { "data-slide": "" });
+      const tcov = new El2("section", "slide", { "data-slide": "" });
+      tcov.append(new El2("h1", "", {}, "פתיחה"));
+      const ts1 = new El2("section", "slide",
+        { "data-slide": "", "data-reveal-kind": "mechanism" });
       ts1.append(new El2("h1", "", {}, "סיום"));
+      ts1.append(new El2("svg", "", {}, ""));
       const tstep = ts1.append(new El2("div", "step",
         { "data-step": "1" }, "הרכב יוצא לדרך"));
       tstep.style.transitionDuration = "0.6s";
       const ts2 = new El2("section", "slide", { "data-slide": "" });
       ts2.append(new El2("h1", "", {}, "שקף הבא"));
-      const tb = runBridge2([ts1, ts2], { manualTimers: true });
+      const tb = runBridge2([tcov, ts1, ts2], { manualTimers: true, start: 1 });
       tb.fire("keydown", { key: "ArrowLeft" });
       assert.strictEqual(tstep.style.opacity, "1",
         "reveal starts immediately on the press");
@@ -3488,31 +3574,41 @@ function geminiText(text) {
       assert.ok(tb.deckClicks[0].__psSynthetic);
       /* rapid advance to the next slide flushes a pending click
          in order, so none lands late on the new slide */
-      const rs1 = new El2("section", "slide", { "data-slide": "" });
-      rs1.append(new El2("h1", "", {}, "פתיחה"));
+      const rcov = new El2("section", "slide", { "data-slide": "" });
+      rcov.append(new El2("h1", "", {}, "פתיחה"));
+      const rs1 = new El2("section", "slide",
+        { "data-slide": "", "data-reveal-kind": "mechanism" });
+      rs1.append(new El2("h1", "", {}, "מנגנון"));
+      rs1.append(new El2("svg", "", {}, ""));
       rs1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
       const rs2 = new El2("section", "slide", { "data-slide": "" });
       rs2.append(new El2("h1", "", {}, "המשך"));
-      const rb = runBridge2([rs1, rs2], { manualTimers: true });
+      const rb = runBridge2([rcov, rs1, rs2],
+        { manualTimers: true, start: 1 });
       rb.fire("keydown", { key: " " });
       assert.strictEqual(rb.deckClicks.length, 0);
       assert.ok(rb.timers.some((t) => t.ms === 450),
         "no readable transition: short default beat before animation");
       rb.fire("keydown", { key: " " });
-      assert.strictEqual(rb.state().index, 1, "moved to next slide");
+      assert.strictEqual(rb.state().index, 2, "moved to next slide");
       assert.strictEqual(rb.deckClicks.length, 2,
         "pending click flushed in order before the slide change");
       rb.runTimers();
       assert.strictEqual(rb.deckClicks.length, 2,
         "no late synthetic click on the new slide");
       /* a direct goto cancels a pending animation click */
-      const gs1 = new El2("section", "slide", { "data-slide": "" });
-      gs1.append(new El2("h1", "", {}, "פתיחה"));
+      const gcov = new El2("section", "slide", { "data-slide": "" });
+      gcov.append(new El2("h1", "", {}, "פתיחה"));
+      const gs1 = new El2("section", "slide",
+        { "data-slide": "", "data-reveal-kind": "mechanism" });
+      gs1.append(new El2("h1", "", {}, "מנגנון"));
+      gs1.append(new El2("svg", "", {}, ""));
       gs1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
-      const gb = runBridge2([gs1], { manualTimers: true });
+      const gb = runBridge2([gcov, gs1],
+        { manualTimers: true, start: 1 });
       gb.fire("keydown", { key: "Enter" });
       (gb.handlers.message || []).forEach((fn) =>
-        fn({ data: { type: "ps-goto", index: 0 } }));
+        fn({ data: { type: "ps-goto", index: 1 } }));
       gb.runTimers();
       assert.strictEqual(gb.deckClicks.length, 0,
         "direct goto cancels the pending click, deck resyncs clean");
@@ -3634,29 +3730,33 @@ function geminiText(text) {
         }
         const next = new El2("section", "slide", { "data-slide": "" });
         next.append(new El2("h1", "", {}, "סיום"));
-        return { slides: [slide, next], units };
+        const cov = new El2("section", "slide", { "data-slide": "" });
+        cov.append(new El2("h1", "", {}, "פתיחה"));
+        return { slides: [cov, slide, next], units };
       }
       for (const captionMarked of [false, true]) {
         const sequences = [];
         for (let run = 0; run < 2; run++) {
           const deck = fourStrokes(captionMarked);
-          const bb = runBridge2(deck.slides, { manualTimers: true });
+          const bb = runBridge2(deck.slides, { manualTimers: true, start: 1 });
           assert.strictEqual(bb.state().steps, 4,
             "four cards are four steps, picture+caption together");
-          const seq = [];
-          for (let press = 0; press < 4; press++) {
+          const seq = [deck.units.map((u) =>
+            (u.fig.style.opacity === "1" ? "F" : "-") +
+            (u.cap.style.opacity === "1" ? "C" : "-")).join(" ")];
+          for (let press = 0; press < 3; press++) {
             bb.fire("keydown", { key: "ArrowLeft" });
             bb.runTimers();
             seq.push(deck.units.map((u) =>
               (u.fig.style.opacity === "1" ? "F" : "-") +
               (u.cap.style.opacity === "1" ? "C" : "-")).join(" "));
-            assert.strictEqual(bb.state().index, 0,
+            assert.strictEqual(bb.state().index, 1,
               "no auto-advance to the next slide without a press");
           }
           sequences.push(seq);
           /* one more press, only now the next slide */
           bb.fire("keydown", { key: "ArrowLeft" });
-          assert.strictEqual(bb.state().index, 1);
+          assert.strictEqual(bb.state().index, 2);
         }
         assert.deepStrictEqual(sequences[0], sequences[1],
           "same slide, same reveal order on every run");
@@ -3672,16 +3772,21 @@ function geminiText(text) {
         f1.append(new El2("h1", "", {}, "פתיחה"));
         const f2 = new El2("section", "slide", { "data-slide": "" });
         f2.append(new El2("h1", "", {}, "שני"));
-        const late = f2.append(new El2("p", "cap", {}, "תוכן מאוחר"));
+        const early = f2.append(new El2("p", "cap", {}, "תוכן פתיחה"));
+        early.style.opacity = "0";
+        const late = f2.append(new El2("p", "cap", {}, "משפט אחרון"));
         late.style.opacity = "0";
         const fb = runBridge2([f1, f2], { manualTimers: true });
-        late.style.opacity = "1"; /* deck timer / observer fired */
+        early.style.opacity = "1"; late.style.opacity = "1";
+        /* deck timer / observer fired before arrival */
         fb.fire("keydown", { key: "ArrowLeft" });
         assert.deepStrictEqual(
-          [fb.state().index, fb.state().steps], [1, 1],
+          [fb.state().index, fb.state().steps], [1, 2],
           "step groups frozen at load, not recomputed on arrival");
+        assert.strictEqual(early.style.opacity, "1",
+          "slide opens substantially complete");
         assert.strictEqual(late.style.opacity, "0",
-          "frozen step starts hidden however the deck animated");
+          "frozen final reveal starts hidden however deck animated");
         fb.fire("keydown", { key: "ArrowLeft" });
         assert.strictEqual(late.style.opacity, "1",
           "one press reveals it");
@@ -3689,42 +3794,50 @@ function geminiText(text) {
       /* deck handler reads the synthetic animation click as
          navigation and jumps a slide: bridge restores position */
       {
-        const a1 = new El2("section", "slide", { "data-slide": "" });
-        a1.append(new El2("h1", "", {}, "פתיחה"));
+        const acov = new El2("section", "slide", { "data-slide": "" });
+        acov.append(new El2("h1", "", {}, "פתיחה"));
+        const a1 = new El2("section", "slide",
+          { "data-slide": "", "data-reveal-kind": "mechanism" });
+        a1.append(new El2("h1", "", {}, "מנגנון"));
+        a1.append(new El2("svg", "", {}, ""));
         a1.append(new El2("div", "step", { "data-step": "1" }, "תווית"));
         a1.append(new El2("div", "step", { "data-step": "2" }, "עוד"));
         const a2 = new El2("section", "slide", { "data-slide": "" });
         a2.append(new El2("h1", "", {}, "הבא"));
-        const ab = runBridge2([a1, a2], {
-          manualTimers: true,
+        const ab = runBridge2([acov, a1, a2], {
+          manualTimers: true, start: 1,
           onDeckClick: () => { a1.style.display = "none"; a2.style.display = ""; }
         });
         ab.fire("keydown", { key: "ArrowLeft" });
-        assert.deepStrictEqual([ab.state().index, ab.state().step], [0, 1],
+        assert.deepStrictEqual([ab.state().index, ab.state().step], [1, 1],
           "label revealed, still on slide 1");
         ab.runTimers(); /* delayed synthetic animation click fires */
-        assert.strictEqual(ab.state().index, 0,
+        assert.strictEqual(ab.state().index, 1,
           "deck cannot auto-advance on the animation click");
         assert.notStrictEqual(a1.style.display, "none",
           "current slide restored after deck tried to jump");
         assert.strictEqual(a2.style.display, "none");
         ab.runTimers(); /* delayed restore checks: still stable */
-        assert.strictEqual(ab.state().index, 0);
+        assert.strictEqual(ab.state().index, 1);
       }
       /* one press = one visible step: narrow back zone, so an
          ordinary right-side click in RTL advances forward */
       {
-        const c1 = new El2("section", "slide", { "data-slide": "" });
-        c1.append(new El2("h1", "", {}, "פתיחה"));
+        const ccov = new El2("section", "slide", { "data-slide": "" });
+        ccov.append(new El2("h1", "", {}, "פתיחה"));
+        const c1 = new El2("section", "slide",
+          { "data-slide": "", "data-reveal-kind": "mechanism" });
+        c1.append(new El2("h1", "", {}, "מנגנון"));
+        c1.append(new El2("svg", "", {}, ""));
         c1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
         const c2 = new El2("section", "slide", { "data-slide": "" });
         c2.append(new El2("h1", "", {}, "המשך"));
-        const cb = runBridge2([c1, c2], { rtl: true });
+        const cb = runBridge2([ccov, c1, c2], { rtl: true, start: 1 });
         cb.fire("click", { clientX: 1024 }); /* 80% across */
-        assert.deepStrictEqual([cb.state().index, cb.state().step], [0, 1],
+        assert.deepStrictEqual([cb.state().index, cb.state().step], [1, 1],
           "right-side click advances, no empty first click");
         cb.fire("click", { clientX: 1024 });
-        assert.strictEqual(cb.state().index, 1,
+        assert.strictEqual(cb.state().index, 2,
           "second click moves to the next slide");
       }
       /* no white flash: deck background on frame + document,
