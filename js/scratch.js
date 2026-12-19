@@ -30,6 +30,23 @@
     "observatory", "harbour at dawn", "textile loom", "geological strata"
   ];
 
+  /* Choreography contract, shared by the build, slide-completion
+     and AI-edit prompts. The failure it prevents: a deck whose
+     scene animation hangs off its own click counter, so a mouse
+     click sequences reveal-then-motion through CSS delays while
+     arrows/space/wheel reveal without the motion, or both fire
+     in the same frame and the transitions merge. Animations must
+     belong to a step, so every input route is identical. */
+  var CHOREOGRAPHY_LINES = [
+    "כוריאוגרפיה, חוקי תנועה מחייבים לכל מצגת:",
+    "- פעולה אחת בכל קלט: כל לחיצה, חץ, רווח, גלגלת או החלקה מקדמים בדיוק שלב אחד בתוך השקף, ורק כשנגמרו שלבי השקף עוברים לשקף הבא. אחורה הוא המראה המדויק: שלב אחד אחורה, ואז שקף קודם במצבו הסופי.",
+    "- כל אנימציה שייכת לשלב, לא ללחיצה: אלמנט שנחשף, זז או משתנה הוא חלק מאלמנט ה־step שלו, והתנועה שלו מוגדרת ב־CSS על מצב השלב הגלוי, למשל .step{opacity:0;transform:translateY(14px);transition:opacity .55s ease,transform .55s ease} ו־.step.visible{opacity:1;transform:none} ו־.step.visible .car{transform:translateX(-220px);transition:transform .9s ease .5s}. אסור מטפל click נפרד שסופר לחיצות ומפעיל אנימציות, אסור שרשרת setTimeout שמניחה קצב לחיצות, ואסור אנימציה שעובדת רק בלחיצת עכבר. ככה לחיצה, חצים, רווח, גלגלת ומגע נראים בדיוק אותו דבר.",
+    "- סדר בתוך שלב: קודם החשיפה, טקסט, תווית או חלק תרשים נכנסים במעבר של 0.4 עד 0.7 שניות, ורק אחריה תנועת הסצנה, רכב זז, בוכנה נעה, זרימה מתחילה, עם transition-delay של כמשך החשיפה. לא באותו רגע ולא לפני החשיפה. תנועה מרכזית אחת לשלב, לא הכול זז ביחד.",
+    "- מעברים נקיים: transition אחד ברור לכל אלמנט, 0.4 עד 0.8 שניות, easing טבעי, בלי קפיצות ובלי הבהובים. המצב הסופי של כל שלב יציב וקריא, וחזרה אחורה מחזירה את המצב הקודם בלי לשבור כלום.",
+    "- שקף נפתח במצב התחלתי ברור ולא ריק: מה שלא שייך לשלב גלוי מהפתיחה, שלבים ממוספרים ברצף מ־1, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
+    "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי."
+  ];
+
   PS.buildScratchPrompt = function (opts) {
     opts = opts || {};
     var request = String(opts.request || "").trim();
@@ -58,6 +75,7 @@
       "- כל שקף קומפוזיציה אחרת מהשכן שלו: פוסטר, חתך, מפה, ציר זמן, במה, דף מחברת, לוח בקרה, השוואה אסימטרית, מספר ענק, סצנה מלאה. לפחות ארבעה סוגי קומפוזיציה שונים במצגת.",
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. לא תמונה יפה ליד טקסט.",
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
+      CHOREOGRAPHY_LINES.join("\n"),
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
       "- אסור טקסט על תמונה, איור, SVG או אזור ויזואלי עמוס בלי הגנת קריאות. כל טקסט שיושב מעל תמונה או סצנה חייב רקע כהה או בהיר חצי־אטום מאחוריו (למשל background:rgba(0,0,0,.55) לטקסט בהיר או background:rgba(255,255,255,.85) לטקסט כהה, עם padding ו־border-radius) או צל טקסט חזק ורב־שכבתי. שורת הסבר לבנה על גג רכב כחול בהיר בלי רקע היא בדיוק מה שאסור: היא נעלמת בתוך התמונה. אם אין מקום לרקע מאחורי הטקסט, הזז את הטקסט לאזור שקט וחד־צבעי של השקף.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
@@ -67,7 +85,7 @@
       "- מסמך HTML שלם אחד: <!DOCTYPE html> ועד </html>, כל ה־CSS בתוך <style> וכל ה־JS בתוך <script> אחד בסוף ה־body. בלי קבצים חיצוניים, חוץ מגופני Google Fonts אם צריך.",
       "- כל שקופית היא <section class=\"slide\" data-slide> אחת, בדיוק " + slideCount +
         " כאלה, בלי section מקונן בתוך שקופית. כל שקופית 1280×720, והמסמך ממקם וממדרג אותן למסך בעצמו.",
-      "- ניווט: חצים, רווח, לחיצה ומגע עוברים קדימה, קודם חושפים את ה־step הבא ורק אז עוברים שקף. חץ הפוך חוזר אחורה.",
+      "- ניווט: חצים, רווח, לחיצה, גלגלת ומגע כולם קוראים לאותה פונקציית next()/prev(): קודם חושפים את ה־step הבא, עם האנימציה ששייכת לו, ורק אז עוברים שקף. חץ הפוך חוזר אחורה באותו סדר הפוך.",
       "- חשוף window.__PS_GOTO__ = function(i){...} שעובר לשקופית i (מתחיל מ־0) ומציג אותה במצב ההתחלתי שלה, ושלח parent.postMessage({type:'ps-slide',index:i},'*') בכל החלפת שקופית. אם window.__PS_START__ מוגדר, התחל ממנו.",
       "- בלי fetch, בלי XMLHttpRequest, בלי טפסים, בלי iframe, בלי קישורים חיצוניים, בלי מאפייני onclick וכדומה: רק addEventListener.",
       visualMode === "none"
@@ -76,7 +94,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -686,10 +704,15 @@
      always full. Clicks and nav keys inside the iframe are captured
      here so the deck's own navigation cannot skip the steps.
      Non-click navigation (arrows, space, wheel, swipe, presenter
-     messages) also fires one synthetic click at the same step, so
+     messages) also fires one synthetic click for the same step, so
      deck click animations (a car driving forward) run on every
      input, not only on a physical click; a physical click is not
-     re-fired, because the deck already saw the original.
+     re-fired, because the deck already saw the original. The
+     synthetic click is sequenced AFTER the step reveal, delayed
+     by the reveal transition, so the reveal plays first and the
+     deck animation follows it, the way the deck's own CSS delays
+     sequenced a physical click; firing both in the same frame
+     merged the transitions and the motion looked wrong.
      State is reported to the presenter as
      {type:'ps-state', index, step, steps, remaining}. */
   var BRIDGE_LINES = [
@@ -853,6 +876,7 @@
     "try{parent.postMessage(st,'*');",
     "parent.postMessage({type:'ps-slide',index:cur},'*');}catch(e){}}",
     "function gotoSlide(i,mode){",
+    "cancelPendingClicks();/* a direct jump resyncs; no late click */",
     "cur=Math.max(0,Math.min(slides.length-1,i));",
     "if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(cur);}",
     "else{slides.forEach(function(s,j){s.style.display=j===cur?'':'none';});}",
@@ -862,17 +886,41 @@
     "   closing slide) hang off the deck's own click handler, so a",
     "   physical click animated and an arrow key only revealed.",
     "   Every non-click navigation therefore fires one synthetic",
-    "   click at the same step, which the deck's handler receives",
+    "   click for the same step, which the deck's handler receives",
     "   exactly like a physical one. A physical click is not",
     "   re-fired: the deck already saw the original event, and a",
     "   second one would double the animation/step. The bridge's",
     "   own click capture ignores the synthetic event, so it can",
     "   never advance twice. Backward fires on the left edge, the",
-    "   same convention the bridge uses for a physical click. */",
-    "var firingClick=false;",
-    "function fireDeckClick(dir){",
-    "if(firingClick||!slides[cur])return;",
-    "var target=slides[cur];",
+    "   same convention the bridge uses for a physical click.",
+    "   Timing: when the press reveals (or hides) a step, the",
+    "   synthetic click waits for that reveal transition to play",
+    "   first, then the deck animation runs, restoring the",
+    "   original sequence (reveal, then the car moves) that the",
+    "   deck's own transition delays gave a physical click.",
+    "   Firing both in the same frame merged the transitions.",
+    "   Pending clicks keep their order and target slide; a slide",
+    "   change flushes them first so none lands late on the new",
+    "   slide, and a direct goto cancels them. */",
+    "var firingClick=false,pendingClicks=[];",
+    "function timeMs(v){var n=parseFloat(v);if(isNaN(n))return 0;",
+    "return /ms\\s*$/.test(String(v).trim())?n:n*1000;}",
+    "function revealDelayMs(group){",
+    "var best=0,seen=0;",
+    "(group||[]).forEach(function(el){",
+    "var nodes=[el].concat(el.querySelectorAll?",
+    "[].slice.call(el.querySelectorAll('*')):[]);",
+    "nodes.forEach(function(n){if(seen++>80)return;",
+    "var cs=csOf(n);",
+    "var durs=String(cs.transitionDuration||'').split(',');",
+    "var delays=String(cs.transitionDelay||'').split(',');",
+    "durs.forEach(function(d,i){",
+    "var t=timeMs(d)+timeMs(delays[i%delays.length]);",
+    "if(t>best)best=t;});});});",
+    "if(!best)return 450;/* no readable transition: short beat */",
+    "return Math.max(280,Math.min(900,Math.round(best)));}",
+    "function dispatchDeckClick(dir,target){",
+    "if(firingClick||!target)return;",
     "if(!target.dispatchEvent)return;",
     "var x=Math.round((window.innerWidth||1280)*(dir>0?0.75:0.1));",
     "var y=Math.round((window.innerHeight||720)*0.5);",
@@ -888,15 +936,38 @@
     "firingClick=true;",
     "try{target.dispatchEvent(ev);}catch(e){}",
     "firingClick=false;}",
+    "function fireDeckClick(dir,delayMs){",
+    "if(!slides[cur])return;",
+    "var target=slides[cur];",
+    "if(delayMs>0){var rec={dir:dir,target:target,timer:null};",
+    "pendingClicks.push(rec);/* register before scheduling */",
+    "rec.timer=setTimeout(function(){",
+    "pendingClicks=pendingClicks.filter(function(p){return p!==rec;});",
+    "dispatchDeckClick(rec.dir,rec.target);},delayMs);",
+    "return;}",
+    "dispatchDeckClick(dir,target);}",
+    "function flushPendingClicks(){",
+    "var q=pendingClicks;pendingClicks=[];",
+    "q.forEach(function(p){clearTimeout(p.timer);",
+    "dispatchDeckClick(p.dir,p.target);});}",
+    "function cancelPendingClicks(){",
+    "pendingClicks.forEach(function(p){clearTimeout(p.timer);});",
+    "pendingClicks=[];}",
     "function next(fromClick){",
-    "if(revealed<total()){setRevealed(revealed+1);",
-    "if(!fromClick)fireDeckClick(1);announce();return;}",
+    "if(revealed<total()){var group=groups(slides[cur])[revealed];",
+    "setRevealed(revealed+1);",
+    "if(!fromClick)fireDeckClick(1,revealDelayMs(group));",
+    "announce();return;}",
+    "flushPendingClicks();",
     "if(cur<slides.length-1){if(!fromClick)fireDeckClick(1);",
     "gotoSlide(cur+1);return;}",
     "if(!fromClick)fireDeckClick(1);}",
     "function prev(fromClick){",
-    "if(revealed>initial()){setRevealed(revealed-1);",
-    "if(!fromClick)fireDeckClick(-1);announce();return;}",
+    "if(revealed>initial()){var group=groups(slides[cur])[revealed-1];",
+    "setRevealed(revealed-1);",
+    "if(!fromClick)fireDeckClick(-1,revealDelayMs(group));",
+    "announce();return;}",
+    "flushPendingClicks();",
     "if(cur>0){if(!fromClick)fireDeckClick(-1);",
     "gotoSlide(cur-1,'end');return;}",
     "if(!fromClick)fireDeckClick(-1);}",
@@ -955,6 +1026,7 @@
     "if(PRES)document.addEventListener('click',function(e){",
     "if(e.__psSynthetic)return;/* deck handler's turn, not ours */",
     "e.preventDefault();e.stopPropagation();",
+    "flushPendingClicks();/* keep one deck click per input, in order */",
     "if(e.clientX<window.innerWidth*0.22)prev(true);else next(true);},true);",
     "cur=(typeof window.__PS_START__==='number')",
     "?Math.max(0,Math.min(slides.length-1,window.__PS_START__)):visibleIndex();",
@@ -1789,6 +1861,7 @@
         "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
           "ואסור טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו.",
+        CHOREOGRAPHY_LINES.join("\n"),
         "החזר אך ורק את " + missing + " תגיות ה־section, בלי מסמך HTML, " +
           "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
           "בלי הסברים ובלי גדרות Markdown."
@@ -1964,6 +2037,8 @@
       "- בדיוק " + count + " שקופיות section.slide בסוף, לא יותר ולא פחות, אלא אם הבקשה עצמה מבקשת במפורש להוסיף או למחוק שקופיות, ואז שנה בדיוק כפי שהתבקש.",
       "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות וקומפוזיציות. אל תהפוך את המצגת לתבנית ואל תאחד את כל השקפים למבנה אחד.",
       "- שמור על החוזה הטכני: section.slide עם data-slide, שלבי class=\"step\" data-step, הערות aside.notes, window.__PS_GOTO__, postMessage ps-slide, בלי קבצים חיצוניים חוץ מ־Google Fonts, בלי fetch/iframe/טפסים/onclick.",
+      "- שמור על הכוריאוגרפיה, ואם השינוי נוגע בתנועה או בחשיפה, יישר אותה לפי הכללים האלה בלי לשנות תוכן שלא התבקש:",
+      CHOREOGRAPHY_LINES.join("\n"),
       "- תמונות קיימות (data-ps-filled או src של data:image) נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
       "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),

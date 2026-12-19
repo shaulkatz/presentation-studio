@@ -92,6 +92,21 @@ function geminiText(text) {
     prompt.includes("רקע כהה או בהיר חצי־אטום") &&
     prompt.includes("גג רכב כחול בהיר"),
     "no bare text over an image without a backdrop");
+  assert.ok(prompt.includes("כוריאוגרפיה") &&
+    prompt.includes("פעולה אחת בכל קלט") &&
+    prompt.includes("כל אנימציה שייכת לשלב, לא ללחיצה") &&
+    prompt.includes(".step.visible") &&
+    prompt.includes("אסור מטפל click נפרד") &&
+    prompt.includes("קודם החשיפה") &&
+    prompt.includes("transition-delay") &&
+    prompt.includes("אותה פונקציית next()"),
+    "choreography: one step per input, animation bound to the " +
+    "step, reveal before scene motion, one navigation path");
+  const editPrompt = PS.buildScratchEditPrompt(
+    { title: "מנוע", html: scratchHtml(4) }, "הגדל את התרשים", 0);
+  assert.ok(editPrompt.includes("כוריאוגרפיה") &&
+    editPrompt.includes("כל אנימציה שייכת לשלב"),
+    "AI edit prompt carries the same choreography contract");
   assert.strictEqual(PS.normalizeBuildMode(undefined), "scratch", "default scratch");
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
@@ -717,6 +732,7 @@ function geminiText(text) {
       slides.forEach((s) => body.append(s));
       const ctx = {
         console, setTimeout: (fn) => { fn(); return 0; },
+        clearTimeout: () => {},
         setInterval: () => 0,
         parent: { postMessage: (d) => posted.push(d) },
         document: {
@@ -958,11 +974,13 @@ function geminiText(text) {
         return null;
       }
     }
-    function runBridge2(slides) {
+    function runBridge2(slides, opts) {
+      opts = opts || {};
       const finalized = PS.finalizeScratchHtml(scratchHtml(3));
       const m = finalized.match(/<script data-ps-bridge>([\s\S]*?)<\/script>/);
       const posted = [];
       const handlers = {};
+      const timers = [];
       const body = new El2("body");
       slides.forEach((s) => body.append(s));
       /* the deck's own click handler, registered before the
@@ -982,7 +1000,17 @@ function geminiText(text) {
         stopPropagation() {}
       }
       const ctx = {
-        console, setTimeout: (fn) => { fn(); return 0; },
+        console,
+        setTimeout: opts.manualTimers
+          ? (fn, ms) => {
+              const t = { fn, ms: ms || 0, id: timers.length + 1 };
+              timers.push(t); return t.id;
+            }
+          : (fn) => { fn(); return 0; },
+        clearTimeout: (id) => {
+          const i = timers.findIndex((t) => t.id === id);
+          if (i >= 0) timers.splice(i, 1);
+        },
         setInterval: () => 0, Date, MouseEvent: MockMouseEvent,
         parent: { postMessage: (d) => posted.push(d) },
         document: {
@@ -1000,7 +1028,9 @@ function geminiText(text) {
           maxHeight: el.style.maxHeight || "none",
           fontSize: el.style.fontSize || "20px",
           contentVisibility: el.style.contentVisibility || "visible",
-          overflow: el.style.overflow || "visible"
+          overflow: el.style.overflow || "visible",
+          transitionDuration: el.style.transitionDuration || "0s",
+          transitionDelay: el.style.transitionDelay || "0s"
         })
       };
       ctx.window = ctx;
@@ -1015,7 +1045,11 @@ function geminiText(text) {
         (fn) => fn(Object.assign(
           { preventDefault() {}, stopPropagation() {} }, ev)));
       const state = () => posted.filter((d) => d.type === "ps-state").pop();
-      return { posted, handlers, fire, state, deckClicks };
+      const runTimers = () => {
+        const q = timers.splice(0);
+        q.forEach((t) => t.fn());
+      };
+      return { posted, handlers, fire, state, deckClicks, timers, runTimers };
     }
     /* slide 1: marked step + unmarked hidden panel/card/hidden-attr;
        slide 2: only step content; slide 3: clip/scale hidden */
@@ -1124,6 +1158,62 @@ function geminiText(text) {
     assert.ok(b.deckClicks[b.deckClicks.length - 1].__psSynthetic &&
       b.deckClicks[b.deckClicks.length - 1].clientX < 200,
       "synthetic backward click on the left edge");
+    /* choreography timing: the step reveal plays first, the
+       deck's click animation follows after the reveal transition,
+       never in the same frame (the merged-transition bug) */
+    {
+      const ts1 = new El2("section", "slide", { "data-slide": "" });
+      ts1.append(new El2("h1", "", {}, "סיום"));
+      const tstep = ts1.append(new El2("div", "step",
+        { "data-step": "1" }, "הרכב יוצא לדרך"));
+      tstep.style.transitionDuration = "0.6s";
+      const ts2 = new El2("section", "slide", { "data-slide": "" });
+      ts2.append(new El2("h1", "", {}, "שקף הבא"));
+      const tb = runBridge2([ts1, ts2], { manualTimers: true });
+      tb.fire("keydown", { key: "ArrowLeft" });
+      assert.strictEqual(tstep.style.opacity, "1",
+        "reveal starts immediately on the press");
+      assert.strictEqual(tb.deckClicks.length, 0,
+        "deck animation does not fire in the same frame");
+      assert.ok(tb.timers.some((t) => t.ms === 600),
+        "synthetic click waits for the 0.6s reveal transition");
+      tb.runTimers();
+      assert.strictEqual(tb.deckClicks.length, 1,
+        "deck animation fires after the reveal");
+      assert.ok(tb.deckClicks[0].__psSynthetic);
+      /* rapid advance to the next slide flushes a pending click
+         in order, so none lands late on the new slide */
+      const rs1 = new El2("section", "slide", { "data-slide": "" });
+      rs1.append(new El2("h1", "", {}, "פתיחה"));
+      rs1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
+      const rs2 = new El2("section", "slide", { "data-slide": "" });
+      rs2.append(new El2("h1", "", {}, "המשך"));
+      const rb = runBridge2([rs1, rs2], { manualTimers: true });
+      rb.fire("keydown", { key: " " });
+      assert.strictEqual(rb.deckClicks.length, 0);
+      assert.ok(rb.timers.some((t) => t.ms === 450),
+        "no readable transition: short default beat before animation");
+      rb.fire("keydown", { key: " " });
+      assert.strictEqual(rb.state().index, 1, "moved to next slide");
+      assert.strictEqual(rb.deckClicks.length, 2,
+        "pending click flushed in order before the slide change");
+      rb.runTimers();
+      assert.strictEqual(rb.deckClicks.length, 2,
+        "no late synthetic click on the new slide");
+      /* a direct goto cancels a pending animation click */
+      const gs1 = new El2("section", "slide", { "data-slide": "" });
+      gs1.append(new El2("h1", "", {}, "פתיחה"));
+      gs1.append(new El2("div", "step", { "data-step": "1" }, "שלב"));
+      const gb = runBridge2([gs1], { manualTimers: true });
+      gb.fire("keydown", { key: "Enter" });
+      (gb.handlers.message || []).forEach((fn) =>
+        fn({ data: { type: "ps-goto", index: 0 } }));
+      gb.runTimers();
+      assert.strictEqual(gb.deckClicks.length, 0,
+        "direct goto cancels the pending click, deck resyncs clean");
+      console.log("✓ כוריאוגרפיה במציג: חשיפה קודם, אנימציה אחריה, " +
+        "בלי קליק מאוחר על שקף חדש");
+    }
     /* presenter parent also routes wheel/space/arrows via go() */
     const presenterSrc = fs.readFileSync(
       path.join(root, "js/presenter.js"), "utf8");
