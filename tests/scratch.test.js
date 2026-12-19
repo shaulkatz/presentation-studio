@@ -955,10 +955,28 @@ function geminiText(text) {
     const nudgePost = postedD.filter((d) => d.type === "ps-element-transform").pop();
     assert.ok(nudgePost.nudge && nudgePost.dx === -55 && nudgePost.dy === 25,
       "nudge burst saved once");
-    /* Long press glides immediately on rAF, no dead delay: the
-       element moves from the first frame in small increments,
-       key-repeat events add nothing, one save on release, and
-       holding the opposite arrow for the same time returns it. */
+    /* Three quick presses: exactly three steps, no glide
+       accumulation, no floating. Each press is held ~120ms
+       (a normal tap), well under the 320ms glide threshold. */
+    for (let tap = 0; tap < 3; tap++) {
+      fireD("keydown", { target: body, key: "ArrowRight" });
+      // advance fake clock without running glide frames past tap
+      fakeNowD += 120;
+      fireD("keyup", { target: body, key: "ArrowRight" });
+    }
+    assert.ok(img.style.transform.includes("translate(-40px,25px)"),
+      "three taps move exactly 15px, got " + img.style.transform);
+    for (let tap = 0; tap < 3; tap++) {
+      fireD("keydown", { target: body, key: "ArrowLeft" });
+      fakeNowD += 120;
+      fireD("keyup", { target: body, key: "ArrowLeft" });
+    }
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+      "three taps back return exactly, got " + img.style.transform);
+    /* Long press: glide only after a real 320ms continuous
+       hold; before that the initial step is all that moves.
+       Key-repeat adds nothing, one save on release, holding
+       the opposite arrow for the same time returns it. */
     const tickNudge = (ms) => {
       const end = fakeNowD + ms;
       while (fakeNowD < end) {
@@ -976,10 +994,13 @@ function geminiText(text) {
     assert.ok(postedD.some((d) => d.type === "ps-nudge-active" && d.active),
       "hold start posted so parent renders nothing during the hold");
     tickNudge(160);
+    assert.ok(img.style.transform.includes("translate(-60px,25px)"),
+      "no glide before 320ms hold, tap stays one step, got " +
+      img.style.transform);
+    tickNudge(320);
     const earlyM = img.style.transform.match(/translate\((-?[\d.]+)px,25px\)/);
     assert.ok(earlyM && +earlyM[1] < -70,
-      "glide already moving within 160ms, no dead delay, got " +
-      img.style.transform);
+      "glide moving after real hold, got " + img.style.transform);
     let prevX = +earlyM[1], maxFrameStep = 0;
     for (let t = 0; t < 52; t++) {
       fireD("keydown", { target: body, key: "ArrowLeft", repeat: true });
@@ -999,7 +1020,7 @@ function geminiText(text) {
     assert.ok(holdPost.nudge && Math.abs(holdPost.dx - prevX) < 0.01,
       "whole hold saved once on release");
     fireD("keydown", { target: body, key: "ArrowRight" });
-    tickNudge(160 + 52 * 16);
+    tickNudge(160 + 320 + 52 * 16);
     assert.ok(postedD.some((d) => d.type === "ps-nudge-active" && !d.active),
       "hold end posted after the single save");
     fireD("keyup", { target: body, key: "ArrowRight" });
@@ -1019,14 +1040,14 @@ function geminiText(text) {
        resumes Right while it is still held. */
     fireD("keydown", { target: body, key: "ArrowRight" });
     fireD("keydown", { target: body, key: "ArrowDown" });
-    tickNudge(320);
+    tickNudge(800);
     const diagM = img.style.transform
       .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
     assert.ok(Math.abs(+diagM[1] - (-50)) < 0.01 && +diagM[2] > 40,
       "latest arrow only, no diagonal, got " + img.style.transform);
     fireD("keyup", { target: body, key: "ArrowDown" });
     const resumeY = +diagM[2];
-    tickNudge(320);
+    tickNudge(800);
     const resumeM = img.style.transform
       .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
     assert.ok(+resumeM[1] > -30 && Math.abs(+resumeM[2] - resumeY) < 0.01,
@@ -1169,6 +1190,11 @@ function geminiText(text) {
         "undo reload is double-buffered behind the old view, no blank stage");
       assert.ok(editorSrcU.includes("refreshThumbSeamless(i)"),
         "thumbnails refresh behind old previews on undo, rail never blanks");
+      assert.ok(editorSrcU.includes("thumbRebuildGen") &&
+        editorSrcU.includes("requestIdleCallback") &&
+        editorSrcU.indexOf("PS.renderStage();") <
+          editorSrcU.indexOf("PS.renderThumbs();", editorSrcU.indexOf("PS.renderStage();")),
+        "undo swaps stage first, thumbnails deferred/staggered behind it");
     }
     /* parent-forwarded nudge (focus in parent, element selected) */
     const beforeNudge = img.style.transform;

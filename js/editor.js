@@ -22,6 +22,7 @@
   var thumbRefreshTimer = null, thumbRefreshSlides = {}, thumbRefreshHtml = null;
   var scratchNudging = false;
   var thumbAckTimers = {}, thumbAckSeq = 0;
+  var thumbRebuildGen = 0;
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
@@ -170,8 +171,11 @@
     if (PS.fillThemeSelects) PS.fillThemeSelects();
     $("themeSelect").value = deck.theme;
     $("transitionSelect").value = deck.transition || "fade";
-    PS.renderThumbs();
+    /* Stage first: on undo the restored slide must load and swap
+       in as fast as possible; thumbnail reloads are deferred
+       behind it instead of competing for the main thread. */
     PS.renderStage();
+    PS.renderThumbs();
     PS.renderProps();
     var s = PS.currentSlide();
     $("notesInput").value = s ? s.notes || "" : "";
@@ -200,11 +204,31 @@
           })) {
         /* Undo/redo / deck replace with the same slide count:
            refresh each preview double-buffered behind the old
-           one instead of blanking the whole rail. */
+           one instead of blanking the whole rail. Deferred and
+           staggered (current slide first, then one per idle
+           slice): reloading every thumbnail iframe at once --
+           each a full copy of the deck -- starved the stage
+           reload and made undo feel like long thinking before
+           the swap. The stage swaps first; previews follow. */
         markThumbsCurrent();
         Array.prototype.forEach.call(wrap.children, function (thumb, i) {
           thumb.classList.toggle("active", i === PS.state.slideIndex);
-          refreshThumbSeamless(i);
+        });
+        var gen = ++thumbRebuildGen;
+        var order = [PS.state.slideIndex];
+        for (var oi = 0; oi < wrap.children.length; oi++)
+          if (oi !== PS.state.slideIndex) order.push(oi);
+        var htmlAtRebuild = PS.state.deck.html;
+        order.forEach(function (i, k) {
+          var run = function () {
+            if (gen !== thumbRebuildGen ||
+                !PS.state.deck || PS.state.deck.html !== htmlAtRebuild)
+              return;
+            refreshThumbSeamless(i);
+          };
+          if (window.requestIdleCallback)
+            requestIdleCallback(run, { timeout: 400 + k * 250 });
+          else setTimeout(run, 60 + k * 120);
         });
         return;
       }
@@ -402,11 +426,9 @@
             if (frame.contentWindow)
               frame.contentWindow.postMessage(
                 { type: "ps-goto", index: idx }, "*");
-            /* two frames: the restored slide has painted behind
+            /* one frame: the restored slide has painted behind
                the old view before it becomes visible */
-            requestAnimationFrame(function () {
-              requestAnimationFrame(swap);
-            });
+            requestAnimationFrame(swap);
           };
           /* never leave the new deck hidden if onload is lost */
           setTimeout(swap, 2500);

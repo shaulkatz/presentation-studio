@@ -1478,7 +1478,14 @@
   /* Idempotent mediation layer: readability guard + presenter
      bridge. This is not a template, it only guarantees the deck
      can be navigated and announced inside the studio. */
+  var finalizeCacheIn = null, finalizeCacheOut = null;
   PS.finalizeScratchHtml = function (html) {
+    /* Undo reloads the stage plus every thumbnail from the same
+       HTML; finalizing (regex passes over MBs of embedded
+       illustrations) once per iframe starved the stage load.
+       Cache the last input/output pair by identity. */
+    if (html === finalizeCacheIn && finalizeCacheOut != null)
+      return finalizeCacheOut;
     var out = String(html || "");
     /* Always swap in the current guard too: older decks carry a
        guard without the deck background, which is exactly the
@@ -1496,6 +1503,7 @@
     out = /<\/body\s*>/i.test(out)
       ? out.replace(/<\/body\s*>/i, BRIDGE + "</body>")
       : out + BRIDGE;
+    finalizeCacheIn = html; finalizeCacheOut = out;
     return out;
   };
 
@@ -1608,7 +1616,7 @@
      holds a little past the capture point so it is felt, then
      releases gradually with no jump and no trap (Alt disables
      the magnet), and the selected element nudges with arrow keys
-     (5px, Shift+arrow 50px; holding an arrow glides immediately
+     (5px, Shift+arrow 50px; a tap is one step, holding 320ms+ glides
      on rAF, transform-only, and saves once on
      release). Undo/redo reloads the stage iframe from the
      restored HTML on the same slide; an earlier in-place DOM
@@ -2013,13 +2021,14 @@
     "if(nudgeTimer&&now-nudgeSafetyAt<400)return;nudgeSafetyAt=now;" +
     "if(nudgeTimer)clearTimeout(nudgeTimer);" +
     "nudgeTimer=setTimeout(flushNudge,900);}" +
-    "/* Glide starts on the very next frame, no dead delay: the" +
-    "   initial 5/50px step lands instantly on keydown, then" +
-    "   rAF velocity (transform writes only, cached geometry," +
-    "   no layout reads) takes over from 45% speed and reaches" +
-    "   full speed in 180ms, so direction is obvious at once" +
-    "   and a quick tap released before the first frame is" +
-    "   still exactly one step. */" +
+    "/* A tap is exactly one 5/50px step, however long the" +
+    "   finger stays down for a normal press: glide velocity" +
+    "   only starts after a real continuous hold of 320ms." +
+    "   Three quick presses therefore move exactly 15px, with" +
+    "   no accumulation, no floating and no inertia. Only a" +
+    "   deliberate hold glides, ramping to full speed over" +
+    "   the next 180ms. */" +
+    "var NUDGE_GLIDE_DELAY=320;" +
     "function nudgeTick(ts){nudgeLoop=null;" +
     "if(!selected||!nudgeEl||!Object.keys(nudgeHeld).length)return;" +
     "/* Lost-keyup guard: once repeats flow, 300ms of silence" +
@@ -2028,12 +2037,15 @@
     "var now=(typeof ts==='number'&&ts)?ts:nowMs();" +
     "var dt=Math.min(50,Math.max(0,now-nudgeLastTick));nudgeLastTick=now;" +
     "var heldMs=Math.max(0,now-nudgeHoldStart);" +
+    "if(heldMs<NUDGE_GLIDE_DELAY){nudgeLastTick=now;" +
+    "nudgeLoop=window.requestAnimationFrame?requestAnimationFrame(nudgeTick):" +
+    "setTimeout(function(){nudgeTick(nowMs());},16);return;}" +
     "/* Latest arrow wins, single axis only: two held arrows" +
     "   never combine into unwanted diagonal drift. */" +
     "var topKey=nudgeStack[nudgeStack.length-1];" +
     "var vx=topKey?NUDGE_DIRS[topKey][0]:0,vy=topKey?NUDGE_DIRS[topKey][1]:0;" +
     "if((vx||vy)&&dt>0){var len=Math.sqrt(vx*vx+vy*vy);" +
-    "var ramp=Math.min(1,heldMs/180);ramp=ramp*ramp*(3-2*ramp);" +
+    "var ramp=Math.min(1,(heldMs-NUDGE_GLIDE_DELAY)/180);ramp=ramp*ramp*(3-2*ramp);" +
     "var speed=(nudgeShift?1100:280)*(0.45+0.55*ramp);" +
     "var loc=screenToLocal(vx/len*speed*dt/1000,vy/len*speed*dt/1000);" +
     "nudgeDx+=loc[0];nudgeDy+=loc[1];" +
@@ -2089,8 +2101,8 @@
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
     "else if(selected)select(null);return;}" +
     "/* Arrow keys nudge the selected element: 5px per press," +
-    "   Shift+arrow 50px (ten presses). Holding the arrow glides" +
-    "   immediately on rAF, like dragging; key-repeat" +
+    "   Shift+arrow 50px (ten presses). A tap is exactly one" +
+    "   step; only a continuous 320ms+ hold glides. Key-repeat" +
     "   events are ignored, the glide loop drives the movement," +
     "   and the whole hold saves once on release. Physical" +
     "   direction (right arrow moves right) even in RTL. Never" +
