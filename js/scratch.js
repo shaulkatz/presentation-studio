@@ -200,9 +200,9 @@
     var pick = PS.creativeDirectionIndex(seed, 4);
     return [
       "בחירת כיוון יצירתי לבנייה הזו, לפני כל קוד או מתווה:",
-      "- המצא בשקט ארבעה עולמות חזותיים שונים באמת שכולם מתאימים לנושא, לקהל ולהכוונת הסגנון שניתנה, אם ניתנה. שונים זה מזה לפחות בשלושה מאלה: מדיום וחומר, בהיר או כהה ומשפחת גוון, קומפוזיציית שער, אמצעי סיפור או מוטיב מרכזי, קול טיפוגרפי, והלוגיקה המרחבית של השקפים. ארבעה וריאציות של אותו רעיון, או אותו עולם בצבעים אחרים, לא נחשבים ארבעה כיוונים.",
+      "- ככלי לחופש ולא כמתכון, המצא בשקט ארבעה עולמות חזותיים שונים באמת שכולם מתאימים לנושא, לקהל ולהכוונת הסגנון שניתנה, אם ניתנה. שונים זה מזה לפחות בשלושה מאלה: מדיום וחומר, בהיר או כהה ומשפחת גוון, קומפוזיציית שער, אמצעי סיפור או מוטיב מרכזי, קול טיפוגרפי, והלוגיקה המרחבית של השקפים. ארבעה וריאציות של אותו רעיון, או אותו עולם בצבעים אחרים, לא נחשבים ארבעה כיוונים.",
       "- מספור אותם בסדר שהמצאת אותם, 1 עד 4, בלי למיין מחדש ובלי להעדיף. הזרע היצירתי של הבנייה הזו הוא " + seed + ", והוא בוחר את כיוון מספר " + pick + " מתוך הארבעה. בנה את המצגת כולה מהכיוון שנבחר והתחייב אליו: אל תמזג אותו עם האחרים, ואל תחזור לכיוון הראשון או המובן מאליו רק כי הוא המועדף עליך. בבנייה הבאה הזרע אחר, כיוון אחר נבחר, ואותו נושא עצמו ייראה אחרת לגמרי.",
-      "- הכיוונים כולם שלך ומהנושא: אין כאן רשימת עולמות מוכנה ואין כיוון נכון אחד. אם המשתמש נתן הכוונת סגנון או בחר סגנון מהספרייה, ארבעת הכיוונים כולם בתוך ההכוונה הזו, חומר ופלטה ממנה, והשוני ביניהם הוא בקומפוזיציה, באמצעי הסיפור, בטיפוגרפיה ובאופן שבו החומר מספר את הנושא. אם נבחרה פלטה קבועה, ארבעתם בתוכה והשוני הוא במבנה ובסיפור."
+      "- הכיוונים כולם שלך ומהנושא: אין כאן רשימת עולמות מוכנה, אין כיוון נכון אחד, והכיוון שנבחר יכול להתפתח ולהשתנות תוך כדי חשיבה אם נולד ממנו רעיון טוב יותר. אם המשתמש נתן הכוונת סגנון או בחר סגנון מהספרייה, ארבעת הכיוונים כולם בתוך ההכוונה הזו, חומר ופלטה ממנה, והשוני ביניהם הוא בקומפוזיציה, באמצעי הסיפור, בטיפוגרפיה ובאופן שבו החומר מספר את הנושא. אם נבחרה פלטה קבועה, ארבעתם בתוכה והשוני הוא במבנה ובסיפור."
     ];
   };
 
@@ -558,6 +558,148 @@
     "- איזון משקל: גוש כבד בצד אחד מאוזן בכותרת, מספר או מרחב ריק בצד השני. לא כל התוכן דחוס בחצי אחד של השקף כשהחצי השני ריק בלי סיבה."
   ];
 
+  /* Absolute creative freedom with a high expectation. The
+     studio does not prescribe a template, structure, medium,
+     composition, typography, motion language or way of teaching.
+     Guidance and examples in these prompts are starting points
+     for judgement, never a recipe to obey. The only boundaries
+     are the user's explicit request, truth and sources,
+     readability, the exact slide count, and the technical
+     contract that lets the deck present, edit and export. */
+  var CREATIVE_FREEDOM_LINES = [
+    "חופש מוחלט למודל, עם ציפייה לתוצאה מושלמת:",
+    "- יש לך חופש מוחלט בדרך: אין תבנית, מבנה, סגנון, מדיום, חומר, קומפוזיציה, טיפוגרפיה, שפת תנועה או דרך העברת חומר שמוכתבים לך. אתה יכול להמציא את צורת המצגת כולה מהנושא, מהקהל ומהבקשה, כולל דרך שלא הופיעה כאן מעולם.",
+    "- כל דוגמה, הכוונה או אפשרות בפרומפט היא נקודת מוצא לחשיבה, לא מתכון, לא רשימת חובה ולא גבול לדמיון. אם דרך אחרת תיתן מצגת טובה יותר, מקורית יותר וברורה יותר, בחר בה גם אם היא שוברת מוסכמה עיצובית או את הצורה שבה מצגות בדרך כלל נראות.",
+    "- הציפייה היא למצגת ברמה גבוהה, מקורית ומושלמת ככל האפשר: כל החלטה, תוכן, מבנה, ויזואליה, תנועה וקצב, משרתת את ההבנה והחוויה של הקהל הזה בנושא הזה. לא מצגת תקינה בלבד, לא יפה בלבד, ולא חכמה בלבד, אלא יצירה אחת שלמה שמרגישה כאילו נולדה בדיוק בשביל הרגע הזה.",
+    "- הגבולות היחידים הם בקשת המשתמש המפורשת, אמת ומקורות, קריאות ונגישות, מספר השקפים המדויק, והחוזה הטכני שמאפשר להציג, לערוך ולייצא את הקובץ. בתוך אלה, שיפוטך היצירתי הוא הסמכות."
+  ];
+  PS.creativeFreedomLines = function () {
+    return CREATIVE_FREEDOM_LINES.slice();
+  };
+
+  /* Original animation is a way of thinking, not entrance
+     decoration. The design-thinking stage invents the motion
+     language from the subject, and the final HTML stage must
+     realise it with the tools already in the document: SVG,
+     CSS transforms/clip/mask/path drawing, charts, layered
+     components and a small deterministic navigation script. */
+  var CREATIVE_ANIMATION_LINES = [
+    "הנפשות מקוריות שעוזרות להבין, לא קישוט כניסה:",
+    "- לכל הנפשה יש תפקיד הסברי אחד ברור: להראות סיבה ותוצאה, שינוי לאורך זמן, זרימה, גדילה או הצטברות, מעבר קנה מידה, פירוק למרכיבים, השוואה, או את הרגע שבו מצב אחד הופך לאחר. אם אי אפשר לנסח מה הקהל מבין מהתנועה שלא הבין מהמצב הסטטי, זו לא הנפשה שצריכה להיות שם.",
+    "- המצא שתיים או שלוש הנפשות חתימה למצגת הזו מתוך החומר והעולם החזותי שלה: למשל מבנה שנפתח לשכבות, נתיב שנצייר תוך כדי תנועה של חלקיק או דמות, חתך שמתקרב לפרט ואז חוזר לשלם, גרף שגדל לערכים האמיתיים, שני מצבים שמתחלפים ב־wipe או morph, אובייקט אחד שנוסע בין שקפים ומשנה תפקיד, או חומר שמתעוות, נמס, מתקפל או מתגבש כשהרעיון משתנה. אלה כיווני חשיבה, לא תפריט חובה ולא תבנית; בחר או המצא את מה שהנושא עצמו מבקש.",
+    "- fade, slide-up ו־scale קטן בכניסה הם תנועת מעבר בלבד, לא הנפשת ההסבר של המצגת. אל תחזור על אותה כניסה בכל שקף ואל תנפיש כל אלמנט. תנועה חזקה אחת במקום הנכון, עם מצב סופי יציב וקריא, שווה יותר מעשרה ריחופים.",
+    "- בנה את ההנפשה מהכלים שיש במסמך: SVG בשכבות עם שמות, @keyframes עם תחנות ביניים, transform, clip-path, mask, stroke-dashoffset, offset-path, מעברי צבע וצורה, גרפים שמתמלאים לערך, ורצף step אחד שמפעיל סיפור תנועה שלם. התווית נעה עם החלק או מופיעה כשהוא מגיע למקומו. בלי ספריות חיצוניות ובלי תלות באינטרנט.",
+    "- רצף התנועה נאמן לתוכן: כיוון הזרימה, סדר האירועים, יחסי הגדלים והערכים בגרף אינם מתעוותים בשביל אפקט. בהצגת מאמר, הנפשה יכולה לבנות תוצאה או להדגיש תחום במפה שכבר גלויה, אבל לא להסתיר מסקנות תחומים בלחיצות ולא להפוך ראיה למופע זוהר."
+  ];
+  PS.creativeAnimationLines = function () {
+    return CREATIVE_ANIMATION_LINES.slice();
+  };
+
+  /* The four build stages the user asked for. Stages 1-3 are
+     separate model runs whose written output is passed forward;
+     stage 4 is the HTML design itself. Exact-count repair,
+     self-review, reliability marking and illustration filling
+     remain quality controls after stage 4, not extra stages. */
+  PS.BUILD_STAGES = [
+    { id: "material", number: 1,
+      label: "לומד ומבין את החומר והנושא" },
+    { id: "narrative", number: 2,
+      label: "בונה עלילה, רצף וזרימה" },
+    { id: "design-thinking", number: 3,
+      label: "חושב על העיצוב" },
+    { id: "design", number: 4,
+      label: "מעצב את המצגת כ־HTML" }
+  ];
+  function stageContextLines(opts, slideCount) {
+    var request = String(opts.request || "").trim();
+    var lines = [
+      "בקשת המשתמש: \"" + request + "\"",
+      "מספר שקופיות מחייב למצגת הסופית: בדיוק " + slideCount +
+        ", כולל שער וסיום.",
+      opts.audience
+        ? "קהל יעד: " + String(opts.audience).trim() +
+          ". התאם אליו עומק, דוגמאות, מונחים וטון."
+        : "",
+      PS.styleDirectionLines ? PS.styleDirectionLines(opts).join("\n") : "",
+      PS.articlePromptLines(opts, slideCount).join("\n"),
+      CREATIVE_FREEDOM_LINES.join("\n"),
+      "מיקוד מחייב: כל שלב עוסק בדיוק בנושא שביקש המשתמש. נושא סמוך נכנס רק כהקשר קצר שהנושא עצמו צריך; עומק בתוך הנושא עדיף על רוחב מחוצה לו."
+    ];
+    return lines.filter(Boolean);
+  }
+  PS.buildStagePrompt = function (stageId, opts, previous) {
+    opts = opts || {};
+    previous = previous || {};
+    var request = String(opts.request || "").trim();
+    var slideCount = PS.resolveSlideCount(request, opts.slideCount);
+    var seed = typeof opts.seed === "number" ? opts.seed : 0;
+    var context = stageContextLines(opts, slideCount);
+    if (stageId === "material") {
+      return [
+        "שלב 1 מתוך 4 בבניית מצגת: ללמוד ולהבין את החומר והנושא.",
+        "בשלב הזה לא בונים עלילה, לא מחלקים לשקפים, לא מעצבים ולא כותבים HTML. קודם מבינים באמת מה צריך ללמד, מה ידוע, מה לא ידוע, ואיך הרעיונות תלויים זה בזה. בקרות איכות אינן חלק מהשלב הזה.",
+        context.join("\n"),
+        (PS.sourcesPromptLines && (opts.sources || []).length
+          ? PS.sourcesPromptLines(opts.sources, opts.sourceScope).join("\n")
+          : (PS.reliabilityPromptLines
+              ? PS.reliabilityPromptLines([], opts.sourceScope).join("\n")
+              : "")),
+        "החזר תיק הבנה אחד, בעברית אם הבקשה בעברית, בצורה ובמבנה שתבחר. כסה לעומק את כל אלה:",
+        "1. השאלה המרכזית: מה הקהל צריך להבין או להחליט בסוף, במשפט אחד חד.",
+        "2. מה הקהל כבר יודע ומה הוא עלול להבין לא נכון: ידע קודם סביר, תפיסות שגויות, ונקודות הבלבול שצריך לפרק.",
+        "3. מפת מושגים ותלויות: המושגים החיוניים בסדר שבו הם נשענים זה על זה. כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום נדיר לבדו.",
+        "4. מנגנונים וסיבתיות: מה גורם למה, באיזה סדר, מה משתנה לאורך זמן, ומהו ההבדל בין קשר לסיבתיות כשזה רלוונטי.",
+        "5. ראיות ומספרים: העובדות, המספרים, היחידות, המכנים, מרווחי הסמך וההשוואות שחייבים להופיע, עם עוגן מקור [S#] כשיש מקורות שהועלו. אל תמציא עובדה, מספר, מחקר או ציטוט. אם משהו לא ידוע או לא דווח, כתוב זאת במפורש.",
+        "6. לב החומר: אם זה מאמר, חלץ קודם את שלד המסקנות שלו עצמו, כל תחום או קטגוריה ומסקנתו המדויקת והראיה מאחוריה. אם זה נושא לימודי, מהו הרעיון שאם הקהל זוכר רק אותו, המצגת הצליחה.",
+        "7. דוגמאות ואנלוגיות: דוגמה קונקרטית אחת לפחות לכל רעיון קשה, מהחיים או מהמקצוע של הקהל, בלי אנלוגיה שמעוותת את המנגנון.",
+        "8. מה אפשר להראות בתנועה: אילו תהליכים, שינויים, זרימות, השוואות או מעברי קנה מידה יובנו טוב יותר אם יתפתחו מול העיניים, ומה חייב להישאר סטטי וגלוי כדי להשוות.",
+        "9. גבולות: מה לא לטעון, מה מחוץ לנושא, ואילו פרטים אפשר להשמיט בלי לפגוע בהבנה.",
+        "כתוב לעומק אבל בלי נפח מיותר: זהו תיק העבודה שממנו ייבנו העלילה והעיצוב, לא סיכום לפרסום. בלי HTML ובלי רשימת שקפים."
+      ].filter(Boolean).join("\n\n");
+    }
+    if (stageId === "narrative") {
+      return [
+        "שלב 2 מתוך 4 בבניית מצגת: לבנות עלילה, רצף וזרימה.",
+        "בשלב הזה לא מעצבים ולא כותבים HTML. לוקחים את תיק ההבנה משלב 1 והופכים אותו לסיפור אחד שמתקדם, שבו כל שקף מרוויח את מקומו ומכין את הבא. בקרות איכות אינן חלק מהשלב הזה.",
+        context.join("\n"),
+        "תיק ההבנה משלב 1:\n" + String(previous.material || ""),
+        "החזר תוכנית עלילה אחת, בצורה ובמבנה שתבחר. כסה לעומק את כל אלה:",
+        "1. קו העלילה: פתיחה שמציבה שאלה, מתח או רגע; התפתחות שכל צעד בה משנה את מה שהקהל מבין; נקודת מפנה או שיא; וסיום שמחזיר לפתיחה עם תשובה, החלטה או מסר. לא רשימת נושאים ולא סיכום פרקים.",
+        "2. מפת " + slideCount + " השקפים: בדיוק " + slideCount +
+          " שורות ממוספרות, אחת לכל שקף, כולל שער וסיום. בכל שורה: כותרת־טענה או שאלה, הרעיון האחד של השקף, הראיה או הדוגמה שמחזיקה אותו, ומה הקהל מבין עכשיו שלא הבין בשקף הקודם.",
+        "3. מעברים: איך כל שקף נובע מהקודם ופותח את הבא, במילים או בשאלה שהקהל שואל בדיוק אז. אם שקף יכול לעבור מקום בלי שיישבר כלום, הרצף עדיין לא עלילה; תקן אותו.",
+        "4. קצב: איפה מאטים למנגנון קשה, איפה מדחסים רקע, איפה נותנים למספר או להשוואה לנשום, ואיפה לא חוזרים על אותה טענה בניסוח אחר.",
+        "5. רגעי הבנה בתנועה: באילו שקפים סדר, תהליך או שינוי הם עצמם ההסבר, ומה צריך להתפתח שם מול העיניים. זהו תפקיד התנועה בסיפור, עדיין בלי לעצב אותה.",
+        "6. סיום: המשפט או ההחלטה שהקהל יוצא איתם, ואיך הסיום סוגר את שאלת הפתיחה במקום לסכם הכול מחדש.",
+        "אם זה מאמר, העלילה היא טיעון המאמר: שאלה, שיטה דחוסה, תוצאה ראשונית, ואז בלוק מרכזי של המסקנות לפי תחום או לפי חלוקת המאמר עצמו, מפה, פירוט לכל תחום, סינתזה, מגבלות ומשמעות. שום תחום לא מושמט ולא נדחק לשורת סיום.",
+        "בלי תיאורי צבע, פריסה או קוד. רק סיפור, סדר וזרימה."
+      ].filter(Boolean).join("\n\n");
+    }
+    if (stageId === "design-thinking") {
+      return [
+        "שלב 3 מתוך 4 בבניית מצגת: לחשוב על העיצוב.",
+        "בשלב הזה עדיין לא כותבים HTML. ממציאים עולם חזותי אחד מקורי לנושא הזה, מתכננים איך כל שקף נראה ואיך התנועה מסבירה, כך ששלב 4 יוכל לעצב בלי לאלתר את הרעיון תוך כדי קוד. בקרות איכות אינן חלק מהשלב הזה.",
+        context.join("\n"),
+        "תיק ההבנה משלב 1:\n" + String(previous.material || ""),
+        "תוכנית העלילה משלב 2:\n" + String(previous.narrative || ""),
+        PS.creativeDirectionLines(seed).join("\n"),
+        PS.previousDesignLines(opts.previousDesigns).join("\n"),
+        "החזר תוכנית עיצוב אחת, בצורה ובמבנה שתבחר. כסה לעומק את כל אלה:",
+        "1. העולם החזותי: מדיום וחומר אחד, פלטה מדויקת, אור וצל, טיפוגרפיה, מוטיב או דמות חוזרים, וטיפול אחד בתוויות. הסבר למה העולם הזה נולד מהנושא ולא יכול לעבור כמו שהוא למצגת אחרת. חופש מלא: אין רשימת איסורים, והמבחן הוא מקוריות ואיכות, לא ציות לכלל.",
+        "2. לוגיקה מרחבית: איך השקפים מרגישים כיצירה אחת ועדיין משתנים עם התוכן. מה נשאר קבוע בשפה ומה משתנה בקומפוזיציה, בלי תבנית שחוזרת עם טקסט אחר.",
+        "3. תוכנית שקף־שקף: בדיוק " + slideCount +
+          " שורות ממוספרות לפי תוכנית העלילה. בכל שורה: נקודת המוקד, הוויזואליה שמסבירה את הרעיון בעצמה, היחס בין טקסט לוויזואליה, ואילו רכיבי סצנה נפרדים בשכבות עם שמות כדי שאפשר יהיה לערוך אותם.",
+        "4. שפת תנועה מקורית: שתיים או שלוש הנפשות חתימה שנולדות מהחומר, מהמנגנון או מהנתונים של המצגת הזו. לכל אחת: מה זז, מה משתנה, באיזה סדר, ומה הקהל מבין מהתנועה. תנועת כניסה קלה בשאר השקפים, בלי אותה כניסה בכל שקף.",
+        CREATIVE_ANIMATION_LINES.join("\n"),
+        "5. חשיפה: כל שקף נפתח שלם. רצף בלחיצות רק כשהסדר עצמו מלמד, מנגנון או מבנה שנבנה חלק אחרי חלק עם תוויות שמופיעות יחד עם החלק. רשימות, טבלאות ומסקנות לפי תחום גלויות מהפתיחה להשוואה. לכל היותר חשיפה קטנה אחת בסוף שקף רגיל.",
+        "6. איורים ונתונים: איפה SVG מצויר מסביר טוב יותר, איפה איור מיוצר נושא את הסצנה, ואיפה גרף נתונים אמיתי הוא הראיה. קבע STYLE ANCHOR אחד באנגלית, מילה במילה, לכל מקומות האיור, ורשום את הסצנה של כל איור. גרפים רק מנתונים אמיתיים מהחומר, עם צירים, שנתות, יחידות וערכים.",
+        "7. קריאות כחלק מהיופי: היררכיה, מרחב נשימה, ניגודיות, תוויות על החלקים, וטקסט שלא נעלם על תמונה ולא חופף. בלי זוהר ובלי טקסט מטושטש. בהצגת מאמר, מקצועיות וראיה ברורה קודמות למופע.",
+        "בלי HTML ובלי CSS. רק החלטות עיצוב חדות ששלב 4 חייב לבצע."
+      ].filter(Boolean).join("\n\n");
+    }
+    return "";
+  };
+
   PS.buildScratchPrompt = function (opts) {
     opts = opts || {};
     var request = String(opts.request || "").trim();
@@ -585,9 +727,13 @@
         : (PS.reliabilityPromptLines
             ? PS.reliabilityPromptLines([], opts.sourceScope).join("\n") : "")),
       "אחרי המקורות, שוב: בדיוק " + slideCount + " שקופיות section.slide ברמה העליונה, אחים זה לצד זה, לא מקוננים בתוך שקף אחר ולא בתוך template. ספור אותן אחת אחת לפני ההחזרה.",
-      PS.creativeDirectionLines(seed).join("\n"),
+      opts.buildDossier
+        ? "שלב 4 מתוך 4: עיצוב המצגת כ־HTML. שלושת השלבים הקודמים כבר נעשו בנפרד ומופיעים מיד למטה כתיק בנייה מחייב: הבנת החומר, העלילה והרצף, וחשיבת העיצוב. בצע אותם בנאמנות ובאיכות הגבוהה ביותר; אל תמציא עלילה אחרת ואל תחליף את העולם החזותי שנבחר. אם פרט בתיק מתנגש עם עובדה מהמקור או עם החוזה הטכני, העובדה והחוזה גוברים, והשאר נשאר. בקרות איכות אינן חלק מהשלב הזה וירוצו אחריו בנפרד.\n\n" +
+          String(opts.buildDossier)
+        : PS.creativeDirectionLines(seed).join("\n"),
       PS.previousDesignLines(opts.previousDesigns).join("\n"),
       "",
+      CREATIVE_FREEDOM_LINES.join("\n"),
       "חופש וכיוון איכות:",
       "- יש לך חופש מלא בעיצוב, במבנה, בחומר ובטיפוגרפיה. אין כאן רשימת איסורי עיצוב, וכל כלי, רקע מאחורי מילים, פאנל, גרדיאנט, אותיות ענק, תווית בצורת צ׳יפ, לגיטימי כשהוא נולד מהמצגת הזו ומעוצב מהפלטה והחומר שלה. הכיוון היחיד הוא איכות: מצגת שנראית כאילו מעצב תוכן ברמה הגבוהה ביותר בנה אותה לנושא הזה בדיוק. חזרה של אותו פתרון בכל מצגת, בלי קשר לנושא, היא הסימן שהחופש לא נוצל.",
       "- הרף הוא רמת הגימור של מצגת הרכב שהמשתמש אישר כמצוינת, בכל סגנון וחומר: ויזואליה שמסבירה בעצמה, שפה אחת עקבית, תנועה וחשיפה מסונכרנות, וכל שקף מרגיש מעוצב ולא ממולא. האמצעים שלה אינם מתכון: לא צריך לשחזר את הסצנה, את המספר הענק או את מבנה הסיום שלה. אותה רמה, באמצעים שהנושא והחומר של המצגת הזו מבקשים, בלי כאב ראש: מה שהתבקש קורה, ושום דבר אחר לא משתנה.",
@@ -600,6 +746,7 @@
       "- כששלב לחיצה באמת מלמד, סמן אותו class=\"step\" עם data-step ברצף; תוכן רגיל בלי step וגלוי מהפתיחה.",
       CHOREOGRAPHY_LINES.join("\n"),
       MECHANISM_LINES.join("\n"),
+      CREATIVE_ANIMATION_LINES.join("\n"),
       COMPOSITION_LINES.join("\n"),
       "- רקע השקופית עצמו (ה־section.slide) הוא הבסיס. שכבות מעליו עובדות כשהן נראות ומוצדקות; שכבה מוסתרת מתחת לאחרת, או רקע כפול שאיש לא רואה, רק מבלבלים עריכה ומסתירים רכיבים מהמשתמש.",
       LAYERED_SCENE_LINES.join("\n"),
@@ -1737,6 +1884,32 @@
           msg: "אין אנימציית מנגנון: רק חשיפות קצרות, בלי @keyframes, " +
             "בלי מעברים ארוכים ובלי תנועה לאורך נתיב. תהליך מרכזי " +
             "אחד לפחות חייב להתפתח לאורך זמן עם שלבי ביניים" });
+      /* Original explanatory motion needs more than a generic
+         fade/slide entrance repeated everywhere. Count distinct
+         motion techniques already available in the document;
+         one technique can be a deliberate language, but a deck
+         with only opacity/translate entrances has no signature
+         animation that teaches the subject. */
+      var motionTechniques = 0;
+      if (/@keyframes[\s\S]{0,4000}?\b(?:25|33|40|50|60|66|75)%/i.test(src))
+        motionTechniques++;
+      if (pathMotion) motionTechniques++;
+      if (/clip-path|mask(?:-image)?\s*:/i.test(src) &&
+          /transition|animation/i.test(src)) motionTechniques++;
+      if (/<animate(?:Transform|Motion)?\b|transition\s*:[^;{}]*\bd\b/i.test(src))
+        motionTechniques++;
+      if (/@keyframes[\s\S]{0,4000}?(?:scale|rotate|translate[XY]?)\(/i.test(src) &&
+          longTrans) motionTechniques++;
+      if (/scaleY\(|transform-origin\s*:[^;{}]*bottom/i.test(src) &&
+          /transition|animation/i.test(src)) motionTechniques++;
+      if (count >= 6 && motionTechniques < 2 &&
+          !issues.some(function (i) {
+            return i.code === "no-mechanism-animation";
+          }))
+        issues.push({ code: "generic-animation",
+          msg: "ההנפשה גנרית: בעיקר כניסות fade או slide-up, בלי " +
+            "שתיים או שלוש הנפשות חתימה שנולדות מהחומר ומסבירות " +
+            "תהליך, שינוי, זרימה, השוואה או מעבר קנה מידה" });
       var shapes = (src.match(
         /<(rect|circle|ellipse|polygon)\b/gi) || []).length;
       var depth = (src.match(
@@ -5365,6 +5538,11 @@
     var plannerLabel = "";
     var companionAvailable = false;
     var providerCall = null; /* function(prompt) -> Promise<html text> */
+    var codexModel = PS.normalizeCodexModel
+      ? PS.normalizeCodexModel(opts.codexModel) : "gpt-6.3-astra";
+    var codexEffort = PS.normalizeCodexEffort
+      ? PS.normalizeCodexEffort(opts.codexEffort) : "high";
+    var stageOutputs = {};
 
     function apiLabel() {
       var name = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
@@ -5389,13 +5567,13 @@
           timeoutMs: opts.requestTimeoutMs || 300000 });
     }
     function codexCall(prompt, validate) {
-      /* Whole-deck building is the quality-critical job: high
-         effort, like the car deck that set the bar. Medium effort
-         spent its budget complying with the contract and left
-         the design half-finished. Scoped edits keep their own
-         fast effort; this path is document building only. */
+      /* Whole-deck building is the quality-critical job. The
+         model and effort come from settings, defaulting to
+         GPT-6.3 Astra on high, instead of whatever a Codex chat
+         happened to be configured with. Scoped edits keep their
+         own fast effort; this path is document building only. */
       return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl,
-          effort: "high" })
+          model: codexModel, effort: codexEffort })
         .then(function (text) {
           if (typeof validate === "function" && !validate(text)) {
             var err = new Error("Codex מקומי החזיר פלט לא תקין.");
@@ -5404,6 +5582,59 @@
           }
           return text;
         });
+    }
+
+    function stageCall(stage, prompt) {
+      var label = "שלב " + stage.number + " מתוך 4: " + stage.label +
+        " (" + (plannerLabel === "Codex מקומי"
+          ? (PS.codexModelLabel ? PS.codexModelLabel(codexModel) : codexModel) +
+            " · " + codexEffort
+          : plannerLabel) + ")…";
+      onStatus(label);
+      return withHeartbeat(function () {
+        if (plannerLabel === "Codex מקומי") {
+          if (!PS.thinkWithCodex)
+            throw new Error("גשר שלבי הבנייה ל־Codex לא נטען בעמוד.");
+          return PS.thinkWithCodex(prompt, {
+            companionUrl: opts.companionUrl, stage: stage.id,
+            model: codexModel, effort: codexEffort });
+        }
+        return apiCall(prompt, function (text) {
+          return String(text || "").trim().length >= 80;
+        });
+      }).then(function (text) {
+        var clean = String(text || "").trim();
+        if (clean.length < 80)
+          throw new Error("שלב " + stage.number + " (" + stage.label +
+            ") החזיר פלט קצר מדי, הבנייה נעצרה לפני העיצוב.");
+        return clean;
+      });
+    }
+    function runBuildStages() {
+      var stages = PS.BUILD_STAGES.slice(0, 3);
+      var chain = Promise.resolve();
+      stages.forEach(function (stage) {
+        chain = chain.then(function () {
+          var prompt = PS.buildStagePrompt(stage.id, Object.assign({}, opts, {
+            request: request, slideCount: slideCount }),
+            stageOutputs);
+          return stageCall(stage, prompt).then(function (text) {
+            stageOutputs[stage.id] = text;
+          });
+        });
+      });
+      return chain.then(function () {
+        return [
+          "=== שלב 1: הבנת החומר והנושא ===",
+          stageOutputs.material || "",
+          "",
+          "=== שלב 2: עלילה, רצף וזרימה ===",
+          stageOutputs.narrative || "",
+          "",
+          "=== שלב 3: חשיבה על העיצוב ===",
+          stageOutputs["design-thinking"] || ""
+        ].join("\n");
+      });
     }
 
     function chooseProvider() {
@@ -5419,6 +5650,9 @@
           companionAvailable = !!health;
           var blocker = PS.companionScratchBlocker
             ? PS.companionScratchBlocker(health) : null;
+          if (!blocker && PS.companionStagedBuildReady &&
+              !PS.companionStagedBuildReady(health))
+            blocker = PS.COMPANION_STAGED_UPDATE_HINT;
           if (blocker) {
             if (opts._scratchTriedApi) {
               /* API chain already exhausted; do not loop back */
@@ -5556,6 +5790,7 @@
         REVEAL_POLICY_LINES.join("\n"),
         CHOREOGRAPHY_LINES.join("\n"),
         MECHANISM_LINES.join("\n"),
+        CREATIVE_ANIMATION_LINES.join("\n"),
         COMPOSITION_LINES.join("\n"),
         LAYERED_SCENE_LINES.join("\n"),
         "החזר אך ורק את " + chunk + " תגיות ה־section, בלי מסמך HTML, " +
@@ -5643,7 +5878,7 @@
         "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור תקף בהערות הדובר בלבד או מושמטת או מסומנת בהערות כלא מאומתת, כל מקור או מדד אמינות על השקף הנראה עובר להערות, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. בהצגת מאמר החזר את המסקנות לפי תחום או לפי חלוקת המאמר עצמו לבלוק המרכזי, מפה ופירוט לכל תחום וסינתזה, ומחק שלבי חשיפה שאינם מנגנון או מבנה עם תוויות כך שכל שקף נפתח שלם, שקף פתיחה תמיד שלם, ולכל היותר חשיפה קטנה אחת בסוף, תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
         PS.previousDesignLines
           ? PS.previousDesignLines(opts.previousDesigns).join("\n") : "",
-        "בלי זוהר בתיקון: בלי text-shadow מטושטש, הילה או ניאון. אם המשתמש ביקש גרפים במפורש או שהמאמר מספרי, גרף נתונים אמיתי עם צירים, שנתות וערכים מהתוכן חייב להופיע. אם הליקוי הוא דמיון למצגת קודמת, עצב מחדש את העולם החזותי כולו, לא רק גוון.",
+        "בלי זוהר בתיקון: בלי text-shadow מטושטש, הילה או ניאון. אם המשתמש ביקש גרפים במפורש או שהמאמר מספרי, גרף נתונים אמיתי עם צירים, שנתות וערכים מהתוכן חייב להופיע. אם הליקוי הוא דמיון למצגת קודמת, עצב מחדש את העולם החזותי כולו, לא רק גוון. אם הליקוי הוא הנפשה גנרית, החלף כניסות fade חוזרות בשתיים או שלוש הנפשות חתימה מקוריות מהחומר עצמו, שמסבירות תהליך, שינוי, זרימה, השוואה או מעבר קנה מידה, עם מצב סופי יציב וקריא.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")
@@ -5676,6 +5911,8 @@
     }
 
     return chooseProvider().then(function () {
+      return runBuildStages();
+    }).then(function (buildDossier) {
       var prompt = PS.buildScratchPrompt({
         request: request, slideCount: slideCount, audience: opts.audience,
         visualMode: opts.visualMode, styleMode: opts.styleMode,
@@ -5683,11 +5920,15 @@
         sources: opts.sources, sourceScope: opts.sourceScope,
         styleGuidance: opts.styleGuidance,
         libraryStyleId: opts.libraryStyleId,
-        previousDesigns: opts.previousDesigns
+        previousDesigns: opts.previousDesigns,
+        buildDossier: buildDossier
       });
       return generate(prompt, plannerLabel === "Codex מקומי"
-        ? "Codex מקומי בונה את המצגת מאפס מהמנוי: עיצוב, פריסה ואנימציות בלי תבניות…"
-        : plannerLabel + " בונה את המצגת מאפס: עיצוב, פריסה ואנימציות בלי תבניות…");
+        ? "שלב 4 מתוך 4: מעצב את המצגת כ־HTML מקורי (" +
+          (PS.codexModelLabel ? PS.codexModelLabel(codexModel) : codexModel) +
+          " · " + codexEffort + "), עם הנפשות וחשיפה כשעוזר להבין…"
+        : "שלב 4 מתוך 4: " + plannerLabel +
+          " מעצב את המצגת כ־HTML מקורי, עם הנפשות וחשיפה כשעוזר להבין…");
     }).then(function (html) {
       return ensureCount(html, 0);
     }).then(function (html) {
@@ -5745,8 +5986,20 @@
             throw countError(PS.countScratchSlides(finalHtml));
           deck.modelSlideCount = deck.slides.length;
           deck.locallyCompletedCount = 0;
+          deck.buildStages = PS.BUILD_STAGES.map(function (s) {
+            return s.id;
+          });
+          if (plannerLabel === "Codex מקומי") {
+            deck.codexModel = codexModel;
+            deck.codexEffort = codexEffort;
+          }
           onStatus("נוצרו " + deck.slides.length +
-            " שקופיות בבנייה מאפס. בונה: " + plannerLabel + ". " +
+            " שקופיות בבנייה מאפס בארבעה שלבים. בונה: " + plannerLabel +
+            (plannerLabel === "Codex מקומי"
+              ? " (" + (PS.codexModelLabel
+                  ? PS.codexModelLabel(codexModel) : codexModel) +
+                " · " + codexEffort + ")"
+              : "") + ". " +
             reviewed.summary +
             (filled.summary ? " " + filled.summary + "." : ""));
           return deck;
@@ -6474,6 +6727,7 @@
       "- שמור על הכוריאוגרפיה, ואם השינוי נוגע בתנועה או בחשיפה, יישר אותה לפי הכללים האלה בלי לשנות תוכן שלא התבקש:",
       CHOREOGRAPHY_LINES.join("\n"),
       MECHANISM_LINES.join("\n"),
+      CREATIVE_ANIMATION_LINES.join("\n"),
       COMPOSITION_LINES.join("\n"),
       LAYERED_SCENE_LINES.join("\n"),
       "- תמונות קיימות נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. שימו לב: איורים מוטמעים הוחלפו במצייני מקום קצרים מהצורה data:image/svg+xml,ps-asset-N כדי שהבקשה תהיה קטנה; כל מציין כזה הוא תמונה אמיתית במצגת, שמרו את ה־src שלו בדיוק כפי שהוא, אל תשנו, אל תמחקו ואל תמציאו מציינים חדשים, והמערכת תחזיר את התמונה המקורית אחרי העריכה. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
@@ -6882,6 +7136,8 @@
       return PS.buildHtmlWithCodex(prompt, {
           companionUrl: opts.companionUrl,
           signal: opts.signal,
+          model: PS.normalizeCodexModel
+            ? PS.normalizeCodexModel(opts.codexModel) : opts.codexModel,
           mode: callOpts.mode || "document",
           effort: callOpts.effort ||
             (editSize.size === "small" ? "minimal" : "medium") })

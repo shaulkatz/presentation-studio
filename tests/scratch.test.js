@@ -65,8 +65,8 @@ function scratchHtml(count, opts) {
 }
 function healthV3() {
   return { ok: true, status: 200, json: async () => ({
-    ok: true, service: "presentation-studio-companion", version: 3,
-    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
+    ok: true, service: "presentation-studio-companion", version: 10,
+    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true },
     codex: { found: true, loggedIn: true, ready: true, planningReady: true,
       message: "Codex מקומי מוכן" }
   }) };
@@ -78,6 +78,11 @@ function healthV2() {
     codex: { found: true, loggedIn: true, ready: true, planningReady: true,
       message: "מוכן לתכנון" }
   }) };
+}
+function stageResponse() {
+  return { ok: true, status: 200, json: async () => ({
+    ok: true, provider: "codex",
+    text: "תוצר שלב חשיבה מפורט על החומר, העלילה והעיצוב, עם מנגנון, ראיות, רצף שקפים, עולם חזותי מקורי והנפשות חתימה שמסבירות את הנושא לקהל." }) };
 }
 function geminiText(text) {
   return { ok: true, status: 200, json: async () => ({
@@ -173,6 +178,38 @@ function geminiText(text) {
     editPrompt.includes("קומפוזיציה מאוזנת"),
     "mechanism animation + balanced composition contract in " +
     "build and edit prompts");
+  assert.ok(prompt.includes("הנפשות מקוריות שעוזרות להבין") &&
+    prompt.includes("הנפשות חתימה") &&
+    prompt.includes("fade, slide-up") &&
+    prompt.includes("מה הקהל מבין מהתנועה") &&
+    editPrompt.includes("הנפשות מקוריות שעוזרות להבין"),
+    "original explanatory animation, not generic entrances");
+  {
+    const material = PS.buildStagePrompt("material",
+      { request: "איך הלב עובד", slideCount: 8 }, {});
+    const narrative = PS.buildStagePrompt("narrative",
+      { request: "איך הלב עובד", slideCount: 8 },
+      { material: "תיק הבנה לדוגמה" });
+    const design = PS.buildStagePrompt("design-thinking",
+      { request: "איך הלב עובד", slideCount: 8, seed: 3 },
+      { material: "תיק הבנה לדוגמה", narrative: "עלילה לדוגמה" });
+    assert.ok(prompt.includes("חופש מוחלט למודל") &&
+      prompt.includes("מצגת ברמה גבוהה, מקורית ומושלמת") &&
+      prompt.includes("לא מתכון") &&
+      material.includes("חופש מוחלט למודל") &&
+      narrative.includes("חופש מוחלט למודל") &&
+      design.includes("חופש מוחלט למודל"),
+      "absolute freedom with a high expectation in every stage");
+    assert.ok(material.includes("לא בונים עלילה") &&
+      material.includes("מפת מושגים ותלויות") &&
+      narrative.includes("מפת 8 השקפים") &&
+      narrative.includes("תיק הבנה לדוגמה") &&
+      design.includes("עולם חזותי") &&
+      design.includes("עלילה לדוגמה") &&
+      design.includes("הנפשות חתימה") &&
+      design.includes("כל שקף נפתח שלם"),
+      "stage prompts separate material, narrative and design thinking");
+  }
   assert.strictEqual(PS.normalizeBuildMode(undefined), "scratch", "default scratch");
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
@@ -341,6 +378,21 @@ function geminiText(text) {
       "reveal-only deck flagged for missing mechanism animation");
     assert.ok(messyReview.issues.some((i) => i.code === "flat-shapes"),
       "flat MS-Paint shapes flagged");
+    const genericMotion = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head>" +
+      "<title>גנרי</title><style>.slide{width:1280px;height:720px}" +
+      "@keyframes fade{from{opacity:0}to{opacity:1}}" +
+      ".step{animation:fade .5s ease both;transition:opacity .5s ease}" +
+      "</style></head><body>" +
+      Array.from({ length: 8 }, (_, i) =>
+        '<section class="slide" data-slide><h1>שקופית ' + (i + 1) + "</h1>" +
+        '<p style="font-size:22px">תוכן מלא וברור לקהל על הנושא.</p>' +
+        '<div class="step" data-step="1">נקודה</div>' +
+        '<aside class="notes">הערות דובר.</aside></section>').join("") +
+      "</body></html>";
+    assert.ok(PS.reviewScratchHtml(genericMotion, 8).issues.some(
+      (i) => i.code === "generic-animation" ||
+        i.code === "no-mechanism-animation"),
+      "generic fade-only motion flagged");
     const crowded = scratchHtml(4).replace("</section>",
       "<div>".repeat(100) + "</div>".repeat(100) + "</section>");
     assert.ok(PS.reviewScratchHtml(crowded, 4).issues.some(
@@ -450,14 +502,26 @@ function geminiText(text) {
   {
     const statuses = [];
     let buildCalls = 0;
+    const stageBodies = [];
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) {
+        stageBodies.push(JSON.parse(options.body));
+        return stageResponse();
+      }
       if (u.endsWith("/build-html")) {
         buildCalls++;
         const body = JSON.parse(options.body);
         const p = body.prompt;
         assert.ok(p.includes("מאפס"), "scratch prompt to codex");
+        assert.ok(p.includes("שלב 4 מתוך 4") &&
+          p.includes("=== שלב 1: הבנת החומר והנושא ===") &&
+          p.includes("=== שלב 2: עלילה, רצף וזרימה ===") &&
+          p.includes("=== שלב 3: חשיבה על העיצוב ==="),
+          "final design receives the three thinking stages");
+        assert.strictEqual(body.model, "gpt-6.3-astra",
+          "whole-deck building defaults to Astra 6.3");
         assert.strictEqual(body.effort, "high",
           "whole-deck building runs at high effort");
         return { ok: true, status: 200, json: async () => ({
@@ -479,9 +543,27 @@ function geminiText(text) {
     assert.ok(deck.slides[0].notes.includes("הערות דובר"), "notes extracted");
     assert.ok(deck.slides[0].heading.includes("שקופית 1"), "heading extracted");
     assert.ok(PS.isValidDeck(deck), "valid for save/load");
-    assert.strictEqual(buildCalls, 1, "one build call, clean review");
-    assert.ok(statuses.some((t) => t.includes("בונה את המצגת מאפס")), "status");
-    console.log("✓ ברירת מחדל מאפס: Codex כותב HTML שלם בלי מפתח API");
+    assert.strictEqual(buildCalls, 1, "one final design call, clean review");
+    assert.deepStrictEqual(stageBodies.map((b) => b.stage),
+      ["material", "narrative", "design-thinking"],
+      "three separate thinking stages before design");
+    assert.ok(stageBodies.every((b) =>
+      b.model === "gpt-6.3-astra" && b.effort === "high"),
+      "every stage runs on Astra 6.3 high by default");
+    assert.ok(stageBodies[0].prompt.includes("ללמוד ולהבין את החומר") &&
+      stageBodies[1].prompt.includes("עלילה, רצף וזרימה") &&
+      stageBodies[1].prompt.includes("תיק ההבנה משלב 1") &&
+      stageBodies[2].prompt.includes("לחשוב על העיצוב") &&
+      stageBodies[2].prompt.includes("תוכנית העלילה משלב 2") &&
+      stageBodies[2].prompt.includes("הנפשות חתימה"),
+      "each stage feeds the next");
+    assert.strictEqual(deck.codexModel, "gpt-6.3-astra");
+    assert.strictEqual(deck.codexEffort, "high");
+    assert.strictEqual(deck.buildStages.join(","),
+      "material,narrative,design-thinking,design");
+    assert.ok(statuses.some((t) => t.includes("שלב 1 מתוך 4")) &&
+      statuses.some((t) => t.includes("שלב 4 מתוך 4")), "stage status");
+    console.log("✓ ברירת מחדל מאפס: Astra 6.3 high, ארבעה שלבים, HTML שלם בלי מפתח API");
   }
 
   /* 2. Wrong slide count -> repair request -> exact. */
@@ -490,6 +572,7 @@ function geminiText(text) {
     context.fetch = async (url) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         calls++;
         return { ok: true, status: 200, json: async () => ({
@@ -569,6 +652,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         calls++;
         const p = JSON.parse(options.body).prompt;
@@ -600,6 +684,11 @@ function geminiText(text) {
       { request: "איך מזגן עובד", slideCount: 8 });
     assert.ok(fields.includes("Exactly 8 slides"));
     assert.ok(fields.includes("no template"));
+    assert.ok(fields.includes("absolute creative freedom") &&
+      fields.includes("as-perfect-as-possible") &&
+      fields.includes("Original explanatory animation") &&
+      fields.includes("every slide opens complete"),
+      "companion fields prompt carries freedom, quality and animation");
     assert.ok(fields.includes("__PS_GOTO__"));
     assert.ok(fields.includes("appear together, in exactly the same reveal step") &&
       fields.includes("Never a label pointing at empty space") &&
@@ -622,6 +711,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         calls++;
         const p = JSON.parse(options.body).prompt;
@@ -653,6 +743,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         const p = JSON.parse(options.body).prompt;
         return { ok: true, status: 200, json: async () => ({
@@ -755,6 +846,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         bodySeen = JSON.parse(options.body);
         promptSeen = bodySeen.prompt;
@@ -795,6 +887,7 @@ function geminiText(text) {
     context.fetch = async (url) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html"))
         return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex", html: scratchHtml(6) }) };
@@ -836,6 +929,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         calls++;
         const body = JSON.parse(options.body);
@@ -873,6 +967,7 @@ function geminiText(text) {
     context.fetch = async (url) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         calls++;
         return { ok: true, status: 200, json: async () => ({
@@ -983,6 +1078,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         calls++;
         promptSeen = JSON.parse(options.body).prompt;
@@ -2496,6 +2592,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         codexCalls++;
         /* scoped edit: only the named element comes back */
@@ -2569,6 +2666,7 @@ function geminiText(text) {
     context.fetch = async (url) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html"))
         return { ok: false, status: 429, json: async () => ({
           ok: false, error: "נגמרו טוקני Codex להיום", code: "CODEX_QUOTA" }) };
@@ -2622,6 +2720,7 @@ function geminiText(text) {
       context.fetch = async (url, options) => {
         const u = String(url);
         if (u.endsWith("/health")) return healthV3();
+        if (u.endsWith("/stage")) return stageResponse();
         if (u.endsWith("/build-html")) {
           editPromptSeen = JSON.parse(options.body).prompt;
           return { ok: true, status: 200, json: async () => ({
@@ -2673,6 +2772,7 @@ function geminiText(text) {
           ok: true, mime: "image/png",
           image: "QUJD".repeat(400) }) };
       }
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html"))
         throw new Error("realistic edit must not call a text model");
       throw new Error("unexpected fetch " + u);
@@ -2718,6 +2818,7 @@ function geminiText(text) {
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         bodyS = JSON.parse(options.body);
         const slide = PS.scratchSlideHtml(deckS.html, 2)
@@ -2748,6 +2849,7 @@ function geminiText(text) {
     context.fetch = async (url) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html"))
         return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex",
@@ -2812,6 +2914,7 @@ function geminiText(text) {
         return { ok: true, status: 200, json: async () => ({
           ok: true, mime: "image/png", image: "QUJD".repeat(400) }) };
       }
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html"))
         throw new Error("realistic edit must not call a text model");
       throw new Error("unexpected fetch " + u);
@@ -2846,6 +2949,7 @@ function geminiText(text) {
             cloudflareProxy: true },
           codex: { found: true, loggedIn: true, ready: true,
             planningReady: true, message: "מוכן" } }) };
+      if (u.endsWith("/stage")) return stageResponse();
       if (u.endsWith("/build-html")) {
         codexBuildCalled = true;
         return { ok: true, status: 200, json: async () => ({

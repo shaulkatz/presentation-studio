@@ -224,6 +224,53 @@
         ? $("aiModelCustom").value.trim()
         : select.value;
     }
+    function selectedCodexModel() {
+      var select = $("codexModelSelect");
+      if (!select)
+        return PS.loadCodexSettings
+          ? PS.loadCodexSettings().codexModel : "gpt-6.3-astra";
+      if (select.value === "__custom")
+        return $("codexModelCustom").value.trim();
+      if (select.value === "__codex_default") return "";
+      return select.value;
+    }
+    function selectedCodexEffort() {
+      var select = $("codexEffortSelect");
+      return PS.normalizeCodexEffort
+        ? PS.normalizeCodexEffort(select ? select.value : "high")
+        : "high";
+    }
+    function refreshCodexSettings() {
+      var settings = PS.loadCodexSettings
+        ? PS.loadCodexSettings()
+        : { codexModel: "gpt-6.3-astra", codexEffort: "high" };
+      var select = $("codexModelSelect");
+      if (select) {
+        var known = ["gpt-6.3-astra", "gpt-6.2-astra"]
+          .indexOf(settings.codexModel) >= 0;
+        select.value = settings.codexModel === ""
+          ? "__codex_default"
+          : known ? settings.codexModel : "__custom";
+        if ($("codexModelCustom"))
+          $("codexModelCustom").value = known || !settings.codexModel
+            ? "" : settings.codexModel;
+        if ($("codexModelCustomField"))
+          $("codexModelCustomField").classList.toggle("hidden",
+            select.value !== "__custom");
+      }
+      if ($("codexEffortSelect"))
+        $("codexEffortSelect").value = settings.codexEffort;
+    }
+    function saveCodexSettingsFromUi() {
+      if ($("codexModelCustomField") && $("codexModelSelect"))
+        $("codexModelCustomField").classList.toggle("hidden",
+          $("codexModelSelect").value !== "__custom");
+      if (PS.saveCodexSettings)
+        PS.saveCodexSettings({
+          codexModel: selectedCodexModel(),
+          codexEffort: selectedCodexEffort()
+        });
+    }
     function refreshAiModelHelp() {
       var provider = $("aiProvider").value;
       var info = PS.AI_PROVIDERS[provider];
@@ -637,9 +684,13 @@
         if (!status) return;
         status.textContent = !health
           ? "השרת המקומי לא פועל. הריצו companion/start-companion.bat והשאירו את החלון פתוח."
-          : (PS.companionScratchReady && !PS.companionScratchReady(health) &&
+          : (PS.companionStagedBuildReady &&
+             !PS.companionStagedBuildReady(health) &&
              health.codex && (health.codex.planningReady || health.codex.ready))
-            ? PS.COMPANION_SCRATCH_UPDATE_HINT
+            ? PS.COMPANION_STAGED_UPDATE_HINT
+            : (PS.companionScratchReady && !PS.companionScratchReady(health) &&
+               health.codex && (health.codex.planningReady || health.codex.ready))
+              ? PS.COMPANION_SCRATCH_UPDATE_HINT
             : (PS.companionNeedsUpdate && PS.companionNeedsUpdate(health))
               ? PS.COMPANION_UPDATE_HINT
               : health.codex.message;
@@ -700,6 +751,17 @@
         catch (e) { /* storage unavailable */ }
       });
     }
+    refreshCodexSettings();
+    ["codexModelSelect", "codexModelCustom", "codexEffortSelect"]
+      .forEach(function (id) {
+        if ($(id)) $(id).addEventListener("change", function () {
+          saveCodexSettingsFromUi();
+          if (id === "codexModelSelect" &&
+              $("codexModelSelect").value === "__custom" &&
+              $("codexModelCustom"))
+            $("codexModelCustom").focus();
+        });
+      });
 
     function aiCreate() {
       if (pendingSources.length) {
@@ -720,6 +782,7 @@
       }
       PS.aiSaveKey(provider, key);
       PS.aiSaveModel(provider, selectedAiModel());
+      saveCodexSettingsFromUi();
       var btn = $("genCreateBtn");
       if ($("completeSlidesBtn")) $("completeSlidesBtn").classList.add("hidden");
       btn.disabled = true;
@@ -756,6 +819,8 @@
         request: $("aiRequest").value,
         slideCount: chosenCount,
         model: selectedAiModel(),
+        codexModel: selectedCodexModel(),
+        codexEffort: selectedCodexEffort(),
         themeKey: $("genTheme").value,
         styleMode: styleMode,
         audience: $("aiAudience") ? $("aiAudience").value.trim() : "",

@@ -63,6 +63,11 @@ if (args[0] === "exec") {
       fs.writeFileSync(path.join(process.env.CODEX_HOME, "last-illustrate.json"),
         JSON.stringify({ args, prompt }));
     }
+    if ((prompt.includes("STAGE_TEST") || prompt.includes("BUILD_TEST") ||
+         prompt.includes("PLAN_TEST")) && process.env.CODEX_HOME) {
+      fs.writeFileSync(path.join(process.env.CODEX_HOME, "last-text.json"),
+        JSON.stringify({ args, prompt }));
+    }
     if (prompt.includes("SLOW_TEXT_TEST")) {
       setTimeout(() => {
         const frag = '<svg class="slow"><path d="M1 1"/></svg>';
@@ -93,6 +98,13 @@ if (args[0] === "exec") {
       Buffer.from([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a]).copy(png2);
       fs.writeFileSync(path.join(process.cwd(), "result.png"), png2);
       console.log("DONE");
+      return;
+    }
+    if (prompt.includes("STAGE_TEST")) {
+      const text = "תוצר שלב חשיבה מפורט על החומר, העלילה והעיצוב, עם מנגנון, ראיות, רצף שקפים, עולם חזותי מקורי והנפשות חתימה שמסבירות את הנושא.";
+      const oi = args.indexOf("-o");
+      if (oi >= 0) fs.writeFileSync(args[oi + 1], text);
+      console.log(text);
       return;
     }
     if (prompt.includes("QUOTA_TEST")) {
@@ -203,14 +215,16 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 9);
+    assert.strictEqual(health.version, 10);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.fragmentEdit, true);
+    assert.strictEqual(health.capabilities.stagedBuild, true);
+    assert.strictEqual(health.capabilities.codexModel, true);
     assert.strictEqual(health.capabilities.illustrate, true);
     assert.strictEqual(health.capabilities.fastIllustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
-    console.log("✓ companion health v7 with fast illustration path");
+    console.log("✓ companion health v10 with staged build and fast illustration path");
 
     /* instant ping + PNA preflight from the public HTTPS studio */
     const ping = await fetch(`http://127.0.0.1:${port}/ping`, {
@@ -298,7 +312,8 @@ async function waitForHealth() {
         Origin: "https://shaulkatz.github.io",
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ prompt: "PLAN_TEST תכנן מצגת מזגן בדיוק 8 שקופיות" })
+      body: JSON.stringify({ prompt: "PLAN_TEST תכנן מצגת מזגן בדיוק 8 שקופיות",
+        model: "gpt-6.3-astra", effort: "high" })
     });
     assert.strictEqual(planned.status, 200);
     const planPayload = await planned.json();
@@ -307,7 +322,40 @@ async function waitForHealth() {
     assert.ok(planPayload.data.styleBrief, "free-hand styleBrief returned");
     assert.ok(new Set(planPayload.data.slides.map((x) => x.composition)).size >= 3,
       "varied compositions");
+    const planCall = JSON.parse(fs.readFileSync(
+      path.join(codexHome, "last-text.json"), "utf8"));
+    assert.ok(planCall.args.includes("-m") &&
+      planCall.args.includes("gpt-6.3-astra") &&
+      planCall.args.some((a) => a.includes('model_reasoning_effort="high"')),
+      "plan runs on selected model/effort: " + planCall.args.join(" "));
     console.log("✓ companion /plan returns structured outline from fake Codex");
+
+    const staged = await fetch(`http://127.0.0.1:${port}/stage`, {
+      method: "POST",
+      headers: {
+        Origin: "https://shaulkatz.github.io",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ prompt: "STAGE_TEST שלב חשיבה",
+        stage: "material", model: "gpt-6.3-astra", effort: "high" })
+    });
+    assert.strictEqual(staged.status, 200);
+    const stagedPayload = await staged.json();
+    assert.strictEqual(stagedPayload.provider, "codex");
+    assert.ok(stagedPayload.text.includes("שלב חשיבה"));
+    const stageCall = JSON.parse(fs.readFileSync(
+      path.join(codexHome, "last-text.json"), "utf8"));
+    assert.ok(stageCall.args.includes("gpt-6.3-astra") &&
+      stageCall.args.some((a) => a.includes('model_reasoning_effort="high"')),
+      "stage runs on Astra 6.3 high");
+    const badModel = await fetch(`http://127.0.0.1:${port}/stage`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "STAGE_TEST", model: "bad;rm" })
+    });
+    assert.strictEqual(badModel.status, 400);
+    assert.strictEqual((await badModel.json()).code, "CODEX_BAD_MODEL");
+    console.log("✓ companion /stage runs one thinking stage on selected model");
 
     const plannedFields = await fetch(`http://127.0.0.1:${port}/plan`, {
       method: "POST",
@@ -333,13 +381,19 @@ async function waitForHealth() {
         Origin: "https://shaulkatz.github.io",
         "Content-Type": "application/json"
       },
-      body: JSON.stringify({ prompt: "BUILD_TEST בנה מצגת מאפס בדיוק 4 שקופיות" })
+      body: JSON.stringify({ prompt: "BUILD_TEST בנה מצגת מאפס בדיוק 4 שקופיות",
+        model: "gpt-6.3-astra", effort: "high" })
     });
     assert.strictEqual(built.status, 200);
     const builtPayload = await built.json();
     assert.strictEqual(builtPayload.provider, "codex");
     assert.ok(builtPayload.html.startsWith("<!DOCTYPE html>"), "standalone html");
     assert.strictEqual((builtPayload.html.match(/section class="slide"/g) || []).length, 4);
+    const buildCall = JSON.parse(fs.readFileSync(
+      path.join(codexHome, "last-text.json"), "utf8"));
+    assert.ok(buildCall.args.includes("gpt-6.3-astra") &&
+      buildCall.args.some((a) => a.includes('model_reasoning_effort="high"')),
+      "final design runs on Astra 6.3 high");
     console.log("✓ companion /build-html returns standalone HTML from fake Codex");
 
     const builtQuota = await fetch(`http://127.0.0.1:${port}/build-html`, {

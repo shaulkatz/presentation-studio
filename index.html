@@ -11,8 +11,8 @@
      browser ran the previous studio JS from cache while the
      user had already updated repo and companion, so a scoped
      edit still took the old whole-deck path for minutes. -->
-<link rel="stylesheet" href="css/app.css?v=20261219-35">
-<link rel="stylesheet" href="css/deck.css?v=20261219-35">
+<link rel="stylesheet" href="css/app.css?v=20261219-36">
+<link rel="stylesheet" href="css/deck.css?v=20261219-36">
 </head>
 <body>
 
@@ -363,6 +363,38 @@
       סגרו חלון שרת ישן, הריצו <span dir="ltr">companion/start-companion.bat</span>
       והשאירו את החלון פתוח.
     </p>
+    <label class="field">מודל Codex לבנייה ולתכנון
+      <select id="codexModelSelect">
+        <option value="gpt-6.3-astra" selected>GPT-6.3 Astra — ברירת מחדל, איכות ועיצוב</option>
+        <option value="gpt-6.2-astra">GPT-6.2 Astra — הדור הקודם</option>
+        <option value="__codex_default">ברירת המחדל של Codex במחשב</option>
+        <option value="__custom">מודל אחר…</option>
+      </select>
+    </label>
+    <label class="field hidden" id="codexModelCustomField">שם מודל Codex אחר
+      <input id="codexModelCustom" type="text" dir="ltr" placeholder="gpt-6.3-astra" autocomplete="off">
+    </label>
+    <label class="field">עוצמת חשיבה של Codex בבנייה
+      <select id="codexEffortSelect">
+        <option value="low">low — מהיר יותר, חשיבה קלה</option>
+        <option value="medium">medium — מאוזן</option>
+        <option value="high" selected>high — ברירת מחדל, עומק ואיכות</option>
+        <option value="xhigh">xhigh — עמוק במיוחד, אטי יותר</option>
+        <option value="max">max — מקסימום חשיבה, הכי אטי</option>
+      </select>
+    </label>
+    <p class="modal-hint" id="codexBuildHelp">
+      הבנייה מאפס נעשית בארבעה שלבים נפרדים במודל ובעוצמה שנבחרו כאן:
+      לימוד והבנת החומר והנושא, בניית עלילה, רצף וזרימה, חשיבה על
+      העיצוב, ולבסוף עיצוב המצגת כ־HTML מקורי עם הנפשות וחשיפה רק
+      כשהן עוזרות להבין. למודל יש חופש מוחלט בדרך, בלי תבנית או
+      מתכון, עם ציפייה למצגת ברמה גבוהה, מקורית ומושלמת ככל האפשר.
+      בקרות האיכות רצות אחר כך, בנפרד. עריכות
+      ממוקדות ואיורים שומרים על הנתיב המהיר שלהם, כדי ששינוי קטן
+      לא יחכה כמו בניית מצגת שלמה. לבחירת המודל ולבנייה בשלבים
+      צריך שרת מקומי גרסה 10: הריצו
+      <span dir="ltr">update-companion.bat</span> בתיקיית companion.
+    </p>
     <label class="field">ספק AI (גיבוי לתכנון, או מתכנן ראשי בבחירת API)
       <select id="aiProvider">
         <option value="gemini">Google Gemini (מפתח חינמי)</option>
@@ -483,32 +515,32 @@
 <div id="toast" class="hidden"></div>
 <button id="completeSlidesBtn" class="hidden" type="button"></button>
 
-<script src="js/themes.js?v=20261219-35"></script>
-<script src="js/model.js?v=20261219-35"></script>
-<script src="js/generator.js?v=20261219-35"></script>
-<script src="js/style-guide.js?v=20261219-35"></script>
-<script src="js/visual-story.js?v=20261219-35"></script>
-<script src="js/free-style.js?v=20261219-35"></script>
-<script src="js/self-review.js?v=20261219-35"></script>
-<script src="js/free-illustrations.js?v=20261219-35"></script>
-<script src="js/scratch.js?v=20261219-35"></script>
-<script src="js/sources.js?v=20261219-35"></script>
-<script src="js/style-library.js?v=20261219-35"></script>
-<script src="js/ai.js?v=20261219-35"></script>
-<script src="js/media.js?v=20261219-35"></script>
-<script src="js/render.js?v=20261219-35"></script>
-<script src="js/editor.js?v=20261219-35"></script>
-<script src="js/presenter.js?v=20261219-35"></script>
-<script src="js/exporter.js?v=20261219-35"></script>
-<script src="js/sample.js?v=20261219-35"></script>
-<script src="js/app.js?v=20261219-35"></script>
+<script src="js/themes.js?v=20261219-36"></script>
+<script src="js/model.js?v=20261219-36"></script>
+<script src="js/generator.js?v=20261219-36"></script>
+<script src="js/style-guide.js?v=20261219-36"></script>
+<script src="js/visual-story.js?v=20261219-36"></script>
+<script src="js/free-style.js?v=20261219-36"></script>
+<script src="js/self-review.js?v=20261219-36"></script>
+<script src="js/free-illustrations.js?v=20261219-36"></script>
+<script src="js/scratch.js?v=20261219-36"></script>
+<script src="js/sources.js?v=20261219-36"></script>
+<script src="js/style-library.js?v=20261219-36"></script>
+<script src="js/ai.js?v=20261219-36"></script>
+<script src="js/media.js?v=20261219-36"></script>
+<script src="js/render.js?v=20261219-36"></script>
+<script src="js/editor.js?v=20261219-36"></script>
+<script src="js/presenter.js?v=20261219-36"></script>
+<script src="js/exporter.js?v=20261219-36"></script>
+<script src="js/sample.js?v=20261219-36"></script>
+<script src="js/app.js?v=20261219-36"></script>
 <script>
 /* Stale-JS watchdog: if index.html is new but app.js came from an
    old cache (the upload button then looks alive and does nothing),
    reload once with a cache-busting URL. The flag is set by
    wireSourceUpload in app.js; sessionStorage prevents a loop. */
 (function () {
-  var VERSION = "20261219-35";
+  var VERSION = "20261219-36";
   setTimeout(function () {
     if (window.__psSourceUploadWired === VERSION) {
       try { sessionStorage.removeItem("ps-fresh-reload"); } catch (e) {}

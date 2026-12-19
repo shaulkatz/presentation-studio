@@ -1366,6 +1366,8 @@
           provider: provider,
           apiKey: PS.aiLoadKey ? PS.aiLoadKey(provider) : "",
           model: PS.aiLoadModel ? PS.aiLoadModel(provider) : "",
+          codexModel: PS.loadCodexSettings
+            ? PS.loadCodexSettings().codexModel : "gpt-6.3-astra",
           visualMode: "free-ai",
           isCancelled: function () { return job.cancelled; },
           signal: job.controller ? job.controller.signal : null,

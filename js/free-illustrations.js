@@ -32,11 +32,54 @@
   ];
   PS.DEFAULT_CLOUDFLARE_MODEL = PS.CLOUDFLARE_MODELS[0].id;
 
+  /* Codex build model/effort are explicit studio settings, not
+     whatever a particular Codex chat happened to use last. The
+     user's chosen default is GPT-6.3 Astra on high. The empty id
+     is an intentional choice: let the local Codex configuration
+     decide. Scoped edits keep their fast effort and illustrations
+     keep the minimal-effort image path; this effort setting is
+     for learning, narrative, design thinking, final HTML design
+     and whole-deck planning. */
+  PS.CODEX_MODELS = [
+    { id: "gpt-6.3-astra", label: "GPT-6.3 Astra — ברירת מחדל, איכות ועיצוב" },
+    { id: "gpt-6.2-astra", label: "GPT-6.2 Astra — הדור הקודם" },
+    { id: "", label: "ברירת המחדל של Codex במחשב" }
+  ];
+  PS.DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
+  PS.CODEX_EFFORTS = [
+    { id: "low", label: "low — מהיר יותר, חשיבה קלה" },
+    { id: "medium", label: "medium — מאוזן" },
+    { id: "high", label: "high — ברירת מחדל, עומק ואיכות" },
+    { id: "xhigh", label: "xhigh — עמוק במיוחד, אטי יותר" },
+    { id: "max", label: "max — מקסימום חשיבה, הכי אטי" }
+  ];
+  PS.DEFAULT_CODEX_EFFORT = "high";
+  PS.normalizeCodexModel = function (model) {
+    if (model === undefined || model === null)
+      return PS.DEFAULT_CODEX_MODEL;
+    return String(model).trim();
+  };
+  PS.normalizeCodexEffort = function (effort) {
+    var value = String(effort || "").trim().toLowerCase();
+    return PS.CODEX_EFFORTS.some(function (e) { return e.id === value; })
+      ? value : PS.DEFAULT_CODEX_EFFORT;
+  };
+  PS.codexModelLabel = function (model) {
+    var id = PS.normalizeCodexModel(model);
+    if (!id) return "Codex (ברירת המחדל במחשב)";
+    var known = PS.CODEX_MODELS.filter(function (m) {
+      return m.id === id;
+    })[0];
+    return known ? known.label.split(" — ")[0] : id;
+  };
+
   var STORAGE = {
     accountId: "presentation-studio-cloudflare-account-id",
     token: "presentation-studio-cloudflare-token",
     model: "presentation-studio-cloudflare-model",
-    workerUrl: "presentation-studio-cloudflare-worker-url"
+    workerUrl: "presentation-studio-cloudflare-worker-url",
+    codexModel: "presentation-studio-codex-model",
+    codexEffort: "presentation-studio-codex-effort"
   };
 
   function storageGet(key) {
@@ -63,6 +106,29 @@
     storageSet(STORAGE.token, String(settings.cloudflareToken || "").trim());
     storageSet(STORAGE.model, String(settings.cloudflareModel || "").trim());
     storageSet(STORAGE.workerUrl, String(settings.cloudflareWorkerUrl || "").trim());
+  };
+  PS.loadCodexSettings = function () {
+    var model = storageGet(STORAGE.codexModel);
+    /* A stored empty string is the explicit local-default choice;
+       distinguish it from "never saved" so Astra remains the
+       first-run default without overriding that choice later. */
+    var hasModel = false;
+    try {
+      hasModel = localStorage.getItem(STORAGE.codexModel) !== null;
+    } catch (e) { /* storage unavailable */ }
+    return {
+      codexModel: hasModel ? model : PS.DEFAULT_CODEX_MODEL,
+      codexEffort: PS.normalizeCodexEffort(storageGet(STORAGE.codexEffort))
+    };
+  };
+  PS.saveCodexSettings = function (settings) {
+    settings = settings || {};
+    try {
+      localStorage.setItem(STORAGE.codexModel,
+        PS.normalizeCodexModel(settings.codexModel));
+      localStorage.setItem(STORAGE.codexEffort,
+        PS.normalizeCodexEffort(settings.codexEffort));
+    } catch (e) { /* storage unavailable */ }
   };
 
   function providerError(message, code, status) {
@@ -216,6 +282,24 @@
     "הורידו את תיקיית companion החדשה מהריפו, סגרו את החלון הישן, " +
     "הריצו companion/start-companion.bat מהתיקייה החדשה והשאירו אותו פתוח. " +
     "בינתיים הבנייה מאפס עוברת למודל ה־API.";
+  /* Companion v10 adds the staged build (/stage) and explicit
+     Codex model selection. An older companion can still edit and
+     illustrate, but it cannot honour "Astra 6.3 on high" or the
+     four separate build stages, so a whole-deck build must say
+     so and use the staged API path instead of silently building
+     in one call on an unknown model. */
+  PS.companionStagedBuildReady = function (health) {
+    return !!(health && health.capabilities &&
+      health.capabilities.buildHtml &&
+      health.capabilities.stagedBuild &&
+      health.capabilities.codexModel &&
+      health.codex && (health.codex.planningReady || health.codex.ready));
+  };
+  PS.COMPANION_STAGED_UPDATE_HINT =
+    "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה בשלבים ובלי בחירת " +
+    "מודל Codex. הריצו update-companion.bat בתיקיית companion כדי " +
+    "לעדכן לגרסה 10, והשאירו את החלון פתוח. בינתיים הבנייה " +
+    "בשלבים עוברת למודל ה־API.";
   /* Why Codex cannot build/edit from scratch right now, in words
      the user can act on, or null when it can. The old generic
      "server is old" message hid the real cause (probe timeout,
@@ -243,6 +327,10 @@
     opts = opts || {};
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
     var body = typeof prompt === "string" ? { prompt: prompt } : (prompt || {});
+    if (opts.model !== undefined)
+      body = Object.assign({}, body, { model: opts.model });
+    if (opts.effort)
+      body = Object.assign({}, body, { effort: opts.effort });
     return fetchWithTimeout(base + "/plan", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -285,6 +373,8 @@
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
     var body = typeof prompt === "string" ? { prompt: prompt } : (prompt || {});
     if (opts.mode) body = Object.assign({}, body, { mode: opts.mode });
+    if (opts.model !== undefined)
+      body = Object.assign({}, body, { model: opts.model });
     if (opts.effort) body = Object.assign({}, body, { effort: opts.effort });
     var fragment = body.mode === "element" || body.mode === "slide";
     return fetchWithTimeout(base + "/build-html", {
@@ -308,6 +398,54 @@
               res.status);
           }
           return data.html;
+        });
+      })
+      .catch(function (err) {
+        if (err instanceof TypeError)
+          throw providerError(
+            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "COMPANION_UNAVAILABLE");
+        throw err;
+      });
+  };
+
+  /* One thinking stage of the staged build: learn the material,
+     plot the narrative, or think through the design. Each stage
+     is a separate Codex run on the selected model/effort, and its
+     written output is fed into the next stage. The fourth stage
+     is the HTML design itself through /build-html. Quality
+     controls run afterwards and are not one of these stages. */
+  PS.thinkWithCodex = function (prompt, opts) {
+    opts = opts || {};
+    var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    var body = typeof prompt === "string" ? { prompt: prompt } : (prompt || {});
+    if (opts.stage) body = Object.assign({}, body, { stage: opts.stage });
+    if (opts.model !== undefined)
+      body = Object.assign({}, body, { model: opts.model });
+    if (opts.effort)
+      body = Object.assign({}, body, { effort: opts.effort });
+    return fetchWithTimeout(base + "/stage", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      signal: opts.signal
+    }, opts.timeoutMs || 660000,
+      "שלב החשיבה בבניית המצגת ב־Codex לקח יותר מדי זמן ועצר.")
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (!res.ok || !data || !data.ok ||
+              typeof data.text !== "string" || data.text.trim().length < 80) {
+            throw providerError(
+              (data && data.error) ||
+                (res.status === 404
+                  ? PS.COMPANION_STAGED_UPDATE_HINT
+                  : "Codex המקומי לא השלים את שלב החשיבה (שגיאה " +
+                    res.status + ")."),
+              (data && data.code) ||
+                (res.status === 404 ? "COMPANION_OLD" : "CODEX_STAGE_FAILED"),
+              res.status);
+          }
+          return data.text;
         });
       })
       .catch(function (err) {

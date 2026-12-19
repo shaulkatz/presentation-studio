@@ -43,7 +43,14 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    that ends without an image is retried once inside the server
    with the flag forced and slightly higher effort before the
    studio ever falls back to the free providers. */
-/* v9: whole-deck building runs at high effort by default and
+/* v10: staged building and explicit Codex model selection.
+   /stage runs one thinking stage (material, narrative, design
+   thinking) as its own Codex run; /plan and /build-html accept
+   the studio-selected model and effort, defaulting to
+   gpt-6.3-astra on high for whole-deck work. Scoped fragment
+   edits keep the fast effort the studio sends, illustrations
+   keep the minimal-effort image path.
+   v9: whole-deck building runs at high effort by default and
    the fields prompt gives creative freedom with one visual
    language per deck, instead of a design ban list. Scoped
    fragment edits keep the effort the studio sends.
@@ -52,7 +59,11 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 9;
+const COMPANION_VERSION = 10;
+const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
+const CODEX_EFFORTS = new Set([
+  "minimal", "low", "medium", "high", "xhigh", "max"
+]);
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
@@ -350,7 +361,7 @@ function quickHealth() {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -421,7 +432,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -794,6 +805,49 @@ function extractPlanJson(text) {
   return null;
 }
 
+/* Model/effort selection from the studio settings. An absent
+   model means the studio default (GPT-6.3 Astra); an explicitly
+   empty model means "use this computer's Codex default" and no
+   -m flag is passed. Anything that is not a plain model id is
+   rejected instead of reaching the CLI. */
+function normalizeCodexModel(body) {
+  if (!body || !Object.prototype.hasOwnProperty.call(body, "model") ||
+      body.model === undefined || body.model === null)
+    return process.env.PRESENTATION_STUDIO_CODEX_MODEL ||
+      DEFAULT_CODEX_MODEL;
+  const model = String(body.model).trim();
+  if (!model) return "";
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/.test(model)) {
+    const err = new Error("שם מודל Codex אינו תקין.");
+    err.status = 400; err.code = "CODEX_BAD_MODEL";
+    throw err;
+  }
+  return model;
+}
+function normalizeCodexEffort(body, fallback) {
+  const effort = String((body && body.effort) || "").trim().toLowerCase();
+  if (CODEX_EFFORTS.has(effort)) return effort;
+  const env = String(fallback || "").trim().toLowerCase();
+  return CODEX_EFFORTS.has(env) ? env : "high";
+}
+function codexExecArgs(body, effort, workDir, lastMessage) {
+  const args = [
+    "exec",
+    "--skip-git-repo-check",
+    "--sandbox", "read-only",
+    "--cd", workDir,
+    "-c", "project_doc_max_bytes=0"
+  ];
+  const model = normalizeCodexModel(body);
+  if (model) args.push("-m", model);
+  args.push(
+    "-c", 'model_reasoning_effort="' + effort + '"',
+    "-o", lastMessage,
+    "-"
+  );
+  return args;
+}
+
 function buildPlanPromptFromFields(body) {
   const slideCount = Math.max(4, Math.min(40, parseInt(body.slideCount, 10) || 12));
   const contentCount = Math.max(1, slideCount - 2);
@@ -851,18 +905,12 @@ async function planWithCodex(body, opts) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "presentation-studio-plan-"));
   const lastMessage = path.join(workDir, "last-message.txt");
   try {
-    const result = await runCommand(health.codex.path, [
-      "exec",
-      "--skip-git-repo-check",
-      "--sandbox", "read-only",
-      "--cd", workDir,
-      "-c", "project_doc_max_bytes=0",
-      "-c", 'model_reasoning_effort="' +
-        (process.env.PRESENTATION_STUDIO_PLAN_EFFORT || "medium") + '"',
-      "-o", lastMessage,
-      "-"
-    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
-         signal: opts.signal });
+    const effort = normalizeCodexEffort(body,
+      process.env.PRESENTATION_STUDIO_PLAN_EFFORT || "high");
+    const result = await runCommand(health.codex.path,
+      codexExecArgs(body, effort, workDir, lastMessage),
+      { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
+        signal: opts.signal });
     const combined = result.stdout + "\n" + result.stderr;
     let lastText = "";
     try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
@@ -903,6 +951,90 @@ async function planWithCodex(body, opts) {
 }
 
 
+/* ---- one thinking stage of the staged build (v10) ----
+   Stages 1-3 (learn the material, plot the narrative, think
+   through the design) are separate Codex runs whose written
+   output the studio feeds into the next stage. Stage 4 is the
+   HTML design through /build-html. Quality controls are not a
+   stage and run afterwards in the studio. */
+async function thinkWithCodex(body, opts) {
+  opts = opts || {};
+  const health = await codexHealth(false);
+  if (!health.codex.found) {
+    const err = new Error(health.codex.message);
+    err.status = 503; err.code = "CODEX_NOT_FOUND";
+    throw err;
+  }
+  if (!health.codex.loggedIn) {
+    const err = new Error(health.codex.message);
+    err.status = 503; err.code = "CODEX_NOT_LOGGED_IN";
+    throw err;
+  }
+  const prompt = String(body.prompt || "").trim();
+  if (!prompt) {
+    const err = new Error("חסרה בקשת שלב חשיבה לבניית המצגת.");
+    err.status = 400; err.code = "NO_STAGE_REQUEST";
+    throw err;
+  }
+  if (prompt.length > MAX_BUILD_PROMPT_CHARS) {
+    const err = new Error("בקשת שלב החשיבה ארוכה מדי.");
+    err.status = 400; err.code = "STAGE_PROMPT_TOO_LONG";
+    throw err;
+  }
+  const instruction = [
+    "Complete exactly this one thinking stage of building a presentation, and return ONLY the stage output the brief asks for.",
+    "Do not create or edit files. Do not use image generation. Do not return HTML unless the brief explicitly asks for it. No Markdown fences around the whole answer and no explanation before or after it.",
+    "",
+    prompt
+  ].join("\n");
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "presentation-studio-stage-"));
+  const lastMessage = path.join(workDir, "last-message.txt");
+  try {
+    const effort = normalizeCodexEffort(body,
+      process.env.PRESENTATION_STUDIO_STAGE_EFFORT || "high");
+    const result = await runCommand(health.codex.path,
+      codexExecArgs(body, effort, workDir, lastMessage),
+      { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
+        signal: opts.signal });
+    const combined = result.stdout + "\n" + result.stderr;
+    let lastText = "";
+    try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+    const text = String(lastText || result.stdout || "").trim();
+    if (text.length >= 80 && result.code === 0) return text;
+    if (result.code !== 0) {
+      const failure = classifyCodexFailure(combined, result.code);
+      const err = new Error(failure.code === "CODEX_FAILED"
+        ? "Codex לא השלים את שלב החשיבה" +
+          (result.code != null ? " (קוד יציאה " + result.code + ")" : "") + "."
+        : failure.message);
+      err.status = failure.status;
+      err.code = failure.code;
+      throw err;
+    }
+    const err = new Error("Codex החזיר שלב חשיבה קצר מדי. אפשר לנסות שוב, או לבנות ב־Gemini.");
+    err.status = 502; err.code = "CODEX_BAD_STAGE";
+    throw err;
+  } catch (err) {
+    if (err && err.code === "TIMEOUT") {
+      const timeout = new Error("שלב החשיבה בבניית המצגת ב־Codex לקח יותר מדי זמן ועצר.");
+      timeout.status = 504;
+      timeout.code = "CODEX_TIMEOUT";
+      throw timeout;
+    }
+    if (err && err.code === "ENOENT") {
+      cachedCodexPath = "";
+      healthCache = null;
+      const missing = new Error("Codex CLI לא נמצא במחשב. התקינו אותו או הגדירו CODEX_PATH.");
+      missing.status = 503;
+      missing.code = "CODEX_NOT_FOUND";
+      throw missing;
+    }
+    throw err;
+  } finally {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
 /* ---- from-scratch HTML building through local Codex (v3) ----
    Codex writes the WHOLE deck as one standalone HTML document:
    design, layout, animation and staged reveal, no studio
@@ -940,12 +1072,13 @@ function buildHtmlPromptFromFields(body) {
     "User request: \"" + String(body.request || "").trim() + "\"",
     body.audience ? "Audience: " + String(body.audience).trim() : "",
     "Exactly " + slideCount + " slides. Write in the language of the request (Hebrew: lang=\"he\" dir=\"rtl\").",
-    "You have complete creative freedom: no design ban list. Any tool, a background behind words, a panel, a gradient, giant letters, a chip label, is legitimate when it is born from this specific deck and designed from its palette and material. The only direction is quality, a deck that looks built by a top content designer for this exact topic. A solution repeated unchanged in every deck, whatever the topic, is the sign the freedom went unused. Composition follows the content of each slide; a repeated structure that truly serves the story is a legitimate choice.",
+    "You have absolute creative freedom in the route: no prescribed template, structure, style, medium, material, composition, typography, motion language or way of teaching the material. Every example or direction in this brief is a starting point for judgement, never a recipe, checklist or limit on imagination. If another route gives a better, more original and clearer deck, take it even if it breaks a design convention or the usual shape of a presentation. The expectation is a high-level, original, as-perfect-as-possible deck: every decision of content, structure, visual, motion and pace serves this audience's understanding and experience of this topic, one complete work born for this exact moment. The only boundaries are the user's explicit request, truth and sources, readability and accessibility, the exact slide count, and the technical contract that lets the deck present, edit and export. Within those, your creative judgement is the authority. Any tool, a background behind words, a panel, a gradient, giant letters, a chip label, is legitimate when it is born from this specific deck. A solution repeated unchanged in every deck, whatever the topic, is the sign the freedom went unused.",
     "One visual language for the whole deck, invented for this topic before coding: one medium and material, an exact palette, one light and shadow direction, one finish level, a recurring motif or character, one label treatment. Compositions change slide to slide, the language stays the same, so the deck reads as one work and not slides from different sources. SVG diagrams are drawn in the same medium, line, shading, texture and palette as generated images, at the same finish. The medium itself is free, plasticine, watercolour, technical drawing, paper collage, documentary photography, realistic render; when the image is the evidence itself, a clinical finding that must be seen as it is, photography can be the language of the whole deck, with diagrams and labels integrated into it instead of a second language landing mid-deck.",
     "The visual explains the content itself: layered diagrams built part by part, cutaways with labels on the parts, processes that advance over time with intermediate stages. Labels sit on the parts they describe, at least 16px, body text at least 18px, readable easily on whatever is behind it, nothing overflowing, overlapping or hidden behind an illustration.",
     "A label and the part or image it describes appear together, in exactly the same reveal step: label, leader line and anchor dot enter with the part itself, same data-step, same moment, no transition-delay separating them. Never a label pointing at empty space with the part arriving in a later step. If the whole image is visible from the start, labels may reveal one by one, but only onto parts already visible; a part that enters or moves inside a mechanism gets its label together with it, moving with it.",
     "Professional terms in the form the field actually uses, never a literal translation: if the accepted term is English, write it in English; if there is an established Hebrew term, write Hebrew with the English in parentheses, e.g. רשתית (retina); if the Hebrew translation is rare or not immediately understood, never leave it alone, e.g. קנים (rods) ומדוכים (cones), not מדוכים וקנים without rods/cones. Same rule in headings, body text, labels and speaker notes: full clear form at first mention or in the label that introduces it, then the accepted short form consistently, without parentheses on every repetition.",
-    "Staged reveal: elements with class=\"step\" and data-step=\"1\",\"2\",... are revealed on click/arrow before moving to the next slide.",
+    "Original explanatory animation, not entrance decoration: invent two or three signature animations from this subject's material, mechanism or data, for example a structure opening into layers, a path drawing while a particle travels it, a cutaway zooming to a detail and back, a chart growing to its real values, two states morphing or wiping into each other, one object travelling between slides and changing role, or a material folding, melting or crystallising as the idea changes. These are directions to think from, not a menu to copy. Every animation must teach cause and effect, change over time, flow, accumulation, scale, decomposition or comparison; if the audience learns nothing from the motion that the still frame did not teach, remove it. Fade and slide-up entrances are transitions only, never the deck's explanatory animation, and the same entrance must not repeat on every slide. Build motion from what the document already has: layered named SVG components, @keyframes with intermediate stops, transform, clip-path, mask, stroke-dashoffset, offset-path, colour and shape transitions, charts filling to value, and one step triggering a whole motion story. Labels move with their part or arrive when it lands. Motion stays faithful to direction, order, proportions and data.",
+    "Staged reveal: every slide opens complete. Elements with class=\"step\" and data-step=\"1\",\"2\",... are revealed on click/arrow before moving to the next slide only when the order itself teaches, a mechanism or structure building part by part with labels. Lists, tables and domain conclusions are visible from the opening for comparison; at most one small final reveal on an ordinary slide.",
     "Technical contract: one complete HTML document, all CSS in one <style>, all JS in one <script> at the end of body, no external files except Google Fonts. Each slide is exactly one <section class=\"slide\" data-slide>, " + slideCount + " of them, no nested sections, each 1280x720 and scaled to screen by the document itself. Navigation: arrows, space, click, touch; forward reveals the next step first. Expose window.__PS_GOTO__(i) to jump to slide i in its initial state, postMessage({type:'ps-slide',index:i},'*') on every slide change, start from window.__PS_START__ if set. No fetch, no forms, no iframes, no external links, no onclick attributes, addEventListener only.",
     "Visuals: diagrams as inline SVG with labels in the deck language on the parts, drawn in the deck's one visual language. Where a generated illustration helps, put <img data-illustration=\"STYLE ANCHOR: <the identical anchor phrase in every placeholder: medium, material, palette, light, finish> | <the specific scene in English, no text in the image>\" alt=\"...\"> with no src; the studio generates and embeds it. The anchor is word-for-word identical in every placeholder, only the scene changes, because each image is generated independently and the anchor is what brings them back from the same hand. An illustration can be background, atmosphere or the central subject itself, as the slide asks.",
     "Speaker notes of 2-3 sentences per slide inside <aside class=\"notes\">, hidden while presenting. <title> with the deck name.",
@@ -984,10 +1117,9 @@ async function buildHtmlWithCodex(body, opts) {
   }
   const mode = ["element", "slide"].includes(body.mode)
     ? body.mode : "document";
-  const effort = ["minimal", "low", "medium", "high"].includes(body.effort)
-    ? body.effort
-    : (process.env.PRESENTATION_STUDIO_BUILD_EFFORT ||
-       (mode === "document" ? "high" : "medium"));
+  const effort = normalizeCodexEffort(body,
+    process.env.PRESENTATION_STUDIO_BUILD_EFFORT ||
+      (mode === "document" ? "high" : "medium"));
   const instruction = mode === "document" ? [
     "Build a complete presentation as one standalone HTML document, exactly as the brief asks.",
     "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",
@@ -1009,17 +1141,10 @@ async function buildHtmlWithCodex(body, opts) {
   const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "presentation-studio-build-"));
   const lastMessage = path.join(workDir, "last-message.txt");
   try {
-    const result = await runCommand(health.codex.path, [
-      "exec",
-      "--skip-git-repo-check",
-      "--sandbox", "read-only",
-      "--cd", workDir,
-      "-c", "project_doc_max_bytes=0",
-      "-c", 'model_reasoning_effort="' + effort + '"',
-      "-o", lastMessage,
-      "-"
-    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
-         signal: opts.signal });
+    const result = await runCommand(health.codex.path,
+      codexExecArgs(body, effort, workDir, lastMessage),
+      { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
+        signal: opts.signal });
     const combined = result.stdout + "\n" + result.stderr;
     let lastText = "";
     try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
@@ -1276,6 +1401,15 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/stage") {
+      const body = await readJsonBody(req, MAX_BUILD_BODY_BYTES);
+      const text = await enqueueCodexJob(
+        () => thinkWithCodex(body, { signal: requestAbort.signal }),
+        { signal: requestAbort.signal });
+      sendJson(req, res, 200, { ok: true, provider: "codex", text });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/build-html") {
       const body = await readJsonBody(req, MAX_BUILD_BODY_BYTES);
       const html = await enqueueCodexJob(
@@ -1334,7 +1468,11 @@ module.exports = {
   quickHealth,
   generateWithCodex,
   planWithCodex,
+  thinkWithCodex,
   buildHtmlWithCodex,
+  normalizeCodexModel,
+  normalizeCodexEffort,
+  codexExecArgs,
   buildHtmlPromptFromFields,
   extractHtmlDocument,
   extractHtmlFragment,

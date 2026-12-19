@@ -1307,7 +1307,11 @@
        self-review also go to Codex, with the API model as fallback. */
     function callPlanner(prompt, compactPrompt) {
       if (!codexPlanned || !PS.planWithCodex) return callModel(prompt, compactPrompt);
-      return PS.planWithCodex(prompt, { companionUrl: opts.companionUrl })
+      return PS.planWithCodex(prompt, { companionUrl: opts.companionUrl,
+        model: PS.normalizeCodexModel
+          ? PS.normalizeCodexModel(opts.codexModel) : opts.codexModel,
+        effort: PS.normalizeCodexEffort
+          ? PS.normalizeCodexEffort(opts.codexEffort) : opts.codexEffort })
         .catch(function (err) {
           if (!key) throw err;
           onStatus("Codex לא זמין להמשך התכנון, עוברים למודל ה־API…");
@@ -1442,10 +1446,17 @@
               " התכנון עובר למודל ה־API.");
             return false;
           }
-          onStatus("Codex מקומי מתכנן את כל המצגת מהמנוי: סיפור, סגנון, פריסות ותוכן…");
+          var codexModel = PS.normalizeCodexModel
+            ? PS.normalizeCodexModel(opts.codexModel) : opts.codexModel;
+          var codexEffort = PS.normalizeCodexEffort
+            ? PS.normalizeCodexEffort(opts.codexEffort) : opts.codexEffort;
+          onStatus("Codex מקומי מתכנן את כל המצגת מהמנוי (" +
+            (PS.codexModelLabel ? PS.codexModelLabel(codexModel) : codexModel) +
+            " · " + codexEffort + "): סיפור, סגנון, פריסות ותוכן…");
           var prompt = buildFullOutlinePrompt(request, slideCount, visualMode, styleOpts);
           return withHeartbeat(function () {
-            return PS.planWithCodex(prompt, { companionUrl: opts.companionUrl });
+            return PS.planWithCodex(prompt, { companionUrl: opts.companionUrl,
+              model: codexModel, effort: codexEffort });
           }).then(function (planned) {
             var added = mergeChunk(planned);
             if (!added || !data.slides.length)

@@ -33,11 +33,14 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const gen = index.slice(index.indexOf('id="generatorModal"'),
     index.indexOf('id="settingsModal"'));
   for (const tech of ["aiApiKey", "cloudflareToken", "aiPlanner",
-                      "aiProvider", "aiVisualMode", "buildScratchBtn"])
+                      "aiProvider", "aiVisualMode", "buildScratchBtn",
+                      "codexModelSelect", "codexEffortSelect"])
     assert(!gen.includes('id="' + tech + '"'), tech + " leaked into new deck");
   const settings = index.slice(index.indexOf('id="settingsModal"'),
     index.indexOf('id="iconModal"'));
-  for (const tech of ["aiApiKey", "cloudflareToken", "aiPlanner", "aiProvider"])
+  for (const tech of ["aiApiKey", "cloudflareToken", "aiPlanner", "aiProvider",
+                      "codexModelSelect", "codexModelCustom",
+                      "codexEffortSelect"])
     assert(settings.includes('id="' + tech + '"'), tech + " missing in settings");
   assert(index.includes('id="settingsBtn"'));
   /* audience, sources, style choice on the new-deck screen */
@@ -169,12 +172,21 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return { ok: true, status: 200,
-        json: async () => ({ ok: true, version: 9,
+        json: async () => ({ ok: true, version: 10,
           service: "presentation-studio-companion",
           capabilities: { illustrate: true, plan: true, buildHtml: true,
-            fragmentEdit: true, cloudflareProxy: true },
+            fragmentEdit: true, stagedBuild: true, codexModel: true,
+            cloudflareProxy: true },
           codex: { found: true, loggedIn: true, ready: true,
             planningReady: true, message: "מוכן" } }) };
+      if (u.endsWith("/stage")) {
+        const stageBody = JSON.parse(options.body);
+        assert.strictEqual(stageBody.model, "gpt-6.3-astra");
+        assert.strictEqual(stageBody.effort, "high");
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          text: "תוצר שלב חשיבה מפורט על המאמר, המסקנות לפי תחום, העלילה והעיצוב, עם ראיות, מספרים, רצף שקפים והנפשות שמסבירות את התוצאות." }) };
+      }
       if (u.endsWith("/build-html")) {
         const p = JSON.parse(options.body).prompt;
         prompts.push(p);
@@ -207,7 +219,10 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     assert.strictEqual(PS.countScratchSlides(built.html), 15);
     assert.strictEqual(built.requestedSlideCount, 15);
     assert.strictEqual(prompts.length, 4,
-      "one build + three completion chunks, got " + prompts.length);
+      "one final design + three completion chunks, got " + prompts.length);
+    assert.ok(prompts[0].includes("שלב 4 מתוך 4") &&
+      prompts[0].includes("מסקנות לפי תחום"),
+      "article design stage receives staged thinking");
     assert(/שקופיות 5–8 מתוך 15|שקופיות 5 עד 8/.test(prompts[1]) &&
       /תקציר המקור/.test(prompts[1]) && /171/.test(prompts[1]),
       "completion chunk carries position, roles and source text");
