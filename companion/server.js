@@ -25,12 +25,14 @@ const HOST = "127.0.0.1";
 const PORT = Number(process.env.PRESENTATION_STUDIO_COMPANION_PORT || 17321);
 const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS || 300000);
 const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 600000);
-const COMPANION_VERSION = 2;
+const COMPANION_VERSION = 3;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 256 * 1024;
 const MAX_PROMPT_CHARS = 6000;
 const MAX_PLAN_PROMPT_CHARS = 60000;
+const MAX_BUILD_BODY_BYTES = 1024 * 1024;
+const MAX_BUILD_PROMPT_CHARS = 400000;
 
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   "https://shaulkatz.github.io",
@@ -271,7 +273,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, plan: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, plan: true, buildHtml: true, cloudflareProxy: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -656,6 +658,128 @@ async function planWithCodex(body) {
   }
 }
 
+
+/* ---- from-scratch HTML building through local Codex (v3) ----
+   Codex writes the WHOLE deck as one standalone HTML document:
+   design, layout, animation and staged reveal, no studio
+   templates. The studio only mediates: sanitize, exact slide
+   count, review, illustration placeholders, present, save, export.
+   A fields-only body is also accepted. */
+function extractHtmlDocument(text) {
+  const cleaned = String(text || "").replace(/```(?:html)?/gi, "").trim();
+  const start = cleaned.search(/<!doctype html|<html[\s>]/i);
+  if (start < 0) return "";
+  let html = cleaned.slice(start);
+  const end = html.toLowerCase().lastIndexOf("</html>");
+  if (end >= 0) html = html.slice(0, end + 7);
+  return html.trim();
+}
+
+function buildHtmlPromptFromFields(body) {
+  const slideCount = Math.max(4, Math.min(40, parseInt(body.slideCount, 10) || 12));
+  const lines = [
+    "Build a complete presentation from scratch as ONE standalone HTML document. There is no template and no design system: invent the visual world, structure, typography, colours, animation and staged reveal yourself, out of the topic.",
+    "User request: \"" + String(body.request || "").trim() + "\"",
+    body.audience ? "Audience: " + String(body.audience).trim() : "",
+    "Exactly " + slideCount + " slides. Write in the language of the request (Hebrew: lang=\"he\" dir=\"rtl\").",
+    "Never the same structure twice: no fixed header/footer/kicker/folio on every slide, no ghost letters behind everything, no identical label chips, no purple gradient, no glassy generic panels, no emoji headings, no rule-of-three everywhere. Every slide a different composition from its neighbour, at least four composition types across the deck. The visual explains the content itself: layered diagrams built part by part, cutaways with labels on the parts, processes that advance. Labels look like part of the specific diagram, at least 16px, body text at least 18px, high contrast, nothing overflowing or overlapping.",
+    "Staged reveal: elements with class=\"step\" and data-step=\"1\",\"2\",... are revealed on click/arrow before moving to the next slide.",
+    "Technical contract: one complete HTML document, all CSS in one <style>, all JS in one <script> at the end of body, no external files except Google Fonts. Each slide is exactly one <section class=\"slide\" data-slide>, " + slideCount + " of them, no nested sections, each 1280x720 and scaled to screen by the document itself. Navigation: arrows, space, click, touch; forward reveals the next step first. Expose window.__PS_GOTO__(i) to jump to slide i in its initial state, postMessage({type:'ps-slide',index:i},'*') on every slide change, start from window.__PS_START__ if set. No fetch, no forms, no iframes, no external links, no onclick attributes, addEventListener only.",
+    "Visuals: draw diagrams as inline SVG with labels in the deck language on the parts. Where a painted illustration truly helps, put <img data-illustration=\"one specific scene in English, no text in the image\" alt=\"...\"> with no src; the studio generates and embeds it. At most one per slide, not on every slide.",
+    "Speaker notes of 2-3 sentences per slide inside <aside class=\"notes\">, hidden while presenting. <title> with the deck name.",
+    "Before returning, check yourself: exactly " + slideCount + " section.slide elements, no two adjacent slides with the same composition, no text under 16px, no overlaps, every label on the part it describes, and the deck does not look like a template in different colours.",
+    "Return ONLY the HTML document, no explanations, no Markdown fences."
+  ];
+  return lines.filter(Boolean).join("\n");
+}
+
+async function buildHtmlWithCodex(body) {
+  const health = await codexHealth(false);
+  if (!health.codex.found) {
+    const err = new Error(health.codex.message);
+    err.status = 503; err.code = "CODEX_NOT_FOUND";
+    throw err;
+  }
+  if (!health.codex.loggedIn) {
+    const err = new Error(health.codex.message);
+    err.status = 503; err.code = "CODEX_NOT_LOGGED_IN";
+    throw err;
+  }
+  let prompt = String(body.prompt || "").trim();
+  if (!prompt) {
+    if (!String(body.request || "").trim()) {
+      const err = new Error("חסרה בקשת בנייה למצגת.");
+      err.status = 400; err.code = "NO_BUILD_REQUEST";
+      throw err;
+    }
+    prompt = buildHtmlPromptFromFields(body);
+  }
+  if (prompt.length > MAX_BUILD_PROMPT_CHARS) {
+    const err = new Error("בקשת הבנייה ארוכה מדי.");
+    err.status = 400; err.code = "BUILD_PROMPT_TOO_LONG";
+    throw err;
+  }
+  const instruction = [
+    "Build a complete presentation as one standalone HTML document, exactly as the brief asks.",
+    "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",
+    "Return ONLY the HTML document, from <!DOCTYPE html> to </html>, with no Markdown fences and no explanation before or after it.",
+    "",
+    prompt
+  ].join("\n");
+
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), "presentation-studio-build-"));
+  const lastMessage = path.join(workDir, "last-message.txt");
+  try {
+    const result = await runCommand(health.codex.path, [
+      "exec",
+      "--skip-git-repo-check",
+      "--sandbox", "read-only",
+      "--cd", workDir,
+      "-c", "project_doc_max_bytes=0",
+      "-c", 'model_reasoning_effort="' +
+        (process.env.PRESENTATION_STUDIO_BUILD_EFFORT || "medium") + '"',
+      "-o", lastMessage,
+      "-"
+    ], { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS });
+    const combined = result.stdout + "\n" + result.stderr;
+    let lastText = "";
+    try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+    const html = extractHtmlDocument(lastText) || extractHtmlDocument(result.stdout);
+    if (html && html.length > 200) return html;
+    if (result.code !== 0) {
+      const failure = classifyCodexFailure(combined, result.code);
+      const err = new Error(failure.code === "CODEX_FAILED"
+        ? "Codex לא הצליח לבנות את המצגת מאפס" +
+          (result.code != null ? " (קוד יציאה " + result.code + ")" : "") + "."
+        : failure.message);
+      err.status = failure.status;
+      err.code = failure.code;
+      throw err;
+    }
+    const err = new Error("Codex החזיר בנייה שאינה HTML תקין. אפשר לנסות שוב, או לבנות ב־Gemini.");
+    err.status = 502; err.code = "CODEX_BAD_HTML";
+    throw err;
+  } catch (err) {
+    if (err && err.code === "TIMEOUT") {
+      const timeout = new Error("בניית המצגת מאפס ב־Codex לקחה יותר מדי זמן ועצרה.");
+      timeout.status = 504;
+      timeout.code = "CODEX_TIMEOUT";
+      throw timeout;
+    }
+    if (err && err.code === "ENOENT") {
+      cachedCodexPath = "";
+      healthCache = null;
+      const missing = new Error("Codex CLI לא נמצא במחשב. התקינו אותו או הגדירו CODEX_PATH.");
+      missing.status = 503;
+      missing.code = "CODEX_NOT_FOUND";
+      throw missing;
+    }
+    throw err;
+  } finally {
+    try { fs.rmSync(workDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+
 async function generateWithCloudflare(body) {
   const accountId = String(body.accountId || "").trim();
   const token = String(body.token || "").trim();
@@ -821,6 +945,13 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    if (req.method === "POST" && url.pathname === "/build-html") {
+      const body = await readJsonBody(req, MAX_BUILD_BODY_BYTES);
+      const html = await enqueueCodexJob(() => buildHtmlWithCodex(body));
+      sendJson(req, res, 200, { ok: true, provider: "codex", html });
+      return;
+    }
+
     if (req.method === "POST" && url.pathname === "/cloudflare") {
       const body = await readJsonBody(req);
       const image = await generateWithCloudflare(body);
@@ -864,6 +995,9 @@ module.exports = {
   codexHealth,
   generateWithCodex,
   planWithCodex,
+  buildHtmlWithCodex,
+  buildHtmlPromptFromFields,
+  extractHtmlDocument,
   buildPlanPromptFromFields,
   extractPlanJson,
   generateWithCloudflare,

@@ -25,7 +25,11 @@
     }).join("");
     var deck = PS.state.deck;
     var select = $("themeSelect");
-    if (deckIsFreeHand(deck) && !fixedThemeUnlocked) {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(deck)) {
+      select.innerHTML = '<option value="' + deck.theme + '">מאפס: עיצוב שהמודל כתב</option>';
+      select.value = deck.theme;
+      select.title = "מצגת מאפס אינה משתמשת בערכות העיצוב של המערכת";
+    } else if (deckIsFreeHand(deck) && !fixedThemeUnlocked) {
       /* A free-hand style is not one of the fixed themes and is not
          mapped onto them: the editor shows only the invented style.
          The fixed list appears only after a deliberate unlock. */
@@ -232,6 +236,36 @@
       } catch (e) { /* storage unavailable */ }
     });
     refreshStyleMode();
+    /* Build mode: from-scratch HTML is the default; the template
+       renderer is an explicit backup choice. Persisted. */
+    var buildMode = "scratch";
+    try {
+      buildMode = PS.normalizeBuildMode
+        ? PS.normalizeBuildMode(localStorage.getItem("presentation-studio-build-mode"))
+        : "scratch";
+    } catch (e) { /* storage unavailable */ }
+    function refreshBuildMode() {
+      var scratch = buildMode === "scratch";
+      if ($("buildScratchBtn")) $("buildScratchBtn").classList.toggle("on", scratch);
+      if ($("buildTemplateBtn")) $("buildTemplateBtn").classList.toggle("on", !scratch);
+      var mode = (PS.BUILD_MODES || []).filter(function (m) {
+        return m.value === buildMode;
+      })[0];
+      if ($("buildModeHelp")) $("buildModeHelp").textContent = mode ? mode.description : "";
+    }
+    function setBuildMode(mode) {
+      buildMode = PS.normalizeBuildMode ? PS.normalizeBuildMode(mode) : mode;
+      try { localStorage.setItem("presentation-studio-build-mode", buildMode); }
+      catch (e) { /* storage unavailable */ }
+      refreshBuildMode();
+    }
+    if ($("buildScratchBtn")) $("buildScratchBtn").addEventListener("click", function () {
+      setBuildMode("scratch");
+    });
+    if ($("buildTemplateBtn")) $("buildTemplateBtn").addEventListener("click", function () {
+      setBuildMode("template");
+    });
+    refreshBuildMode();
     $("aiProvider").addEventListener("change", refreshAiKeyHelp);
     $("aiModelSelect").addEventListener("change", function () {
       refreshAiModelHelp();
@@ -279,9 +313,12 @@
         if (!status) return;
         status.textContent = !health
           ? "השרת המקומי לא פועל. הריצו companion/start-companion.bat והשאירו את החלון פתוח."
-          : (PS.companionNeedsUpdate && PS.companionNeedsUpdate(health))
-            ? PS.COMPANION_UPDATE_HINT
-            : health.codex.message;
+          : (PS.companionScratchReady && !PS.companionScratchReady(health) &&
+             health.codex && (health.codex.planningReady || health.codex.ready))
+            ? PS.COMPANION_SCRATCH_UPDATE_HINT
+            : (PS.companionNeedsUpdate && PS.companionNeedsUpdate(health))
+              ? PS.COMPANION_UPDATE_HINT
+              : health.codex.message;
       });
     });
     try {
@@ -369,6 +406,7 @@
       }
       btn.textContent = "⏳ בונה " + chosenCount + " שקופיות…";
       PS.aiBuildDeck({
+        buildMode: buildMode,
         planner: planner,
         provider: provider,
         apiKey: key,
@@ -415,7 +453,7 @@
             completeBtn.classList.remove("hidden");
           } else completeBtn.classList.add("hidden");
         }
-        if (deck.planner) report.push("מתכנן: " + deck.planner + ".");
+        if (deck.planner) report.push((deck.kind === "html" ? "בונה מאפס: " : "מתכנן: ") + deck.planner + ".");
         if (deck.styleBrief)
           report.push("סגנון יד חופשית: " + deck.styleBrief.name);
         if (deck.visualSummary || deck.visualWarning)

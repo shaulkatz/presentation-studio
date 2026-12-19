@@ -26,6 +26,17 @@ if (args[0] === "exec") {
       console.error("rate limit: usage limit reached");
       process.exit(1);
     }
+    if (prompt.includes("BUILD_TEST")) {
+      const slides = [0,1,2,3].map((i) =>
+        '<section class="slide" data-slide><h1>שקופית ' + (i + 1) + '</h1>' +
+        '<aside class="notes">הערות</aside></section>').join("");
+      const html = '<!DOCTYPE html><html lang="he" dir="rtl"><head><title>מאפס</title></head><body>' +
+        slides + '<script>window.__PS_GOTO__=function(){};<\/script></body></html>';
+      const oi = args.indexOf("-o");
+      if (oi >= 0) fs.writeFileSync(args[oi + 1], html);
+      console.log(html);
+      return;
+    }
     if (prompt.includes("PLAN_TEST") || prompt.includes("air conditioner")) {
       const plan = {
         title: "מזגן", subtitle: "איך הוא עובד",
@@ -108,11 +119,12 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 2);
+    assert.strictEqual(health.version, 3);
     assert.strictEqual(health.capabilities.plan, true);
+    assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.illustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
-    console.log("✓ companion health v2 with planning capability");
+    console.log("✓ companion health v3 with plan + buildHtml capabilities");
 
     const blocked = await fetch(`http://127.0.0.1:${port}/health`, {
       headers: { Origin: "https://evil.example" }
@@ -187,6 +199,30 @@ async function waitForHealth() {
     assert.strictEqual(quota.status, 429);
     assert.strictEqual((await quota.json()).code, "CODEX_QUOTA");
     console.log("✓ companion /plan surfaces quota as 429 for API fallback");
+
+    const built = await fetch(`http://127.0.0.1:${port}/build-html`, {
+      method: "POST",
+      headers: {
+        Origin: "https://shaulkatz.github.io",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ prompt: "BUILD_TEST בנה מצגת מאפס בדיוק 4 שקופיות" })
+    });
+    assert.strictEqual(built.status, 200);
+    const builtPayload = await built.json();
+    assert.strictEqual(builtPayload.provider, "codex");
+    assert.ok(builtPayload.html.startsWith("<!DOCTYPE html>"), "standalone html");
+    assert.strictEqual((builtPayload.html.match(/section class="slide"/g) || []).length, 4);
+    console.log("✓ companion /build-html returns standalone HTML from fake Codex");
+
+    const builtQuota = await fetch(`http://127.0.0.1:${port}/build-html`, {
+      method: "POST",
+      headers: { Origin: "null", "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: "QUOTA_TEST" })
+    });
+    assert.strictEqual(builtQuota.status, 429);
+    assert.strictEqual((await builtQuota.json()).code, "CODEX_QUOTA");
+    console.log("✓ companion /build-html surfaces quota as 429 for API fallback");
 
     console.log("All companion mock tests passed.");
   } finally {

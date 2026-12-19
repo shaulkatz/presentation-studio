@@ -26,7 +26,7 @@ context.globalThis = context;
 vm.createContext(context);
 for (const file of ["js/themes.js", "js/model.js", "js/generator.js",
                     "js/style-guide.js", "js/visual-story.js", "js/free-style.js",
-                    "js/self-review.js", "js/free-illustrations.js",
+                    "js/self-review.js", "js/free-illustrations.js", "js/scratch.js",
                     "js/media.js", "js/ai.js", "js/sample.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context,
     { filename: file });
@@ -128,6 +128,7 @@ function geminiSlides(options) {
       throw new Error("unexpected fetch " + u);
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       planner: "codex", provider: "gemini", apiKey: "",
       request: "איך מזגן עובד", slideCount: 8, themeKey: "cinematic",
       styleMode: "free", visualMode: "free", retryDelays: [1, 1, 1],
@@ -163,6 +164,7 @@ function geminiSlides(options) {
       throw new Error("unexpected fetch " + u);
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       planner: "codex", provider: "gemini", apiKey: "test-key",
       request: "איך מזגן עובד", slideCount: 8, model: "gemini-3.8-flash",
       themeKey: "cinematic", styleMode: "free", visualMode: "none",
@@ -185,6 +187,7 @@ function geminiSlides(options) {
       throw new Error("unexpected fetch " + u);
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       planner: "codex", provider: "gemini", apiKey: "test-key",
       request: "איך מזגן עובד", slideCount: 8, model: "gemini-3.8-flash",
       themeKey: "cinematic", styleMode: "free", visualMode: "none",
@@ -202,6 +205,7 @@ function geminiSlides(options) {
     context.fetch = async () => { throw new TypeError("fetch failed"); };
     await assert.rejects(
       PS.aiBuildDeck({
+        buildMode: "template",
         planner: "codex", provider: "gemini", apiKey: "",
         request: "איך מזגן עובד", slideCount: 8, visualMode: "none",
         retryDelays: [1, 1, 1], onStatus: () => {}

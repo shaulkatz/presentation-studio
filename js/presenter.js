@@ -2,15 +2,35 @@
 (function () {
   var idx = 0, step = 0, active = false;
   var slideNode = null;
+  var htmlFrame = null;
+  function isHtml() {
+    return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
+  }
   var $ = function (id) { return document.getElementById(id); };
 
   function stepCount() {
+    if (isHtml()) return 1;
     return PS.slideStepCount ? PS.slideStepCount(PS.state.deck.slides[idx]) : 1;
   }
   function show() {
     var deck = PS.state.deck;
     var stage = $("presenterStage");
     stage.innerHTML = "";
+    if (isHtml()) {
+      htmlFrame = document.createElement("iframe");
+      htmlFrame.className = "scratch-frame presenter-frame";
+      htmlFrame.setAttribute("sandbox", "allow-scripts");
+      htmlFrame.setAttribute("title", deck.title || "מצגת מאפס");
+      htmlFrame.srcdoc = PS.scratchDisplayHtml(deck, idx);
+      stage.appendChild(htmlFrame);
+      showCounterOnly();
+      $("presenterProgressFill").style.width =
+        ((idx + 1) / deck.slides.length * 100) + "%";
+      var notes = deck.slides[idx] ? deck.slides[idx].notes || "" : "";
+      $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
+      return;
+    }
+    htmlFrame = null;
     step = Math.max(0, Math.min(stepCount() - 1, step));
     var node = PS.renderSlide(deck.slides[idx], deck, {
       animate: true, index: idx, total: deck.slides.length,
@@ -43,6 +63,22 @@
      final, fully built state. */
   function go(delta) {
     var n = PS.state.deck.slides.length;
+    if (isHtml()) {
+      /* staged reveal lives inside the deck itself; the presenter
+         asks it to move and syncs from its ps-slide messages */
+      var target = Math.max(0, Math.min(n - 1, idx + delta));
+      if (htmlFrame && htmlFrame.contentWindow)
+        htmlFrame.contentWindow.postMessage(
+          { type: "ps-goto", index: target }, "*");
+      idx = target;
+      showCounterOnly();
+      $("presenterProgressFill").style.width =
+        ((idx + 1) / n * 100) + "%";
+      var notes = PS.state.deck.slides[idx]
+        ? PS.state.deck.slides[idx].notes || "" : "";
+      $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
+      return;
+    }
     if (delta > 0) {
       if (step < stepCount() - 1) {
         step++;
@@ -94,6 +130,20 @@
   };
 
   PS.initPresenter = function () {
+    window.addEventListener("message", function (e) {
+      if (!active || !htmlFrame || e.source !== htmlFrame.contentWindow) return;
+      var d = e.data || {};
+      if (d.type === "ps-slide" && typeof d.index === "number") {
+        idx = Math.max(0, Math.min(PS.state.deck.slides.length - 1, d.index));
+        showCounterOnly();
+        $("presenterProgressFill").style.width =
+          ((idx + 1) / PS.state.deck.slides.length * 100) + "%";
+        var notes = PS.state.deck.slides[idx]
+          ? PS.state.deck.slides[idx].notes || "" : "";
+        $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
+      } else if (d.type === "ps-escape") PS.stopPresenter();
+      else if (d.type === "ps-notes") $("presenterNotes").classList.toggle("hidden");
+    });
     $("presenter").addEventListener("click", function (e) {
       if (e.target.id === "presenterNotes") return;
       go(e.clientX < window.innerWidth * 0.22 ? -1 : 1);

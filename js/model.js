@@ -109,6 +109,10 @@
   };
   PS.isValidDeck = function (deck) {
     if (!deck || !Array.isArray(deck.slides) || !deck.slides.length) return false;
+    /* From-scratch decks carry the whole standalone HTML; slides are
+       placeholders with headings/notes for thumbs and presenter. */
+    if (deck.kind === "html")
+      return typeof deck.html === "string" && deck.html.length > 200;
     var hasContent = false;
     for (var i = 0; i < deck.slides.length; i++) {
       var slide = deck.slides[i];
@@ -135,6 +139,7 @@
         if (!deck.title) deck.title = "מצגת חדשה";
         deck.slides.forEach(function (slide) {
           if (typeof slide.notes !== "string") slide.notes = "";
+          if (!Array.isArray(slide.elements)) slide.elements = [];
           slide.elements = slide.elements.filter(function (el) {
             return el && typeof el.x === "number" && typeof el.y === "number";
           });

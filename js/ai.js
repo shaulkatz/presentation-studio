@@ -286,7 +286,7 @@
     });
   }
 
-  function callGeminiOnce(key, model, prompt, timeoutMs) {
+  function callGeminiOnce(key, model, prompt, timeoutMs, rawText) {
     return fetchWithTimeout("https://generativelanguage.googleapis.com/v1beta/models/" +
         encodeURIComponent(model) + ":generateContent", {
       method: "POST",
@@ -294,7 +294,8 @@
       body: JSON.stringify({
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: Object.assign(
-          { responseMimeType: "application/json", temperature: 0.7 },
+          rawText ? { temperature: 0.85, maxOutputTokens: 65536 }
+            : { responseMimeType: "application/json", temperature: 0.7 },
           /* Gemini 3/4 default to medium/high thinking, which made a
              20-slide build hang; a deck outline needs only low. */
           /gemini-([3-9]|\d{2,})/.test(model)
@@ -308,20 +309,19 @@
         data.candidates[0].content && data.candidates[0].content.parts;
       var text = parts && parts.map(function (p) { return p.text || ""; }).join("");
       if (!text) throw new Error("המודל החזיר תשובה ריקה. נסו לנסח את הבקשה אחרת.");
-      return extractJson(text);
+      return rawText ? text : extractJson(text);
     });
   }
 
-  function callOpenAIOnce(key, model, prompt, timeoutMs) {
+  function callOpenAIOnce(key, model, prompt, timeoutMs, rawText) {
     return fetchWithTimeout("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { "Content-Type": "application/json", "Authorization": "Bearer " + key },
-      body: JSON.stringify({
+      body: JSON.stringify(Object.assign({
         model: model,
         messages: [{ role: "user", content: prompt }],
-        response_format: { type: "json_object" },
-        temperature: 0.7
-      })
+        temperature: rawText ? 0.85 : 0.7
+      }, rawText ? {} : { response_format: { type: "json_object" } }))
     }, timeoutMs).then(function (res) {
       if (!res.ok) throw apiError(res.status, "OpenAI");
       return res.json();
@@ -329,9 +329,43 @@
       var text = data && data.choices && data.choices[0] &&
         data.choices[0].message && data.choices[0].message.content;
       if (!text) throw new Error("המודל החזיר תשובה ריקה. נסו לנסח את הבקשה אחרת.");
-      return extractJson(text);
+      return rawText ? text : extractJson(text);
     });
   }
+
+  /* Raw-text model call for from-scratch HTML building, with the
+     same overload recovery chain as outline planning. */
+  PS.callAiText = function (provider, key, model, prompt, onStatus, opts) {
+    opts = opts || {};
+    var callOpts = { retryDelays: opts.retryDelays,
+      timeoutMs: opts.timeoutMs || 300000 };
+    if (provider === "openai") {
+      return callModelWithRecovery(function (t, timeoutMs) {
+        return callOpenAIOnce(key, model, t, timeoutMs, true);
+      }, prompt, null, onStatus, callOpts);
+    }
+    /* reuse the Gemini chain by temporarily wrapping the raw call:
+       callGemini expects JSON, so run its recovery logic through
+       callModelWithRecovery per model instead */
+    function run(m) {
+      return callModelWithRecovery(function (t, timeoutMs) {
+        return callGeminiOnce(key, m, t, timeoutMs, true);
+      }, prompt, null, onStatus, callOpts);
+    }
+    function overloaded(err) {
+      return err && (err.status === 503 || err.status === 429 || err.isTimeout);
+    }
+    if (model === "gemini-4-hydrogen" || model === "gemini-3.8-flash") {
+      return run(model).catch(function (err) {
+        if (!overloaded(err)) throw err;
+        var next = model === "gemini-4-hydrogen" ? "gemini-3.8-flash" : "gemini-3.6-flash";
+        if (typeof onStatus === "function")
+          onStatus("המודל " + model + " עמוס כרגע, עוברים למודל גיבוי " + next + "…");
+        return run(next);
+      });
+    }
+    return run(model);
+  };
 
   /* One model, with recovery: transient overload (429/500/503) gets
      growing-wait retries; a timeout is NOT retried with the same
@@ -1132,6 +1166,22 @@
           onStatus("Codex לא זמין להמשך התכנון, עוברים למודל ה־API…");
           return callModel(prompt, compactPrompt);
         });
+    }
+    /* From-scratch is the default build mode: the model writes the
+       whole deck as standalone HTML, no studio templates. The
+       template renderer below runs only on explicit choice. */
+    var buildMode = PS.normalizeBuildMode
+      ? PS.normalizeBuildMode(opts.buildMode) : (opts.buildMode || "scratch");
+    if (buildMode === "scratch" && PS.buildScratchDeck) {
+      return PS.buildScratchDeck(Object.assign({}, opts, {
+        provider: provider, apiKey: key, model: model, planner: planner,
+        request: request, slideCount: slideCount,
+        visualMode: ["free-ai", "ai", "free", "none"].indexOf(opts.visualMode) >= 0
+          ? opts.visualMode : "free-ai",
+        styleMode: PS.normalizeStyleMode
+          ? PS.normalizeStyleMode(opts.styleMode) : (opts.styleMode || "free"),
+        onStatus: onStatus, withHeartbeat: withHeartbeat
+      }));
     }
     var visualMode = ["free-ai", "ai", "free", "none"].indexOf(opts.visualMode) >= 0
       ? opts.visualMode : "free-ai";

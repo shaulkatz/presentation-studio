@@ -140,6 +140,17 @@
     "הורידו את תיקיית companion החדשה מהריפו, סגרו את החלון הישן, " +
     "הריצו companion/start-companion.bat מהתיקייה החדשה והשאירו אותו פתוח. " +
     "בינתיים התכנון עובר למודל ה־API.";
+  /* From-scratch HTML building is companion v3. A v2 companion can
+     plan and illustrate, but cannot build a whole deck as HTML. */
+  PS.companionScratchReady = function (health) {
+    return !!(health && health.capabilities && health.capabilities.buildHtml &&
+      health.codex && (health.codex.planningReady || health.codex.ready));
+  };
+  PS.COMPANION_SCRATCH_UPDATE_HINT =
+    "השרת המקומי שפועל אצלכם הוא גרסה ישנה בלי בנייה מאפס ב־Codex. " +
+    "הורידו את תיקיית companion החדשה מהריפו, סגרו את החלון הישן, " +
+    "הריצו companion/start-companion.bat מהתיקייה החדשה והשאירו אותו פתוח. " +
+    "בינתיים הבנייה מאפס עוברת למודל ה־API.";
 
   /* Ask local Codex to plan the whole deck. Resolves with the
      structured outline object; rejects with a Hebrew providerError
@@ -169,6 +180,43 @@
               res.status);
           }
           return data.data;
+        });
+      })
+      .catch(function (err) {
+        if (err instanceof TypeError)
+          throw providerError(
+            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "COMPANION_UNAVAILABLE");
+        throw err;
+      });
+  };
+
+  /* Ask local Codex to build the whole deck from scratch as one
+     standalone HTML document. Resolves with the HTML text. */
+  PS.buildHtmlWithCodex = function (prompt, opts) {
+    opts = opts || {};
+    var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
+    var body = typeof prompt === "string" ? { prompt: prompt } : (prompt || {});
+    return fetchWithTimeout(base + "/build-html", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body)
+    }, opts.timeoutMs || 660000,
+      "בניית המצגת מאפס ב־Codex לקחה יותר מדי זמן ועצרה.")
+      .then(function (res) {
+        return res.json().catch(function () { return null; }).then(function (data) {
+          if (!res.ok || !data || !data.ok || typeof data.html !== "string" ||
+              data.html.length < 200) {
+            throw providerError(
+              (data && data.error) ||
+                (res.status === 404
+                  ? PS.COMPANION_SCRATCH_UPDATE_HINT
+                  : "Codex המקומי לא הצליח לבנות את המצגת מאפס (שגיאה " + res.status + ")."),
+              (data && data.code) ||
+                (res.status === 404 ? "COMPANION_OLD" : "CODEX_BUILD_FAILED"),
+              res.status);
+          }
+          return data.html;
         });
       })
       .catch(function (err) {

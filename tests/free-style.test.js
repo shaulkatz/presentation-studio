@@ -23,7 +23,7 @@ vm.createContext(context);
 for (const file of ["js/themes.js", "js/model.js", "js/generator.js",
                     "js/style-guide.js", "js/visual-story.js",
                     "js/free-style.js", "js/self-review.js",
-                    "js/free-illustrations.js", "js/media.js", "js/ai.js",
+                    "js/free-illustrations.js", "js/scratch.js", "js/media.js", "js/ai.js",
                     "js/sample.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context,
     { filename: file });
@@ -287,6 +287,7 @@ function engineItem() {
   };
   const statuses = [];
   const built = await PS.aiBuildDeck({
+    buildMode: "template",
     provider: "gemini", apiKey: "test-key", request: "איך מנוע בעירה עובד",
     audience: "סטודנטים להנדסה", slideCount: 6, model: "gemini-3.8-flash",
     themeKey: "cinematic", styleMode: "free", visualMode: "none",
@@ -300,6 +301,7 @@ function engineItem() {
   assert(calls.some((p) => p.includes("סטודנטים להנדסה")), "audience in prompt");
   const callsBefore = calls.length;
   const builtNoReview = await PS.aiBuildDeck({
+    buildMode: "template",
     provider: "gemini", apiKey: "test-key", request: "איך מנוע בעירה עובד",
     slideCount: 6, model: "gemini-3.8-flash", themeKey: "cinematic",
     styleMode: "free", visualMode: "none", selfReview: false,

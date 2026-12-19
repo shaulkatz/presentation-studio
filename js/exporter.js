@@ -25,6 +25,7 @@
       try {
         var deck = JSON.parse(reader.result);
         if (!deck || !Array.isArray(deck.slides) || !deck.slides.length) throw new Error("bad deck");
+        if (deck.kind === "html" && typeof deck.html !== "string") throw new Error("bad deck");
         PS.pushHistory();
         PS.state.deck = deck;
         PS.state.slideIndex = 0;
@@ -39,6 +40,10 @@
   };
 
   PS.printDeck = function () {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      PS.toast("מצגת מאפס מדפיסים מהקובץ העצמאי: ייצאו HTML ופתחו אותו בדפדפן להדפסה");
+      return;
+    }
     var area = document.getElementById("printArea");
     area.innerHTML = "";
     PS.state.deck.slides.forEach(function (slide, i) {
@@ -58,6 +63,14 @@
 
   /* Standalone single-file HTML: deck JSON + embedded renderer. */
   PS.exportStandalone = function () {
+    /* From-scratch decks already are one standalone HTML document:
+       export it exactly as the model built it. */
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      download(safeName(PS.state.deck.title) + ".html",
+        PS.finalizeScratchHtml(PS.state.deck.html), "text/html;charset=utf-8");
+      PS.toast("מצגת HTML עצמאית הורדה");
+      return;
+    }
     var deck = PS.clone(PS.state.deck);
     var theme = PS.THEMES[deck.theme];
     if (theme && theme.freeStyle && PS.freeThemeCssVars)

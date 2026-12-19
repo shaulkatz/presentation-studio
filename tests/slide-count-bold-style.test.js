@@ -26,7 +26,7 @@ vm.createContext(context);
 for (const file of ["js/themes.js", "js/model.js", "js/generator.js",
                     "js/style-guide.js", "js/visual-story.js", "js/free-style.js",
                     "js/self-review.js",
-                    "js/free-illustrations.js", "js/media.js", "js/ai.js",
+                    "js/free-illustrations.js", "js/scratch.js", "js/media.js", "js/ai.js",
                     "js/sample.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context,
     { filename: file });
@@ -107,6 +107,7 @@ function isReview(prompt) { return prompt.startsWith("אתה עורך ביקור
     };
     const statuses = [];
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       provider: "gemini", apiKey: "test-key", request: "מצגת על איך מזגן עובד",
       slideCount: 8, model: "gemini-3.8-flash", visualMode: "none",
       retryDelays: [1, 1, 1], onStatus: (t) => statuses.push(t)
@@ -135,6 +136,7 @@ function isReview(prompt) { return prompt.startsWith("אתה עורך ביקור
       return geminiOk(payload([]));
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       provider: "gemini", apiKey: "test-key", request: "מצגת על איך מזגן עובד",
       slideCount: 8, model: "gemini-3.8-flash", visualMode: "none",
       retryDelays: [1, 1, 1], onStatus: () => {}
@@ -163,6 +165,7 @@ function isReview(prompt) { return prompt.startsWith("אתה עורך ביקור
       return geminiOk(payload(makeSlides(m ? parseInt(m[1], 10) : 1, "מזגן")));
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       provider: "gemini", apiKey: "test-key", request: "מצגת ארוכה על מזגן",
       slideCount: 14, model: "gemini-3.8-flash", visualMode: "none",
       retryDelays: [1, 1, 1], onStatus: () => {}
@@ -189,6 +192,7 @@ function isReview(prompt) { return prompt.startsWith("אתה עורך ביקור
       return geminiOk(payload(makeSlides(9, "מזגן")));
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       provider: "gemini", apiKey: "test-key", request: "מצגת על מזגן",
       slideCount: 8, model: "gemini-3.8-flash", visualMode: "none",
       retryDelays: [1, 1, 1], onStatus: () => {}

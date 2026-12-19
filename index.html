@@ -161,6 +161,13 @@
     <label class="field">מספר שקופיות
       <input id="aiSlideCount" type="number" min="4" max="40" value="12">
     </label>
+    <div class="field">מצב בנייה
+      <div class="mode-toggle" role="tablist" aria-label="מצב בנייה">
+        <button type="button" id="buildScratchBtn" class="mode-btn on">מאפס</button>
+        <button type="button" id="buildTemplateBtn" class="mode-btn">תבניות המערכת</button>
+      </div>
+    </div>
+    <p class="modal-hint" id="buildModeHelp"></p>
     <div class="field">סגנון המצגת
       <div class="mode-toggle" role="tablist" aria-label="סגנון המצגת">
         <button type="button" id="styleFreeBtn" class="mode-btn on">יד חופשית</button>
@@ -190,7 +197,7 @@
       </p>
       <p class="modal-hint">
         <b>הפעלת Codex מקומי:</b> הורידו את תיקיית companion החדשה מהריפו
-        (גרסה ישנה יודעת רק איורים, החדשה גם מתכננת את כל המצגת), סגרו חלון
+        (גרסה ישנה יודעת רק איורים ותכנון, החדשה גם בונה מצגת מאפס כ־HTML), סגרו חלון
         שרת ישן אם פתוח, הריצו
         <span dir="ltr">companion/start-companion.bat</span> ב־Windows והשאירו את החלון פתוח.
         צריך Node.js 18 ומעלה ו־Codex CLI מחובר למנוי (פעם אחת: <span dir="ltr">codex login</span>).
@@ -246,8 +253,9 @@
       </select>
     </label>
     <p class="modal-hint" id="aiPlannerHelp">
-      כשהשרת המקומי פועל, Codex מתכנן את כל המצגת: הקו הסיפורי, הסגנון החופשי,
-      הפריסה של כל שקף והתוכן. המערכת רק מתווכת ומרנדרת. אם Codex לא זמין,
+      במצב מאפס, כשהשרת המקומי פועל, Codex בונה את המצגת כולה כ־HTML אחד:
+      עיצוב, פריסה, אנימציות וחשיפה הדרגתית, בלי תבניות של המערכת.
+      המערכת רק מתווכת: בודקת, מציגה, שומרת ומייצאת. אם Codex לא זמין,
       נגמרו הטוקנים, או השרת המקומי הוא גרסה ישנה, התכנון עובר אוטומטית
       למודל ה־API שלמטה, ולכן כדאי להשאיר מפתח Gemini כגיבוי.
       לתכנון ב־Codex צריך את תיקיית companion החדשה: הורידו אותה מהריפו,
@@ -391,6 +399,7 @@
 <script src="js/free-style.js"></script>
 <script src="js/self-review.js"></script>
 <script src="js/free-illustrations.js"></script>
+<script src="js/scratch.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/media.js"></script>
 <script src="js/render.js"></script>

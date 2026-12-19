@@ -23,7 +23,7 @@ vm.createContext(context);
 for (const file of ["js/themes.js", "js/model.js", "js/generator.js",
                     "js/style-guide.js", "js/visual-story.js", "js/free-style.js",
                     "js/self-review.js",
-                    "js/free-illustrations.js", "js/media.js", "js/ai.js",
+                    "js/free-illustrations.js", "js/scratch.js", "js/media.js", "js/ai.js",
                     "js/sample.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context,
     { filename: file });
@@ -106,6 +106,7 @@ function promptOf(options) {
       return geminiOk(slidesPayload(promptOf(options), model));
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       provider: "gemini", apiKey: "test-key", request: "איך מנוע בעירה עובד",
       slideCount: 12, model: "gemini-4-hydrogen", themeKey: "vibrant",
       visualMode: "none", retryDelays: [1, 1, 1],
@@ -132,6 +133,7 @@ function promptOf(options) {
       return geminiOk(slidesPayload(promptOf(options), "flash"));
     };
     const deck = await PS.aiBuildDeck({
+      buildMode: "template",
       provider: "gemini", apiKey: "test-key", request: "בסיס החשמל",
       slideCount: 6, model: "gemini-3.8-flash", themeKey: "vibrant",
       visualMode: "none", retryDelays: [1, 1, 1],
@@ -151,6 +153,7 @@ function promptOf(options) {
     context.fetch = async (url, options) => hangUntilAbort(options);
     await assert.rejects(
       PS.aiBuildDeck({
+        buildMode: "template",
         provider: "gemini", apiKey: "test-key", request: "בסיס החשמל",
         slideCount: 6, model: "gemini-3.8-flash", themeKey: "vibrant",
         visualMode: "none", retryDelays: [1, 1, 1],

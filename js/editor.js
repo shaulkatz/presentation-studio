@@ -24,13 +24,21 @@
     PS.state.deck.slides.forEach(function (slide, i) {
       var thumb = document.createElement("div");
       thumb.className = "thumb" + (i === PS.state.slideIndex ? " active" : "");
-      thumb.draggable = true;
+      thumb.draggable = !(PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck));
       thumb.dataset.index = i;
 
       var frame = document.createElement("div");
       frame.className = "thumb-frame";
-      var node = PS.renderSlide(slide, PS.state.deck, {});
-      frame.appendChild(node);
+      var node;
+      if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+        node = document.createElement("div");
+        node.className = "thumb-html";
+        node.textContent = slide.heading || ("שקופית " + (i + 1));
+        frame.appendChild(node);
+      } else {
+        node = PS.renderSlide(slide, PS.state.deck, {});
+        frame.appendChild(node);
+      }
       thumb.appendChild(frame);
 
       var num = document.createElement("div");
@@ -39,7 +47,8 @@
       thumb.appendChild(num);
 
       var actions = document.createElement("div");
-      actions.className = "thumb-actions";
+      actions.className = "thumb-actions" +
+        ((PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) ? " hidden" : "");
       actions.innerHTML =
         '<button data-act="up" title="הזזה למעלה">↑</button>' +
         '<button data-act="down" title="הזזה למטה">↓</button>' +
@@ -74,6 +83,7 @@
 
       wrap.appendChild(thumb);
       requestAnimationFrame(function () {
+        if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) return;
         var w = frame.clientWidth || 168;
         node.style.transform = "scale(" + (w / PS.W) + ")";
       });
@@ -105,6 +115,10 @@
   }
 
   PS.addSlide = function () {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת שקפים מהתבנית");
+      return;
+    }
     PS.pushHistory();
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.newSlide("blank");
@@ -136,6 +150,22 @@
 
     var slide = PS.currentSlide();
     stage.innerHTML = "";
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      var frame = document.createElement("iframe");
+      frame.className = "scratch-frame";
+      frame.setAttribute("sandbox", "allow-scripts");
+      frame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
+      frame.srcdoc = PS.scratchDisplayHtml(PS.state.deck, PS.state.slideIndex);
+      frame.style.width = PS.W + "px";
+      frame.style.height = PS.H + "px";
+      frame.style.transform = "scale(" + stageScale + ")";
+      frame.style.transformOrigin = "top left";
+      stage.appendChild(frame);
+      stage.style.width = PS.W * stageScale + "px";
+      stage.style.height = PS.H * stageScale + "px";
+      $("selectionLayer").innerHTML = "";
+      return;
+    }
     var node = PS.renderSlide(slide, PS.state.deck, {
       animate: !!animate,
       index: PS.state.slideIndex,
@@ -350,6 +380,44 @@
 
   PS.renderProps = function () {
     var body = $("propsBody");
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      body.innerHTML = '<div class="props-empty">' +
+        "<b>מצגת מאפס</b><br>המצגת כולה HTML אחד שהמודל כתב, בלי תבניות של המערכת. " +
+        "לכן אין גרירת אובייקטים: עורכים את הקוד, או בונים מחדש עם בקשה מדויקת יותר.<br><br>" +
+        '<button type="button" id="scratchCodeBtn" class="btn btn-ghost">עריכת קוד HTML</button>' +
+        '<div id="scratchCodeWrap" class="hidden">' +
+        '<textarea id="scratchCode" dir="ltr" rows="18" spellcheck="false"></textarea>' +
+        '<button type="button" id="scratchCodeSave" class="btn btn-primary">שמור קוד</button>' +
+        "</div></div>";
+      var codeBtn = $("scratchCodeBtn"), codeWrap = $("scratchCodeWrap");
+      if (codeBtn) codeBtn.addEventListener("click", function () {
+        codeWrap.classList.toggle("hidden");
+        $("scratchCode").value = PS.state.deck.html;
+      });
+      var saveBtn = $("scratchCodeSave");
+      if (saveBtn) saveBtn.addEventListener("click", function () {
+        var raw = $("scratchCode").value;
+        var clean = PS.sanitizeScratchHtml
+          ? PS.sanitizeScratchHtml(PS.extractHtmlDocument(raw) || raw).html : raw;
+        if (!clean || PS.countScratchSlides(clean) < 1) {
+          PS.toast("הקוד לא מכיל שקופיות section.slide תקינות, לא נשמר");
+          return;
+        }
+        PS.pushHistory();
+        var deck = PS.scratchDeckFromHtml(PS.finalizeScratchHtml(clean), {
+          planner: PS.state.deck.planner,
+          slideCount: PS.countScratchSlides(clean),
+          themeKey: PS.state.deck.theme,
+          reviewSummary: PS.state.deck.reviewSummary,
+          visualSummary: PS.state.deck.visualSummary });
+        deck.id = PS.state.deck.id;
+        PS.state.deck = deck;
+        PS.state.slideIndex = Math.min(PS.state.slideIndex, deck.slides.length - 1);
+        PS.renderAll(); PS.autosave();
+        PS.toast("הקוד נשמר: " + deck.slides.length + " שקופיות");
+      });
+      return;
+    }
     var el = PS.selectedElement();
     if (!el) {
       body.innerHTML = '<div class="props-empty">בחרו אובייקט על השקף כדי לערוך אותו — טקסט, צורה או תמונה.<br><br>' +
@@ -667,6 +735,10 @@
 
   /* ---------- add elements ---------- */
   PS.addElement = function (kind) {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
+      return null;
+    }
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.currentSlide();
     var maxZ = Math.max.apply(null, s.elements.map(function (e) { return e.z; }).concat([0])) + 1;
@@ -692,6 +764,10 @@
   };
 
   PS.addImage = function (src, credit) {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
+      return null;
+    }
     var s = PS.currentSlide();
     var maxZ = Math.max.apply(null, s.elements.map(function (e) { return e.z; }).concat([0])) + 1;
     PS.pushHistory();
@@ -704,6 +780,10 @@
   };
 
   PS.addIcon = function (name) {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
+      return null;
+    }
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.currentSlide();
     var maxZ = Math.max.apply(null, s.elements.map(function (e) { return e.z; }).concat([0])) + 1;
@@ -718,6 +798,10 @@
   };
 
   PS.addChart = function (chartType) {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
+      return null;
+    }
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.currentSlide();
     var maxZ = Math.max.apply(null, s.elements.map(function (e) { return e.z; }).concat([0])) + 1;
