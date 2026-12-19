@@ -6,6 +6,29 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const root = path.join(__dirname, "..");
+
+/* update-companion.bat: ASCII + CRLF only, and the PowerShell body is
+   extracted by marker line into a temp .ps1. The old inline
+   -split '###POWERSHELL###' header died in Windows PowerShell with
+   "Unexpected token", so it must not come back. */
+{
+  const bat = fs.readFileSync(
+    path.join(root, "companion", "update-companion.bat"));
+  assert.ok(bat.every((b) => b < 128), "updater is ASCII only");
+  const text = bat.toString("ascii");
+  assert.ok(!/(^|[^\r])\n/.test(text), "updater uses CRLF line endings");
+  assert.ok(!text.includes("-split"), "updater header does not use -split");
+  assert.ok(!text.includes("POWERSHELL###"), "no split marker token");
+  const lines = text.split("\r\n");
+  const marker = lines.indexOf("rem POWERSHELL-START");
+  assert.ok(marker > 0, "updater has a PowerShell marker line");
+  assert.strictEqual(lines[marker + 1], "$ErrorActionPreference = 'Stop'",
+    "PowerShell body starts right after the marker");
+  assert.ok(lines.slice(0, marker).some((l) =>
+    l.includes("-File \"%PS_TMP%\"")), "updater runs the extracted .ps1");
+  console.log("✓ update-companion.bat header extracts PowerShell by marker");
+}
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-companion-test-"));
 const fakeCodex = path.join(tmp, "codex");
 const codexHome = path.join(tmp, "codex-home");

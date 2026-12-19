@@ -1,13 +1,25 @@
 @echo off
 title Presentation Studio Companion - Update
 cd /d "%~dp0"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "iex ((Get-Content -Raw '%~f0') -split '###POWERSHELL###')[-1])"
-exit /b
-###POWERSHELL###
+set "PS_SELF=%~f0"
+set "PS_MARK=rem POWERSHELL-START"
+set "PS_TMP=%TEMP%\ps-companion-update-%RANDOM%-%RANDOM%.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$lines = @(Get-Content -LiteralPath $env:PS_SELF); $i = [Array]::IndexOf($lines, $env:PS_MARK); if ($i -lt 0 -or $i -ge $lines.Count - 1) { exit 1 }; $lines[($i + 1)..($lines.Count - 1)] | Set-Content -LiteralPath $env:PS_TMP -Encoding ASCII"
+if not exist "%PS_TMP%" goto :prepare_failed
+powershell -NoProfile -ExecutionPolicy Bypass -File "%PS_TMP%"
+set "PS_RC=%ERRORLEVEL%"
+del "%PS_TMP%" >nul 2>nul
+exit /b %PS_RC%
+:prepare_failed
+echo Could not prepare the updater script.
+echo Put update-companion.bat inside the companion folder and run it again.
+pause
+exit /b 1
+rem POWERSHELL-START
 $ErrorActionPreference = 'Stop'
-# The .bat header cd's into its own folder before running this,
-# so the current folder is the companion folder.
-$companionDir = (Get-Location).Path
+# The .bat header passes its own path in PS_SELF before running this,
+# so the companion folder is the folder this updater lives in.
+$companionDir = Split-Path -Parent $env:PS_SELF
 if (-not (Test-Path (Join-Path $companionDir 'server.js'))) {
   Write-Host 'server.js was not found next to this updater.'
   Write-Host 'Put update-companion.bat inside the companion folder and run it again.'
