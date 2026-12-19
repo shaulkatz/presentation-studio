@@ -1161,7 +1161,7 @@
     "swept.push(el);showEl(el);",
     "ancestorsIn(el,slide).forEach(function(a){if(hiddenReason(a))showEl(a);});}});}",
     "function unsweep(){swept.forEach(function(el){hideEl(el);});swept=[];}",
-    "var cur=0,revealed=0,navGen=0,lastNavAt=0;",
+    "var cur=0,revealed=0,navGen=0,lastNavAt=0,startLocked=false;",
     "function userNav(){navGen++;lastNavAt=Date.now();}",
     "function total(){return slides[cur]?groups(slides[cur]).length:0;}",
     "function initial(){return slides[cur]?(groups(slides[cur]).initial||0):0;}",
@@ -1334,6 +1334,7 @@
     "if(PRES&&(e.key==='Home'||e.key==='End')){e.preventDefault();",
     "e.stopPropagation();gotoSlide(e.key==='Home'?0:slides.length-1,",
     "e.key==='End'?'end':null);return;}",
+    "if(!PRES&&(fwd||back))startLocked=false;",
     "if(!PRES&&typeof window.__PS_GOTO__!=='function'){",
     "if(fwd)gotoSlide(visibleIndex()+1);",
     "if(back)gotoSlide(visibleIndex()-1);}},true);",
@@ -1380,6 +1381,7 @@
     "restoreDeckSlide(beforeClick);},true);",
     "cur=(typeof window.__PS_START__==='number')",
     "?Math.max(0,Math.min(slides.length-1,window.__PS_START__)):visibleIndex();",
+    "startLocked=typeof window.__PS_START__==='number';",
     "if(PRES){",
     "/* Deterministic snapshot: freeze every slide's step groups",
     "   and original styles NOW, synchronously at load, before",
@@ -1410,10 +1412,20 @@
     "if(++guardSeen>=2){guardArmed=false;guardWrong=-1;guardSeen=0;",
     "restoreDeckSlide(cur);}},400);",
     "}else{",
+    "/* Editor reload (undo/redo, AI edit) must land on the exact",
+    "   slide the editor was on. The deck's own script/timers can",
+    "   jump elsewhere after load, so the start slide is enforced",
+    "   for the first two seconds unless the user navigates by",
+    "   keyboard; a parent ps-goto updates cur and is enforced",
+    "   the same way. */",
+    "var startLockUntil=Date.now()+2000;",
     "setInterval(function(){var i=visibleIndex();",
+    "if(startLocked&&Date.now()<startLockUntil){if(i!==cur)gotoSlide(cur);return;}",
+    "startLocked=false;",
     "if(i!==cur){cur=i;revealed=0;lastState='';announce();}},400);",
-    "if(typeof window.__PS_START__==='number'&&window.__PS_START__>0)",
-    "setTimeout(function(){gotoSlide(window.__PS_START__);},30);",
+    "if(typeof window.__PS_START__==='number')",
+    "[30,150,700,1500].forEach(function(ms){setTimeout(function(){",
+    "if(startLocked)gotoSlide(cur);},ms);});",
     "announce();}",
     "})();"
   ];
@@ -1590,8 +1602,9 @@
      the magnet), and the selected element nudges with arrow keys
      (5px, Shift+arrow 50px; holding an arrow glides immediately
      on rAF, transform-only, and saves once on
-     release). Undo/redo patches the live DOM in place instead
-     of reloading the iframe, so the element simply moves back. */
+     release). Undo/redo reloads the stage iframe from the
+     restored HTML on the same slide; an earlier in-place DOM
+     patch proved unreliable on real decks and was removed. */
   var DRAG_STYLE = "<style data-ps-drag-style>" +
     ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important;touch-action:none!important}" +
     ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
@@ -2013,118 +2026,9 @@
     "return true;}" +
     "function endNudgeHold(key){if(key)delete nudgeHeld[key];else nudgeHeld={};" +
     "if(!Object.keys(nudgeHeld).length)flushNudge();}" +
-    "/* Undo/redo in place: patch the live DOM toward the restored" +
-    "   HTML instead of reloading the iframe (which re-rendered" +
-    "   the whole slide with a flicker). Three trees are compared:" +
-    "   live DOM, previous saved HTML, restored saved HTML. Runtime" +
-    "   state the deck/bridge added (active slide, revealed steps," +
-    "   selection outline) is preserved; only what actually" +
-    "   changed between the two saved versions is applied, so an" +
-    "   undone drag simply moves the element back. Structural" +
-    "   changes replace only that subtree; script changes or a" +
-    "   slide-count change report failure and the parent reloads. */" +
-    "function isBridgeNode(n){if(!n||n.nodeType!==1)return false;" +
-    "if(n.hasAttribute&&(n.hasAttribute('data-ps-drag-bridge')||" +
-    "n.hasAttribute('data-ps-edit-bridge')||n.hasAttribute('data-ps-drag-style')||" +
-    "n.hasAttribute('data-ps-edit-style')))return true;" +
-    "return !!(n.classList&&(n.classList.contains('ps-drag-handle')||" +
-    "n.classList.contains('ps-drag-guide')||" +
-    "n.classList.contains('ps-drag-center-marker')));}" +
-    "function visChildren(n){return [].slice.call(n.childNodes||[])" +
-    ".filter(function(c){return !isBridgeNode(c);});}" +
-    "function attrMap(n){var m={};[].slice.call(n.attributes||[])" +
-    ".forEach(function(a){m[a.name]=a.value;});" +
-    "if(n.className&&!('class' in m))m.class=n.className;" +
-    "return m;}" +
-    "function styleProps(css){var m={};" +
-    "String(css||'').split(';').forEach(function(part){" +
-    "var i=part.indexOf(':');if(i<1)return;" +
-    "m[part.slice(0,i).trim().toLowerCase()]=part.slice(i+1).trim();});return m;}" +
-    "function liveStyleCss(el){if(el.style&&el.style.cssText)return el.style.cssText;" +
-    "var parts=[];if(el.style&&el.style.transform)" +
-    "parts.push('transform:'+el.style.transform);" +
-    "if(el.style&&el.style.width)parts.push('width:'+el.style.width);" +
-    "if(el.style&&el.style.height)parts.push('height:'+el.style.height);" +
-    "if(el.style&&el.style.animation)parts.push('animation:'+el.style.animation);" +
-    "return parts.join(';');}" +
-    "function syncAttrsPatch(live,prev,next){" +
-    "var pa=attrMap(prev),na=attrMap(next),la=attrMap(live);" +
-    "var names={};[pa,na,la].forEach(function(m){" +
-    "for(var k in m)names[k]=true;});" +
-    "for(var name in names){if(name==='class'||name==='style')continue;" +
-    "if(name in na){if(live.getAttribute(name)!==na[name])" +
-    "live.setAttribute(name,na[name]);}" +
-    "else if(name in pa&&live.getAttribute(name)!=null)" +
-    "live.removeAttribute(name);}" +
-    "/* class: restored classes plus runtime-only extras" +
-    "   (visible/active/selection), minus classes the undo removed */" +
-    "var prevCls=(pa.class||'').split(/\\s+/).filter(Boolean);" +
-    "var nextCls=(na.class||'').split(/\\s+/).filter(Boolean);" +
-    "var liveCls=String(live.className||'').split(/\\s+/).filter(Boolean);" +
-    "var cls=nextCls.slice();" +
-    "liveCls.forEach(function(c){if(prevCls.indexOf(c)<0&&cls.indexOf(c)<0)cls.push(c);});" +
-    "var clsStr=cls.join(' ');" +
-    "if(live.className!==clsStr)live.className=clsStr;" +
-    "/* style: restored declarations plus runtime-only extras;" +
-    "   a transform/width the undo removed really disappears */" +
-    "var pp=styleProps(pa.style),np=styleProps(na.style)," +
-    "lp=styleProps(liveStyleCss(live)),out={};" +
-    "for(var p in np)out[p]=np[p];" +
-    "for(var q in lp)if(!(q in pp)&&!(q in out))out[q]=lp[q];" +
-    "var css=Object.keys(out).map(function(k){return k+':'+out[k];}).join(';');" +
-    "if(liveStyleCss(live)!==css){live.style.cssText=css;" +
-    "live.style.transform=out.transform||'';" +
-    "if(out.width)live.style.width=out.width;" +
-    "if(out.height)live.style.height=out.height;}}" +
-    "function serializePatch(n){if(n.nodeType===3)return '#'+n.nodeValue;" +
-    "if(n.nodeType!==1)return '';" +
-    "return n.tagName+'|'+(n.className||'')+'|'+liveStyleCss(n)+'|'+attrMap(n).src+'|'" +
-    "+visChildren(n).map(serializePatch).join(',');}" +
-    "function patchNode(live,prev,next){" +
-    "if(live.nodeType!==prev.nodeType||live.nodeType!==next.nodeType)return false;" +
-    "if(live.nodeType===3){if(live.nodeValue!==next.nodeValue)" +
-    "live.nodeValue=next.nodeValue;return true;}" +
-    "if(live.nodeType!==1)return true;" +
-    "if(live.tagName!==prev.tagName||live.tagName!==next.tagName)return false;" +
-    "syncAttrsPatch(live,prev,next);" +
-    "var lc=visChildren(live),pc=visChildren(prev),nc=visChildren(next);" +
-    "if(pc.length!==nc.length||lc.length!==pc.length){" +
-    "if(serializePatch(prev)!==serializePatch(next))" +
-    "live.innerHTML=next.innerHTML;return true;}" +
-    "for(var i=0;i<nc.length;i++){" +
-    "if(!patchNode(lc[i],pc[i],nc[i])){" +
-    "var imp=document.importNode?document.importNode(nc[i],true):nc[i];" +
-    "live.replaceChild(imp,lc[i]);}}" +
-    "return true;}" +
-    "function scriptTexts(root){return [].slice.call(" +
-    "root.querySelectorAll?root.querySelectorAll('script'):[])" +
-    ".filter(function(s){return !isBridgeNode(s);})" +
-    ".map(function(s){return s.textContent||'';}).join('\\n');}" +
-    "function patchDeckHtml(html,prevHtml){var ok=false,changed=[];nudgeCache=null;" +
-    "try{cancelNudge();" +
-    "var parser=new DOMParser();" +
-    "var prevDoc=parser.parseFromString(String(prevHtml||''),'text/html');" +
-    "var nextDoc=parser.parseFromString(String(html||''),'text/html');" +
-    "var liveRoot=document.documentElement||document.body;" +
-    "var prevRoot=prevDoc.documentElement||prevDoc.body;" +
-    "var nextRoot=nextDoc.documentElement||nextDoc.body;" +
-    "var prevSlides=prevRoot.querySelectorAll('section.slide,[data-slide]').length;" +
-    "var nextSlides=nextRoot.querySelectorAll('section.slide,[data-slide]').length;" +
-    "if(prevSlides===nextSlides&&prevSlides===slides().length&&" +
-    "scriptTexts(prevRoot)===scriptTexts(nextRoot)){" +
-    "var before=slides().map(serializePatch);" +
-    "ok=patchNode(liveRoot,prevRoot,nextRoot);" +
-    "if(ok){var after=slides().map(serializePatch);" +
-    "after.forEach(function(s,i){if(s!==before[i])changed.push(i);});" +
-    "if(selected&&document.body&&!document.body.contains(selected))select(null);" +
-    "else if(selected)placeHandles();}}}" +
-    "catch(err){ok=false;}" +
-    "try{parent.postMessage({type:'ps-patch-done',ok:ok,changedSlides:changed},'*');}" +
-    "catch(e){}}" +
     "window.addEventListener('message',function(e){var d=e.data||{};" +
     "if(d.type==='ps-nudge')startNudgeHold(d.key,!!d.shift,!!d.repeat);" +
     "else if(d.type==='ps-nudge-end')endNudgeHold(d.key||null);" +
-    "else if(d.type==='ps-patch-html')patchDeckHtml(d.html,d.prevHtml);" +
     "else if(d.type==='ps-goto'){flushNudge();select(null);}});" +
     "window.addEventListener('blur',function(){endNudgeHold(null);});" +
     "document.addEventListener('keydown',function(e){" +
@@ -2189,14 +2093,18 @@
     "el=sec.querySelectorAll(tag)[addr.occurrence||0]||null;}" +
     "return el;}" +
     "window.addEventListener('message',function(e){var d=e.data||{};" +
-    "if(d.type!=='ps-thumb-transform')return;var el=locate(d);if(!el)return;" +
+    "if(d.type!=='ps-thumb-transform')return;var el=locate(d);" +
+    "if(!el){try{parent.postMessage({type:'ps-thumb-transform-done'," +
+    "token:d.token,ok:false,slideIndex:d.slideIndex},'*');}catch(err){}return;}" +
     "if(d.transform)el.style.transform=d.transform;" +
     "if(d.width){el.style.width=d.width;el.style.maxWidth='none';}" +
     "if(d.height)el.style.height=d.height;" +
     "(d.freeze||[]).forEach(function(a){var f=locate({slideIndex:d.slideIndex," +
     "path:a.path,tag:a.tag,occurrence:a.occurrence});if(!f)return;" +
     "f.style.animation='none';" +
-    "if(a.transform&&f!==el)f.style.transform=a.transform;});});" +
+    "if(a.transform&&f!==el)f.style.transform=a.transform;});" +
+    "try{parent.postMessage({type:'ps-thumb-transform-done',token:d.token," +
+    "ok:true,slideIndex:d.slideIndex},'*');}catch(err){}});" +
     "})();<\/script>";
   PS.scratchThumbBridgeHtml = function () { return THUMB_BRIDGE; };
 

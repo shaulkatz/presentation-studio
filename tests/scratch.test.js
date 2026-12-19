@@ -1140,12 +1140,14 @@ function geminiText(text) {
       "nudge/drag save patches thumb in place, no rail rebuild, " +
       "no immediate full-deck write");
     assert.ok(editorSrcN.includes("ps-thumb-transform") &&
+      editorSrcN.includes("ps-thumb-transform-done") &&
       editorSrcN.includes("ps-nudge-active") &&
       editorSrcN.includes("cancelThumbRefresh") &&
-      editorSrcN.includes("requestIdleCallback") &&
-      editorSrcN.includes("ps-patch-html") &&
-      editorSrcN.includes("patchScratchStageInPlace"),
-      "thumb patch, hold-cancelled idle refresh, in-place undo wired");
+      editorSrcN.includes("invalidateScratchThumbs") &&
+      !editorSrcN.includes("ps-patch-html") &&
+      !editorSrcN.includes("patchScratchStageInPlace"),
+      "thumb patch with ack, hold-cancelled refresh, undo reloads " +
+      "stage and rebuilds thumbs (no in-place DOM patch)");
     assert.ok(!editorSrcN.includes("htmlKey"),
       "no hashing MBs of deck HTML on the save path");
     /* thumbnail display html carries only the tiny patch bridge;
@@ -1204,75 +1206,69 @@ function geminiText(text) {
     const heroPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
     assert.ok(heroPost.transform.includes("matrix(1.05, 0, 0, 1.05, -500, -300)"),
       "full transform posted for saved HTML");
-    /* Undo in place: patch live DOM toward restored HTML, no
-       iframe reload. Runtime selection survives, the undone
-       transform really disappears, bridge nodes stay. */
+    /* Undo/redo end to end, the reported bug: move an element on
+       slide 3, undo must stay on slide 3, restore the exact prior
+       HTML, reload the stage and rebuild thumbnails from the
+       restored HTML. No in-place DOM patch anywhere. */
     {
-      const bridgeScript = body.appendChild(new DEl("script", "",
-        { "data-ps-drag-bridge": "" }, "bridge"));
-      const mkTree = (cardText, imgStyle) => {
-        const b = new DEl("body");
-        const sec = b.appendChild(new DEl("section", "slide", { "data-slide": "" }));
-        sec.appendChild(new DEl("div", "card", {}, cardText));
-        sec.appendChild(new DEl("img", "", imgStyle ? { style: imgStyle } : {}));
-        const sc = sec.appendChild(new DEl("div", "scene"));
-        sc.appendChild(new DEl("div", "", {}, "א"));
-        sc.appendChild(new DEl("div", "", {}, "ב"));
-        sc.appendChild(new DEl("div", "", {}, "ג"));
-        sec.appendChild(new DEl("img", "hero"));
-        return b;
-      };
-      const prevRoot = mkTree("כרטיס טקסט", "transform:translate(-50px,25px)");
-      const nextRoot = mkTree("כרטיס אחרי ביטול", "");
-      ctxD.DOMParser = class {
-        parseFromString(html) {
-          return { documentElement:
-            String(html).includes("PATCH-NEXT") ? nextRoot : prevRoot };
-        }
-      };
-      fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 9 });
-      fireD("pointerup", { target: img, clientX: 600, clientY: 300 });
-      assert.ok(img.classList.contains("ps-drag-selected"),
-        "image selected before undo");
-      assert.ok(img.style.transform.includes("translate(-50px,25px)"),
-        "pre-undo position, got " + img.style.transform);
-      (handlersD.message || []).forEach((fn) => fn({ data: {
-        type: "ps-patch-html", html: "PATCH-NEXT", prevHtml: "PATCH-PREV" } }));
-      const patchDone = postedD.filter((d) => d.type === "ps-patch-done").pop();
-      assert.ok(patchDone && patchDone.ok, "in-place patch accepted");
-      assert.strictEqual(JSON.stringify(patchDone.changedSlides), "[0]",
-        "changed slide reported for seamless thumb refresh");
-      assert.strictEqual(img.style.transform, "",
-        "undone transform removed in place, element moved back");
-      assert.strictEqual(card.childNodes[0].nodeValue, "כרטיס אחרי ביטול",
-        "text patched in place");
-      assert.ok(img.classList.contains("ps-drag-selected"),
-        "selection survives undo patch");
-      assert.ok(body.children.includes(bridgeScript),
-        "bridge script preserved by patch");
-      /* model path: patchable undo never calls renderAll */
       const deckP = PS.scratchDeckFromHtml(
         PS.finalizeScratchHtml(scratchHtml(4)), { slideCount: 4 });
-      const deckQ = PS.scratchDeckFromHtml(
-        PS.finalizeScratchHtml(scratchHtml(4).replace("שקופית 1", "אחרת")),
-        { slideCount: 4 });
-      deckQ.id = deckP.id;
-      let renderAllCalls = 0;
+      const origHtml = deckP.html;
+      const movedHtml = PS.applyScratchElementTransform(origHtml, {
+        slideIndex: 2, path: [0], tag: "H1", occurrence: 0,
+        dx: 90, dy: -30, width: "", height: "", freeze: [] });
+      assert.ok(movedHtml && movedHtml !== origHtml &&
+        movedHtml.includes("translate(90px,-30px)"),
+        "move on slide 3 persisted before undo");
+      let renderAllCalls = 0, stageInvalidated = 0, thumbsInvalidated = 0;
       const savedRA = PS.renderAll, savedAS = PS.autosave;
+      const savedInv = PS.invalidateScratchStage;
+      const savedInvT = PS.invalidateScratchThumbs;
       PS.renderAll = () => { renderAllCalls++; };
       PS.autosave = () => {};
-      PS.patchScratchStageInPlace = () => true;
-      PS.state.deck = deckP; PS.state.slideIndex = 0;
-      PS.state.history = [JSON.stringify(deckQ)]; PS.state.future = [];
+      PS.invalidateScratchStage = () => { stageInvalidated++; };
+      PS.invalidateScratchThumbs = () => { thumbsInvalidated++; };
+      PS.state.deck = deckP; PS.state.slideIndex = 2;
+      PS.state.history = []; PS.state.future = [];
+      PS.pushHistory();
+      deckP.html = movedHtml;
       PS.undo();
-      assert.strictEqual(renderAllCalls, 0,
-        "undo patches in place, no whole-slide re-render");
-      PS.patchScratchStageInPlace = () => false;
+      assert.strictEqual(PS.state.deck.html, origHtml,
+        "undo restores exact pre-move HTML");
+      assert.strictEqual(PS.state.slideIndex, 2,
+        "undo stays on the same slide, no jump");
       PS.redo();
-      assert.strictEqual(renderAllCalls, 1,
-        "unpatchable redo falls back to full render");
+      assert.strictEqual(PS.state.deck.html, movedHtml,
+        "redo reapplies exact moved HTML");
+      assert.strictEqual(PS.state.slideIndex, 2,
+        "redo stays on the same slide");
+      assert.strictEqual(renderAllCalls, 2,
+        "undo and redo both full-render from restored HTML");
+      assert.strictEqual(stageInvalidated, 2,
+        "undo and redo both force stage iframe reload");
+      assert.strictEqual(thumbsInvalidated, 2,
+        "undo and redo both rebuild thumbnails from restored HTML");
       PS.renderAll = savedRA; PS.autosave = savedAS;
-      delete PS.patchScratchStageInPlace;
+      if (savedInv) PS.invalidateScratchStage = savedInv;
+      else delete PS.invalidateScratchStage;
+      if (savedInvT) PS.invalidateScratchThumbs = savedInvT;
+      else delete PS.invalidateScratchThumbs;
+      /* bridge carries no DOM-patch path at all */
+      const bridgeHtml = PS.scratchEditBridgeHtml();
+      assert.ok(!bridgeHtml.includes("ps-patch-html") &&
+        !bridgeHtml.includes("patchDeckHtml"),
+        "drag bridge has no in-place undo patch");
+      /* thumbnail bridge acks success and failure */
+      const thumbBridge = PS.scratchThumbBridgeHtml();
+      assert.ok(thumbBridge.includes("ps-thumb-transform-done") &&
+        thumbBridge.includes("ok:false") &&
+        thumbBridge.includes("ok:true"),
+        "thumb bridge acks transform patch, parent can fall back");
+      /* editor start-slide lock in the nav bridge */
+      const disp = PS.scratchDisplayHtml(deckP, 2, { editable: true });
+      assert.ok(disp.includes("window.__PS_START__=2") &&
+        disp.includes("startLocked"),
+        "reload starts on editor slide and locks it briefly");
     }
     /* prompt: single background layer */
     const promptBg = PS.buildScratchPrompt

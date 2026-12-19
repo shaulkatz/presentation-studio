@@ -20,7 +20,7 @@
   var thumbHtmlRef = null;
   var thumbRefreshTimer = null, thumbRefreshSlides = {}, thumbRefreshHtml = null;
   var scratchNudging = false;
-  var patchAckTimer = null, patchAckHtml = null;
+  var thumbAckTimers = {}, thumbAckSeq = 0;
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
@@ -68,16 +68,29 @@
       if (!swapped && node.parentNode === frame) frame.removeChild(node);
     }, 6000);
   }
-  /* Full-preview refresh (text edit / undo) is deferred until
-     the user has been idle for a while and the browser is idle:
-     reloading a thumbnail iframe parses the whole deck, and
-     doing that 550ms after every arrow release is exactly the
-     flicker + delay the user felt. Transform saves never come
-     here at all (patchThumbTransform moves the preview in
-     place). A new hold cancels the pending refresh outright. */
+  /* Undo/redo: thumbnails must be rebuilt from the restored
+     HTML, never reused from the pre-undo deck. Clearing the
+     identity ref makes renderThumbs rebuild the whole rail;
+     pending refreshes for the old HTML are dropped. */
+  PS.invalidateScratchThumbs = function () {
+    thumbHtmlRef = null;
+    thumbRefreshSlides = {};
+    thumbRefreshHtml = null;
+    if (thumbRefreshTimer) {
+      clearTimeout(thumbRefreshTimer); thumbRefreshTimer = null;
+    }
+    Object.keys(thumbAckTimers).forEach(function (k) {
+      clearTimeout(thumbAckTimers[k].timer);
+    });
+    thumbAckTimers = {};
+  };
+  /* Full-preview refresh (text edit) runs immediately, double-
+     buffered by refreshThumbSeamless so nothing flickers. It
+     used to defer 2.5s + idle, which left the thumbnail visibly
+     different from the slide after every edit. Only an active
+     arrow hold postpones it, and then only until the hold ends. */
   function scheduleThumbRefresh(indexes) {
     if (!isHtml()) return;
-    markThumbsCurrent();
     thumbRefreshHtml = PS.state.deck.html;
     (indexes || []).forEach(function (i) {
       if (typeof i === "number" && i >= 0) thumbRefreshSlides[i] = true;
@@ -88,19 +101,15 @@
       if (scratchNudging) { scheduleThumbRefresh([]); return; }
       var slides = Object.keys(thumbRefreshSlides);
       thumbRefreshSlides = {};
-      if (thumbRefreshHtml !== PS.state.deck.html) return;
-      var run = function () {
-        if (scratchNudging || thumbRefreshHtml !== PS.state.deck.html) {
-          slides.forEach(function (i) { thumbRefreshSlides[i] = true; });
-          scheduleThumbRefresh([]);
-          return;
-        }
-        slides.forEach(function (i) { refreshThumbSeamless(+i); });
-      };
-      if (window.requestIdleCallback)
-        requestIdleCallback(run, { timeout: 4000 });
-      else run();
-    }, 2500);
+      if (thumbRefreshHtml !== PS.state.deck.html) {
+        /* deck changed again meanwhile: refresh for the new html */
+        slides.forEach(function (i) { thumbRefreshSlides[i] = true; });
+        scheduleThumbRefresh([]);
+        return;
+      }
+      markThumbsCurrent();
+      slides.forEach(function (i) { refreshThumbSeamless(+i); });
+    }, scratchNudging ? 300 : 0);
   }
   function cancelThumbRefresh() {
     if (thumbRefreshTimer) { clearTimeout(thumbRefreshTimer); thumbRefreshTimer = null; }
@@ -109,7 +118,6 @@
      thumbnail iframe. No srcdoc reload, no rail rebuild, no
      panel render, nothing on the main thread but a postMessage. */
   function patchThumbTransform(d) {
-    markThumbsCurrent();
     var wrap = $("thumbs");
     var thumb = wrap && wrap.children[d.slideIndex || 0];
     var frame = thumb && thumb.querySelector(".thumb-scratch-frame");
@@ -117,52 +125,42 @@
       scheduleThumbRefresh([d.slideIndex || 0]);
       return;
     }
+    /* The transform patch is only trusted once the thumbnail
+       bridge acks that it found and moved the element. It used
+       to fail silently (element not located) while the rail was
+       already marked current, leaving thumbnail != slide.
+       No ack, or a negative ack, falls back to a seamless full
+       refresh of that one preview from the saved HTML. */
+    var token = ++thumbAckSeq;
+    var htmlAtSend = PS.state.deck.html;
+    thumbAckTimers[token] = {
+      slideIndex: d.slideIndex || 0, html: htmlAtSend,
+      timer: setTimeout(function () {
+        delete thumbAckTimers[token];
+        if (PS.state.deck && PS.state.deck.html === htmlAtSend)
+          scheduleThumbRefresh([d.slideIndex || 0]);
+      }, 900)
+    };
     frame.contentWindow.postMessage({
-      type: "ps-thumb-transform", slideIndex: d.slideIndex || 0,
+      type: "ps-thumb-transform", token: token,
+      slideIndex: d.slideIndex || 0,
       path: d.path, tag: d.tag, occurrence: d.occurrence,
       transform: d.transform || "", width: d.width || "",
       height: d.height || "", freeze: d.freeze || []
     }, "*");
   }
-
-  /* Undo/redo without re-rendering the slide: the stage iframe
-     patches its live DOM toward the restored HTML (bridge in
-     scratch.js), so the element simply moves back, the side
-     panel and AI-edit box stay untouched, and nothing flickers.
-     Falls back to a full reload when patching is not possible
-     (different deck/kind, slide count changed, old bridge). */
-  PS.patchScratchStageInPlace = function (prevDeck, nextDeck) {
-    if (!prevDeck || !nextDeck || prevDeck.id !== nextDeck.id) return false;
-    if (!PS.isHtmlDeck(prevDeck) || !PS.isHtmlDeck(nextDeck)) return false;
-    if (!stageFrame || !stageFrame.contentWindow ||
-        stageFrame.parentNode !== $("stage")) return false;
-    if (prevDeck.slides.length !== nextDeck.slides.length) return false;
-    if (stageFrameHtml !== prevDeck.html) return false;
-    stageFrameHtml = nextDeck.html;
-    markThumbsCurrent();
-    /* title/notes sync in place, no panel rebuild */
-    if ($("deckTitle").value !== nextDeck.title)
-      $("deckTitle").value = nextDeck.title;
-    var s = PS.currentSlide();
-    if (s && $("notesInput").value !== (s.notes || ""))
-      $("notesInput").value = s.notes || "";
-    /* active ring only */
-    PS.renderThumbs();
-    patchAckHtml = nextDeck.html;
-    if (patchAckTimer) clearTimeout(patchAckTimer);
-    patchAckTimer = setTimeout(function () {
-      patchAckTimer = null;
-      if (patchAckHtml && PS.state.deck && PS.state.deck.html === patchAckHtml) {
-        /* bridge never answered (old iframe): reload for real */
-        patchAckHtml = null;
-        PS.invalidateScratchStage();
-        PS.renderAll();
-      }
-    }, 1200);
-    stageFrame.contentWindow.postMessage(
-      { type: "ps-patch-html", html: nextDeck.html, prevHtml: prevDeck.html }, "*");
-    return true;
-  };
+  function onThumbAck(d) {
+    var rec = thumbAckTimers[d.token];
+    if (!rec) return;
+    clearTimeout(rec.timer);
+    delete thumbAckTimers[d.token];
+    if (d.ok) {
+      if (PS.state.deck && PS.state.deck.html === rec.html)
+        markThumbsCurrent();
+    } else if (PS.state.deck && PS.state.deck.html === rec.html) {
+      scheduleThumbRefresh([rec.slideIndex]);
+    }
+  }
 
   /* ---------- rendering ---------- */
   PS.renderAll = function () {
@@ -358,6 +356,16 @@
         stageFrame.style.height = PS.H + "px";
         stage.appendChild(stageFrame);
         stageFrameHtml = PS.state.deck.html;
+        /* Belt and braces on reload (undo/redo): re-assert the
+           editor's slide once the iframe loads, so the restored
+           deck opens exactly where the user was. */
+        (function (frame, idx) {
+          frame.onload = function () {
+            if (frame.contentWindow)
+              frame.contentWindow.postMessage(
+                { type: "ps-goto", index: idx }, "*");
+          };
+        })(stageFrame, PS.state.slideIndex);
       } else if (stageFrame.contentWindow) {
         stageFrame.contentWindow.postMessage(
           { type: "ps-goto", index: PS.state.slideIndex }, "*");
@@ -1162,28 +1170,23 @@
   };
 
   function onScratchMessage(e) {
-    if (!stageFrame || e.source !== stageFrame.contentWindow) return;
     var d = e.data || {};
+    if (d.type === "ps-thumb-transform-done") {
+      /* only acks from an actual thumbnail iframe count */
+      var wrap = $("thumbs");
+      var fromThumb = wrap && Array.prototype.some.call(
+        wrap.querySelectorAll(".thumb-scratch-frame"),
+        function (f) { return f.contentWindow === e.source; });
+      if (fromThumb) onThumbAck(d);
+      return;
+    }
+    if (!stageFrame || e.source !== stageFrame.contentWindow) return;
     if (d.type === "ps-selection") { scratchSelected = !!d.selected; return; }
     if (d.type === "ps-nudge-active") {
       scratchNudging = !!d.active;
       /* Nothing renders while an arrow is held: a pending
          thumbnail refresh is cancelled, not just postponed. */
       if (scratchNudging) cancelThumbRefresh();
-      return;
-    }
-    if (d.type === "ps-patch-done") {
-      if (patchAckTimer) { clearTimeout(patchAckTimer); patchAckTimer = null; }
-      var ackHtml = patchAckHtml;
-      patchAckHtml = null;
-      if (d.ok) {
-        /* stage patched in place; refresh only changed previews,
-           seamlessly, after the movement settles */
-        scheduleThumbRefresh(d.changedSlides || []);
-      } else if (ackHtml && PS.state.deck && PS.state.deck.html === ackHtml) {
-        PS.invalidateScratchStage();
-        PS.renderAll();
-      }
       return;
     }
     if (d.type === "ps-history") {

@@ -127,15 +127,17 @@
     PS.state.slideIndex = Math.min(PS.state.slideIndex, Math.max(0, n - 1));
     PS.state.selectedId = null;
     PS.refreshHistoryButtons();
-    /* From-scratch undo/redo patches the live stage DOM in place
-       when possible: the element simply moves back, no iframe
-       reload, no whole-slide re-render, no flicker. */
-    if (prevDeck && PS.patchScratchStageInPlace &&
-        PS.patchScratchStageInPlace(prevDeck, PS.state.deck)) {
-      PS.autosave();
-      return;
-    }
+    /* Undo/redo ALWAYS reloads the stage iframe from the restored
+       HTML, staying on the same slide (slideIndex above is only
+       clamped, never moved). The earlier in-place DOM patch was
+       unreliable in real decks: runtime nodes/classes the deck
+       added made its three-tree comparison replace subtrees,
+       invent elements and jump slides. Correctness beats the
+       flicker saving. Thumbnails are invalidated too, so the
+       rail is rebuilt from the restored HTML and can never show
+       the pre-undo slide. */
     if (PS.invalidateScratchStage) PS.invalidateScratchStage();
+    if (PS.invalidateScratchThumbs) PS.invalidateScratchThumbs();
     PS.renderAll();
     PS.autosave();
   };
