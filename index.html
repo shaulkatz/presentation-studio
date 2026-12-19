@@ -11,8 +11,8 @@
      browser ran the previous studio JS from cache while the
      user had already updated repo and companion, so a scoped
      edit still took the old whole-deck path for minutes. -->
-<link rel="stylesheet" href="css/app.css?v=20261219-18">
-<link rel="stylesheet" href="css/deck.css?v=20261219-18">
+<link rel="stylesheet" href="css/app.css?v=20261219-19">
+<link rel="stylesheet" href="css/deck.css?v=20261219-19">
 </head>
 <body>
 
@@ -45,7 +45,8 @@
     <button id="undoBtn" class="btn btn-ghost undo-btn" title="ביטול (Ctrl+Z)">↶ ביטול</button>
     <button id="redoBtn" class="btn btn-ghost redo-btn" title="שחזור (Ctrl+Y)">↷ שחזור</button>
     <button id="recentBtn" class="btn btn-ghost">מצגות אחרונות</button>
-    <button id="generatorBtn" class="btn btn-ghost">✦ מחולל מצגת</button>
+    <button id="generatorBtn" class="btn btn-ghost">✦ מצגת חדשה</button>
+    <button id="settingsBtn" class="btn btn-ghost" title="הגדרות">⚙ הגדרות</button>
     <div class="menu-wrap">
       <button id="exportBtn" class="btn btn-ghost">ייצוא ▾</button>
       <div id="exportMenu" class="menu hidden">
@@ -61,6 +62,8 @@
   </div>
   <input type="file" id="importFile" accept="application/json" class="hidden">
   <input type="file" id="imageFile" accept="image/*" class="hidden">
+  <input type="file" id="videoFile" accept="video/*" class="hidden">
+  <input type="file" id="audioFile" accept="audio/*" class="hidden">
 </header>
 
 <main id="workspace">
@@ -108,6 +111,23 @@
     </div>
   </section>
 
+  <aside id="toolRail" aria-label="כלי עריכה">
+    <button class="rail-tool" data-add="text"><span>T</span>טקסט</button>
+    <button class="rail-tool" data-add="rect"><span>▭</span>צורה</button>
+    <button class="rail-tool" data-add="circle"><span>◯</span>עיגול</button>
+    <button class="rail-tool" data-add="line"><span>—</span>קו</button>
+    <button class="rail-tool" data-add="image"><span>🖼</span>תמונה</button>
+    <button class="rail-tool" id="railAiImageBtn"><span>🎨</span>תמונת AI</button>
+    <button class="rail-tool" id="railIconBtn"><span>✦</span>אייקונים</button>
+    <button class="rail-tool" id="railChartBtn"><span>📊</span>גרף</button>
+    <button class="rail-tool" id="railSearchBtn"><span>🔎</span>תמונות</button>
+    <button class="rail-tool" id="railLayersBtn"><span>⧉</span>שכבות</button>
+    <button class="rail-tool" id="railAiEditBtn"><span>✨</span>עריכת AI</button>
+    <button class="rail-tool" id="railVideoBtn"><span>🎬</span>סרטון</button>
+    <button class="rail-tool" id="railAudioBtn"><span>🔊</span>קול</button>
+    <button class="rail-tool" id="railAnimBtn"><span>▶</span>אנימציה</button>
+  </aside>
+
   <!-- Properties panel (left in RTL) -->
   <aside id="props">
     <div class="props-head">מאפיינים</div>
@@ -133,7 +153,7 @@
 <div id="generatorModal" class="modal hidden">
   <div class="modal-card">
     <div class="modal-head">
-      <h2>✦ מחולל מצגת</h2>
+      <h2>✦ מצגת חדשה</h2>
       <button class="icon-btn" data-close="generatorModal">✕</button>
     </div>
     <div class="modal-body">
@@ -176,12 +196,69 @@
     <label class="field">מה לבנות?
       <textarea id="aiRequest" rows="3" dir="auto" placeholder="למשל: מצגת שמסבירה לעומק את בסיס החשמל, עם דוגמאות מהחיים"></textarea>
     </label>
-    <label class="field">קהל יעד (אופציונלי)
-      <input id="aiAudience" type="text" dir="auto" placeholder="למשל: סטודנטים לרפואה, מנהלים, תלמידי תיכון">
-    </label>
+    <div class="field">קהל יעד
+      <div class="chip-row" id="audienceChips">
+        <button type="button" class="chip" data-audience="סטודנטים לרפואה">סטודנטים לרפואה</button>
+        <button type="button" class="chip" data-audience="רופאים ואנשי צוות רפואי">צוות רפואי</button>
+        <button type="button" class="chip" data-audience="קהל כללי בלי רקע מקצועי">קהל כללי</button>
+        <button type="button" class="chip" data-audience="תלמידי תיכון">תלמידים</button>
+        <button type="button" class="chip" data-audience="מנהלים ומקבלי החלטות">מנהלים</button>
+        <button type="button" class="chip" data-audience="">אחר / לא צוין</button>
+      </div>
+      <input id="aiAudience" type="text" dir="auto" placeholder="או כתבו קהל יעד משלכם">
+    </div>
     <label class="field">מספר שקופיות
       <input id="aiSlideCount" type="number" min="4" max="40" value="12">
     </label>
+    <div class="field">מקורות (אופציונלי)
+      <div id="sourceDrop" class="source-drop">
+        <button type="button" id="sourcePickBtn" class="btn btn-ghost">📎 העלו מאמר או קבצים</button>
+        <span class="modal-hint">מאמר, מסמך, סרטון או קובץ קול. אפשר כמה קבצים, או גררו לכאן.</span>
+        <input type="file" id="sourceFiles" multiple accept=".txt,.md,.pdf,.docx,.html,.htm,.csv,.json,.rtf,video/*,audio/*" class="hidden">
+      </div>
+      <div id="sourceList"></div>
+      <div class="mode-toggle hidden" id="sourceScopeToggle" role="tablist" aria-label="היקף המקורות">
+        <button type="button" id="sourceOnlyBtn" class="mode-btn">רק מתוך המקורות</button>
+        <button type="button" id="sourceBeyondBtn" class="mode-btn on">מהמקורות וגם מעבר</button>
+      </div>
+    </div>
+    <div class="field">סגנון
+      <div class="mode-toggle" role="tablist" aria-label="סגנון">
+        <button type="button" id="styleFreeBtn" class="mode-btn on">סגנון חופשי</button>
+        <button type="button" id="styleLibraryBtn" class="mode-btn">ספריית סגנונות</button>
+      </div>
+    </div>
+    <label class="field" id="styleGuidanceField">הכוונה כללית (אופציונלי)
+      <input id="styleGuidance" type="text" dir="auto" placeholder="למשל: ריאליסטי, או דמות אחת שמלווה את כל המצגת. ריק = המערכת בוחרת">
+    </label>
+    <div id="styleLibraryGrid" class="style-grid hidden"></div>
+    <p class="modal-hint hidden" id="styleModeHelp"></p>
+    <p class="modal-hint hidden" id="aiProgress" role="status" aria-live="polite"></p>
+    <p class="modal-error hidden" id="aiError"></p>
+
+
+
+
+    </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" data-close="generatorModal">ביטול</button>
+      <button id="genCreateBtn" class="btn btn-primary">צור מצגת מעוצבת</button>
+    </div>
+  </div>
+</div>
+
+
+
+<!-- Settings: every technical choice lives here, fixed in the app -->
+<div id="settingsModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>⚙ הגדרות</h2>
+      <button class="icon-btn" data-close="settingsModal">✕</button>
+    </div>
+    <div class="modal-body">
+    <p class="modal-hint">כל ההגדרות הטכניות נשמרות כאן, בדפדפן הזה, ולא מופיעות במסך המצגת החדשה.</p>
     <div class="field">מצב בנייה
       <div class="mode-toggle" role="tablist" aria-label="מצב בנייה">
         <button type="button" id="buildScratchBtn" class="mode-btn on">מאפס</button>
@@ -191,11 +268,11 @@
     <p class="modal-hint" id="buildModeHelp"></p>
     <div class="field">סגנון המצגת
       <div class="mode-toggle" role="tablist" aria-label="סגנון המצגת">
-        <button type="button" id="styleFreeBtn" class="mode-btn on">יד חופשית</button>
+        <button type="button" id="styleFreeSettingsBtn" class="mode-btn on">יד חופשית</button>
         <button type="button" id="styleFixedBtn" class="mode-btn">סגנון קבוע</button>
       </div>
     </div>
-    <p class="modal-hint" id="styleModeHelp"></p>
+    <p class="modal-hint" id="styleSettingsHelp"></p>
     <label class="field check-field">
       <input id="aiSelfReview" type="checkbox" checked>
       ביקורת עצמית אחרי הבנייה: בדיקת תוכן, פריסה, תוויות וניגודיות, תיקון אוטומטי ודיווח קצר
@@ -266,7 +343,7 @@
         <input id="aiIllustrationModel" type="text" dir="ltr" value="gemini-nano-banana-3" autocomplete="off">
       </label>
     </div>
-    <p class="modal-hint hidden" id="aiProgress" role="status" aria-live="polite"></p>
+    
     <label class="field">מי מתכנן את המצגת?
       <select id="aiPlanner">
         <option value="codex" selected>Codex מקומי מהמנוי — סיפור, סגנון ופריסות (ברירת מחדל)</option>
@@ -303,20 +380,17 @@
     <p class="modal-hint">
       🔒 המפתח נשמר רק בדפדפן שלכם (localStorage) ונשלח רק לספק שבחרתם — לא לשום שרת אחר.
     </p>
-    <p class="modal-error hidden" id="aiError"></p>
-    </div>
+
     <label class="field" id="genThemeField">ערכת עיצוב
       <select id="genTheme"></select>
     </label>
     <p class="modal-hint hidden" id="genThemeFreeHint">ביד חופשית אין ערכה קבועה: המערכת ממציאה פלטה, טיפוגרפיה וחומריות למצגת הזו, ו־Codex מקבל את הכיוון הזה לאיורים.</p>
     </div>
     <div class="modal-actions">
-      <button class="btn btn-ghost" data-close="generatorModal">ביטול</button>
-      <button id="genCreateBtn" class="btn btn-primary">צור מצגת מעוצבת</button>
+      <button class="btn btn-primary" data-close="settingsModal">סיום</button>
     </div>
   </div>
 </div>
-
 
 <!-- Icon picker -->
 <div id="iconModal" class="modal hidden">
@@ -378,15 +452,9 @@
       <button class="icon-btn" data-close="aiImageModal">✕</button>
     </div>
     <div class="modal-body">
-      <p class="modal-hint">התמונה תיווצר עם מפתח ה־Gemini שלכם ותתווסף לשקף הנוכחי.
-      <b>שימו לב:</b> המודל gemini-nano-banana-3 עולה כ־0.034 דולר לתמונה ואין לו שכבה חינמית.
-      נדרש חיוב מופעל בפרויקט של המפתח ב־Google AI Studio.
-      האייקונים המובנים והתמונות החינמיות נשארים חינם תמיד.</p>
+      <p class="modal-hint">התמונה נוצרת ב־Codex מהמנוי שלך ומתווספת לשקף הנוכחי. תארו מה שתרצו, בכל חומר וסגנון.</p>
       <label class="field">תיאור התמונה
         <textarea id="aiImagePrompt" rows="3" dir="auto" placeholder="למשל: איור מדעי נקי של לב אנושי, רקע כהה, סגנון מודרני"></textarea>
-      </label>
-      <label class="field">מודל תמונה (אפשר לשנות אם השמות ישתנו)
-        <input id="aiImageModel" type="text" dir="ltr" value="gemini-nano-banana-3" autocomplete="off">
       </label>
       <p class="modal-error hidden" id="aiImageError"></p>
     </div>
@@ -412,22 +480,24 @@
 <div id="toast" class="hidden"></div>
 <button id="completeSlidesBtn" class="hidden" type="button"></button>
 
-<script src="js/themes.js?v=20261219-18"></script>
-<script src="js/model.js?v=20261219-18"></script>
-<script src="js/generator.js?v=20261219-18"></script>
-<script src="js/style-guide.js?v=20261219-18"></script>
-<script src="js/visual-story.js?v=20261219-18"></script>
-<script src="js/free-style.js?v=20261219-18"></script>
-<script src="js/self-review.js?v=20261219-18"></script>
-<script src="js/free-illustrations.js?v=20261219-18"></script>
-<script src="js/scratch.js?v=20261219-18"></script>
-<script src="js/ai.js?v=20261219-18"></script>
-<script src="js/media.js?v=20261219-18"></script>
-<script src="js/render.js?v=20261219-18"></script>
-<script src="js/editor.js?v=20261219-18"></script>
-<script src="js/presenter.js?v=20261219-18"></script>
-<script src="js/exporter.js?v=20261219-18"></script>
-<script src="js/sample.js?v=20261219-18"></script>
-<script src="js/app.js?v=20261219-18"></script>
+<script src="js/themes.js?v=20261219-19"></script>
+<script src="js/model.js?v=20261219-19"></script>
+<script src="js/generator.js?v=20261219-19"></script>
+<script src="js/style-guide.js?v=20261219-19"></script>
+<script src="js/visual-story.js?v=20261219-19"></script>
+<script src="js/free-style.js?v=20261219-19"></script>
+<script src="js/self-review.js?v=20261219-19"></script>
+<script src="js/free-illustrations.js?v=20261219-19"></script>
+<script src="js/scratch.js?v=20261219-19"></script>
+<script src="js/sources.js?v=20261219-19"></script>
+<script src="js/style-library.js?v=20261219-19"></script>
+<script src="js/ai.js?v=20261219-19"></script>
+<script src="js/media.js?v=20261219-19"></script>
+<script src="js/render.js?v=20261219-19"></script>
+<script src="js/editor.js?v=20261219-19"></script>
+<script src="js/presenter.js?v=20261219-19"></script>
+<script src="js/exporter.js?v=20261219-19"></script>
+<script src="js/sample.js?v=20261219-19"></script>
+<script src="js/app.js?v=20261219-19"></script>
 </body>
 </html>

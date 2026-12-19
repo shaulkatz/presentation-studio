@@ -261,6 +261,16 @@
         img.draggable = false;
         img.style.objectFit = el.fit === "contain" ? "contain" : "cover";
         inner.appendChild(img);
+      } else if (el.type === "media") {
+        inner.classList.add("el-media");
+        inner.style.borderRadius = (el.radius || 0) + "px";
+        inner.style.overflow = "hidden";
+        var media = document.createElement(el.kind === "audio" ? "audio" : "video");
+        media.src = el.src;
+        media.controls = true;
+        media.style.width = "100%"; media.style.height = "100%";
+        media.style.objectFit = "contain"; media.style.background = "#000";
+        inner.appendChild(media);
       } else if (el.type === "icon") {
         inner.classList.add("el-icon");
         inner.innerHTML = PS.iconSvg(el.icon, el.color || undefined);

@@ -190,6 +190,13 @@
       $("generatorModal").classList.remove("hidden");
       $("genTitle").focus();
     });
+    if ($("settingsBtn")) $("settingsBtn").addEventListener("click", function () {
+      $("settingsModal").classList.remove("hidden");
+      refreshAiKeyHelp();
+    });
+    if ($("settingsModal")) $("settingsModal").addEventListener("click", function (e) {
+      if (e.target === this) this.classList.add("hidden");
+    });
     document.querySelectorAll("[data-close]").forEach(function (btn) {
       btn.addEventListener("click", function () {
         $(btn.dataset.close).classList.add("hidden");
@@ -263,6 +270,111 @@
     }
     $("modeOutlineBtn").addEventListener("click", function () { setGenMode("outline"); });
     $("modeAiBtn").addEventListener("click", function () { setGenMode("ai"); });
+    /* Audience chips fill the audience field; typing overrides. */
+    document.querySelectorAll("#audienceChips .chip").forEach(function (chip) {
+      chip.addEventListener("click", function () {
+        document.querySelectorAll("#audienceChips .chip").forEach(function (c) {
+          c.classList.toggle("on", c === chip); });
+        $("aiAudience").value = chip.dataset.audience || "";
+        if (!chip.dataset.audience) $("aiAudience").focus();
+      });
+    });
+    /* Source files: extracted in the browser, listed, removable. */
+    var deckSources = [], sourceScope = "beyond";
+    function renderSources() {
+      var list = $("sourceList"); if (!list) return;
+      list.innerHTML = "";
+      deckSources.forEach(function (src, i) {
+        var row = document.createElement("div"); row.className = "source-row";
+        var label = document.createElement("span");
+        label.textContent = "📄 " + src.name + " · " +
+          Math.round(src.chars / 100) / 10 + " אלף תווים" +
+          (src.truncated ? " (נחתך)" : "");
+        var del = document.createElement("button");
+        del.type = "button"; del.className = "mini-btn"; del.textContent = "✕";
+        del.title = "הסרת המקור";
+        del.addEventListener("click", function () {
+          deckSources.splice(i, 1); renderSources(); });
+        row.appendChild(label); row.appendChild(del); list.appendChild(row);
+      });
+      if ($("sourceScopeToggle"))
+        $("sourceScopeToggle").classList.toggle("hidden", !deckSources.length);
+    }
+    function addSourceFiles(files) {
+      Array.prototype.forEach.call(files || [], function (file) {
+        PS.extractSourceText(file).then(function (src) {
+          deckSources.push(src); renderSources();
+          PS.toast("המקור נוסף: " + src.name);
+        }).catch(function (err) { PS.toast(err.message, 8000); });
+      });
+    }
+    if ($("sourcePickBtn")) $("sourcePickBtn").addEventListener("click", function () {
+      $("sourceFiles").click(); });
+    if ($("sourceFiles")) $("sourceFiles").addEventListener("change", function (e) {
+      addSourceFiles(e.target.files); e.target.value = ""; });
+    if ($("sourceDrop")) {
+      $("sourceDrop").addEventListener("dragover", function (e) {
+        e.preventDefault(); this.classList.add("drag-over"); });
+      $("sourceDrop").addEventListener("dragleave", function () {
+        this.classList.remove("drag-over"); });
+      $("sourceDrop").addEventListener("drop", function (e) {
+        e.preventDefault(); this.classList.remove("drag-over");
+        addSourceFiles(e.dataTransfer.files); });
+    }
+    function setSourceScope(scope) {
+      sourceScope = scope === "only" ? "only" : "beyond";
+      if ($("sourceOnlyBtn")) $("sourceOnlyBtn").classList.toggle("on", sourceScope === "only");
+      if ($("sourceBeyondBtn")) $("sourceBeyondBtn").classList.toggle("on", sourceScope === "beyond");
+    }
+    if ($("sourceOnlyBtn")) $("sourceOnlyBtn").addEventListener("click", function () { setSourceScope("only"); });
+    if ($("sourceBeyondBtn")) $("sourceBeyondBtn").addEventListener("click", function () { setSourceScope("beyond"); });
+    /* Style: free guidance vs the style library. Both build from
+       scratch; a library style is direction only, never a template. */
+    var styleChoice = "free", libraryStyleId = "";
+    try {
+      styleChoice = localStorage.getItem("presentation-studio-style-choice") === "library"
+        ? "library" : "free";
+      libraryStyleId = localStorage.getItem("presentation-studio-library-style") || "";
+      if ($("styleGuidance"))
+        $("styleGuidance").value = localStorage.getItem("presentation-studio-style-guidance") || "";
+    } catch (e) { /* storage unavailable */ }
+    function renderStyleLibrary() {
+      var grid = $("styleLibraryGrid"); if (!grid || !PS.STYLE_LIBRARY) return;
+      grid.innerHTML = "";
+      PS.STYLE_LIBRARY.forEach(function (style) {
+        var card = document.createElement("button");
+        card.type = "button";
+        card.className = "style-card" + (style.id === libraryStyleId ? " on" : "");
+        card.innerHTML = '<span class="style-swatch"></span><b></b><span class="style-blurb"></span>';
+        card.querySelector(".style-swatch").style.background = style.swatch;
+        card.querySelector("b").textContent = style.name;
+        card.querySelector(".style-blurb").textContent = style.blurb;
+        card.addEventListener("click", function () {
+          libraryStyleId = style.id;
+          try { localStorage.setItem("presentation-studio-library-style", libraryStyleId); } catch (e) {}
+          renderStyleLibrary();
+        });
+        grid.appendChild(card);
+      });
+    }
+    function refreshStyleChoice() {
+      var library = styleChoice === "library";
+      if ($("styleFreeBtn")) $("styleFreeBtn").classList.toggle("on", !library);
+      if ($("styleLibraryBtn")) $("styleLibraryBtn").classList.toggle("on", library);
+      if ($("styleGuidanceField")) $("styleGuidanceField").classList.toggle("hidden", library);
+      if ($("styleLibraryGrid")) $("styleLibraryGrid").classList.toggle("hidden", !library);
+      if (library) renderStyleLibrary();
+    }
+    function setStyleChoice(choice) {
+      styleChoice = choice === "library" ? "library" : "free";
+      try { localStorage.setItem("presentation-studio-style-choice", styleChoice); } catch (e) {}
+      setStyleMode("free");
+      refreshStyleChoice();
+    }
+    if ($("styleLibraryBtn")) $("styleLibraryBtn").addEventListener("click", function () { setStyleChoice("library"); });
+    if ($("styleGuidance")) $("styleGuidance").addEventListener("change", function () {
+      try { localStorage.setItem("presentation-studio-style-guidance", $("styleGuidance").value.trim()); } catch (e) {}
+    });
     /* Style mode: free hand (default) vs a fixed theme. Persisted,
        and the fixed-theme picker disables itself in free mode so
        the choice on screen is the choice that builds. */
@@ -277,12 +389,12 @@
     } catch (e) { /* storage unavailable */ }
     function refreshStyleMode() {
       var free = styleMode === "free";
-      if ($("styleFreeBtn")) $("styleFreeBtn").classList.toggle("on", free);
+      if ($("styleFreeSettingsBtn")) $("styleFreeSettingsBtn").classList.toggle("on", free);
       if ($("styleFixedBtn")) $("styleFixedBtn").classList.toggle("on", !free);
       var mode = (PS.STYLE_MODES || []).filter(function (m) {
         return m.value === styleMode;
       })[0];
-      if ($("styleModeHelp")) $("styleModeHelp").textContent = mode ? mode.description : "";
+      if ($("styleSettingsHelp")) $("styleSettingsHelp").textContent = mode ? mode.description : "";
       var themeDisabled = free && genMode === "ai";
       if ($("genTheme")) $("genTheme").disabled = themeDisabled;
       if ($("genThemeField"))
@@ -297,8 +409,12 @@
       refreshStyleMode();
     }
     if ($("styleFreeBtn")) $("styleFreeBtn").addEventListener("click", function () {
+      setStyleChoice("free");
+    });
+    if ($("styleFreeSettingsBtn")) $("styleFreeSettingsBtn").addEventListener("click", function () {
       setStyleMode("free");
     });
+    refreshStyleChoice();
     if ($("styleFixedBtn")) $("styleFixedBtn").addEventListener("click", function () {
       setStyleMode("fixed");
     });
@@ -459,7 +575,7 @@
         errBox.textContent = "כדי שהמערכת תבנה לבד צריך מפתח API חד־פעמי. " +
           PS.AI_PROVIDERS[provider].keyHelp;
         errBox.classList.remove("hidden");
-        $("aiApiKey").focus();
+        errBox.textContent += " המפתח נמצא בהגדרות (⚙ למעלה).";
         return;
       }
       PS.aiSaveKey(provider, key);
@@ -489,6 +605,11 @@
         themeKey: $("genTheme").value,
         styleMode: styleMode,
         audience: $("aiAudience") ? $("aiAudience").value.trim() : "",
+        sources: deckSources,
+        sourceScope: sourceScope,
+        styleGuidance: styleChoice === "free" && $("styleGuidance")
+          ? $("styleGuidance").value.trim() : "",
+        libraryStyleId: styleChoice === "library" ? libraryStyleId : "",
         selfReview: $("aiSelfReview") ? $("aiSelfReview").checked : true,
         visualMode: visualMode,
         imageModel: $("aiIllustrationModel") ? $("aiIllustrationModel").value : "",

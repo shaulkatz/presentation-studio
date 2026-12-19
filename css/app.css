@@ -422,3 +422,51 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 .layer-action-btn:hover:not(:disabled){background:#232736;border-color:#2ea08c}
 .layer-action-btn:disabled{opacity:.35;cursor:default}
 .layer-actions-hint{margin:6px 0 0}
+
+/* Side tool rail: every editor tool reachable without scrolling */
+#toolbar { display: none; }
+#toolRail {
+  width: 76px; flex: none; display: flex; flex-direction: column;
+  gap: 4px; padding: 12px 8px; overflow-y: auto;
+  background: #14161f; border-inline-start: 1px solid #262a3a;
+}
+.rail-tool {
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  background: none; border: 1px solid transparent; border-radius: 10px;
+  color: #cfd3e4; font-size: 11.5px; font-weight: 600; padding: 8px 2px;
+}
+.rail-tool span { font-size: 18px; line-height: 1; }
+.rail-tool:hover { background: #232736; border-color: #31364c; }
+#props { width: 320px; }
+
+/* New deck: audience chips, sources, style library */
+.chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.chip {
+  background: #1b1e29; color: #dfe2ef; border: 1px solid #2c3042;
+  border-radius: 999px; padding: 6px 13px; font-size: 13px; font-weight: 600;
+}
+.chip.on { background: #d4a94e; color: #191204; border-color: #d4a94e; }
+.source-drop {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  border: 1.5px dashed #31364c; border-radius: 12px; padding: 12px;
+}
+.source-drop.drag-over { border-color: #d4a94e; background: rgba(212,169,78,.08); }
+.source-row {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 8px; padding: 7px 10px; margin-top: 6px; font-size: 13.5px;
+  background: #1b1e29; border: 1px solid #2c3042; border-radius: 9px;
+}
+.style-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px; margin: 6px 0 14px;
+}
+.style-card {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  text-align: start; background: #1b1e29; color: #e8eaf2;
+  border: 1.5px solid #2c3042; border-radius: 14px; padding: 14px;
+}
+.style-card:hover { border-color: #4a5070; }
+.style-card.on { border-color: #d4a94e; box-shadow: 0 0 0 1px #d4a94e; }
+.style-swatch { width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(255,255,255,.25); }
+.style-card b { font-size: 15px; }
+.style-blurb { font-size: 12.5px; color: #a7abc0; line-height: 1.45; }

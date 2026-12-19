@@ -177,7 +177,7 @@ function geminiText(text) {
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
 
-  /* sanitize: external/dangerous stripped, inline kept, fonts kept */
+  /* sanitize: external/dangerous stripped, inline kept, offline fonts */
   {
     const dirty = scratchHtml(4).replace("</head>",
       '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Heebo">' +
@@ -191,7 +191,7 @@ function geminiText(text) {
     assert.ok(!clean.includes("evil.example"), "external stripped");
     assert.ok(!clean.includes("onclick"), "event attrs stripped");
     assert.ok(!clean.includes("javascript:"), "javascript urls stripped");
-    assert.ok(clean.includes("fonts.googleapis.com"), "fonts kept");
+    assert.ok(!clean.includes("fonts.googleapis.com"), "offline: external fonts stripped");
     assert.ok(clean.includes("__PS_GOTO__"), "inline js kept");
     assert.strictEqual(PS.countScratchSlides(clean), 4);
     console.log("✓ ניקוי בטיחות: חיצוני ומסוכן בחוץ, ה־HTML של המודל נשאר");

@@ -119,6 +119,11 @@
     if (styleOpts.audience)
       lines.push("קהל היעד: " + styleOpts.audience +
         ". התאם אליו את העומק, הדוגמאות והטון.");
+    if (first && PS.styleDirectionLines)
+      lines = lines.concat(PS.styleDirectionLines(styleOpts));
+    if (PS.sourcesPromptLines)
+      lines = lines.concat(PS.sourcesPromptLines(
+        styleOpts.sources, styleOpts.sourceScope));
     if (styleMode === "free" && PS.freeStylePromptLines) {
       if (first) lines = lines.concat(
         PS.freeStylePromptLines(styleOpts.audience, compact));
@@ -1322,7 +1327,10 @@
     var styleMode = PS.normalizeStyleMode
       ? PS.normalizeStyleMode(opts.styleMode) : (opts.styleMode || "free");
     var styleOpts = { styleMode: styleMode,
-      audience: String(opts.audience || "").trim() };
+      audience: String(opts.audience || "").trim(),
+      sources: opts.sources, sourceScope: opts.sourceScope,
+      styleGuidance: opts.styleGuidance,
+      libraryStyleId: opts.libraryStyleId };
     var contentCount = Math.max(1, slideCount - 2);
     var chunks = outlineChunks(contentCount);
     var data = { slides: [] };

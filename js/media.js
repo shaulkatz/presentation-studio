@@ -447,7 +447,7 @@
     if ($("aiImageBtn")) $("aiImageBtn").addEventListener("click", function () {
       var slide = PS.currentSlide();
       var heading = "";
-      if (slide) {
+      if (slide && slide.elements) {
         var texts = slide.elements.filter(function (el) { return el.type === "text"; });
         texts.sort(function (a, b) { return (b.fontSize || 0) - (a.fontSize || 0); });
         if (texts.length) heading = texts[0].text.split("\n")[0];
@@ -458,19 +458,27 @@
     });
     if ($("aiImageGo")) $("aiImageGo").addEventListener("click", function () {
       var btn = $("aiImageGo"), err = $("aiImageError");
+      var prompt = $("aiImagePrompt").value.trim();
       err.classList.add("hidden");
+      if (!prompt) { err.textContent = "כתבו מה ליצור."; err.classList.remove("hidden"); return; }
       btn.disabled = true;
-      btn.textContent = "⏳ יוצר תמונה…";
-      PS.aiGenerateImage({
-        apiKey: PS.aiLoadKey("gemini"),
-        prompt: $("aiImagePrompt").value,
-        model: $("aiImageModel").value,
-        onRetry: function (attempt, delayMs, err) {
-          btn.textContent = "⏳ השרת עמוס (שגיאה " + (err && err.status) +
-            "), מנסים שוב בעוד " + Math.round(delayMs / 1000) + " שניות…";
-        }
+      btn.textContent = "⏳ Codex יוצר תמונה…";
+      /* Codex from the subscription first, like every illustration
+         in the studio. Paid Gemini only if Codex is unavailable
+         and a key exists in settings. */
+      var codex = PS.generateCodexIllustration
+        ? PS.generateCodexIllustration(prompt, {
+            onRetry: function () { btn.textContent = "⏳ מנסה שוב ב־Codex…"; } })
+        : Promise.reject(new Error("Codex לא זמין"));
+      codex.catch(function (codexErr) {
+        if (!PS.aiLoadKey("gemini")) throw codexErr;
+        btn.textContent = "⏳ Codex לא זמין, עובר לגיבוי…";
+        return PS.aiGenerateImage({
+          apiKey: PS.aiLoadKey("gemini"), prompt: prompt,
+          model: $("aiImageModel") ? $("aiImageModel").value : undefined
+        });
       }).then(function (src) {
-        PS.addImage(src, "נוצר ב־AI (Gemini)");
+        PS.addImage(src, "נוצר ב־AI");
         $("aiImageModal").classList.add("hidden");
         PS.toast("התמונה נוצרה ונוספה לשקף");
       }).catch(function (e) {

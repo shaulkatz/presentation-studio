@@ -61,15 +61,67 @@
     setTimeout(function () { window.print(); }, 60);
   };
 
+  /* One self-contained HTML file that opens in any browser with
+     no server and no internet: external fonts and links are
+     stripped, external images are embedded as data URIs when the
+     browser can fetch them, and anything unreachable becomes a
+     labelled placeholder instead of a broken hole. */
+  PS.makeOfflineHtml = function (html) {
+    var out = String(html || "");
+    out = out.replace(/<link\b[^>]*>/gi, "");
+    out = out.replace(/@import[^;]+;/gi, "");
+    out = out.replace(/url\(\s*(["']?)(?:https?:)?\/\/[^)]*\)/gi, "none");
+    out = out.replace(/\s(?:src|href)\s*=\s*(["'])\/\/[^"']*\1/gi, "");
+    var urls = [];
+    out.replace(/<img\b[^>]*\ssrc\s*=\s*(["'])(https?:\/\/[^"']+)\1/gi,
+      function (m, q, url) { if (urls.indexOf(url) < 0) urls.push(url); return m; });
+    function embed(url) {
+      if (typeof fetch !== "function") return Promise.resolve(null);
+      return fetch(url).then(function (res) {
+        if (!res.ok) throw new Error("fetch");
+        return res.blob();
+      }).then(function (blob) {
+        return new Promise(function (resolve) {
+          var reader = new FileReader();
+          reader.onload = function () { resolve(reader.result); };
+          reader.onerror = function () { resolve(null); };
+          reader.readAsDataURL(blob);
+        });
+      }).catch(function () { return null; });
+    }
+    return Promise.all(urls.map(embed)).then(function (dataUris) {
+      urls.forEach(function (url, i) {
+        if (dataUris[i]) out = out.split(url).join(dataUris[i]);
+      });
+      out = out.replace(/<img\b([^>]*)>/gi, function (m, attrs) {
+        var src = attrs.match(/\ssrc\s*=\s*(["'])(.*?)\1/i);
+        if (!src || /^data:/i.test(src[2])) return m;
+        var alt = (attrs.match(/\salt\s*=\s*(["'])(.*?)\1/i) || [])[2] || "תמונה";
+        return '<div role="img" aria-label="' + alt.replace(/"/g, "&quot;") +
+          '" style="min-height:180px;display:flex;align-items:center;' +
+          'justify-content:center;border:2px dashed currentColor;' +
+          'border-radius:16px;padding:24px;text-align:center;font-size:20px">' +
+          alt.replace(/</g, "&lt;") + "</div>";
+      });
+      /* system font stacks so Hebrew renders everywhere offline */
+      out = out.replace(/font-family\s*:\s*([^;}]+)/gi, function (m, stack) {
+        if (/sans-serif|serif|monospace/i.test(stack)) return m;
+        return "font-family:" + stack + ",'Segoe UI',Arial,sans-serif";
+      });
+      return out;
+    });
+  };
+
   /* Standalone single-file HTML: deck JSON + embedded renderer. */
   PS.exportStandalone = function () {
-    /* From-scratch decks already are one standalone HTML document:
-       export it exactly as the model built it. */
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      download(safeName(PS.state.deck.title) + ".html",
-        PS.finalizeScratchHtml(PS.state.deck.html), "text/html;charset=utf-8");
-      PS.toast("מצגת HTML עצמאית הורדה");
-      return;
+      PS.toast("מכין קובץ אחד שעובד בלי אינטרנט…");
+      return PS.makeOfflineHtml(PS.finalizeScratchHtml(PS.state.deck.html))
+        .then(function (html) {
+          download(safeName(PS.state.deck.title) + ".html", html,
+            "text/html;charset=utf-8");
+          PS.toast("מצגת HTML עצמאית הורדה, נפתחת בכל מחשב בלי אינטרנט");
+        });
     }
     var deck = PS.clone(PS.state.deck);
     var theme = PS.THEMES[deck.theme];
@@ -79,8 +131,7 @@
     var html = "<!DOCTYPE html>\n<html lang=\"he\" dir=\"rtl\">\n<head>\n<meta charset=\"UTF-8\">\n" +
       "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n" +
       "<title>" + escapeHtml(deck.title) + "</title>\n" +
-      "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">\n" +
-      "<link href=\"https://fonts.googleapis.com/css2?family=Heebo:wght@300;400;500;600;700;800;900&family=Assistant:wght@300;400;500;600;700;800&family=Rubik:wght@300;400;500;600;700;800;900&family=Frank+Ruhl+Libre:wght@400;500;700;900&family=Playfair+Display:ital,wght@0,500;0,800;1,600&display=swap\" rel=\"stylesheet\">\n" +
+      "" +
       "<style>" + STANDALONE_CSS + "</style>\n</head>\n<body>\n" +
       "<div id=\"stage\"></div>\n" +
       "<div id=\"notes\" class=\"hidden\"></div>\n" +
@@ -88,8 +139,11 @@
       "<div id=\"progress\"><div id=\"fill\"></div></div>" +
       "<span class=\"hint\">← → ניווט · N הערות · F מסך מלא</span></div>\n" +
       "<script>var DECK = " + json + ";\n" + standaloneMediaJs() + STANDALONE_JS + "<\/script>\n</body>\n</html>";
-    download(safeName(deck.title) + ".html", html, "text/html;charset=utf-8");
-    PS.toast("מצגת HTML עצמאית הורדה");
+    return PS.makeOfflineHtml(html).then(function (offline) {
+      download(safeName(deck.title) + ".html", offline,
+        "text/html;charset=utf-8");
+      PS.toast("מצגת HTML עצמאית הורדה, נפתחת בכל מחשב בלי אינטרנט");
+    });
   };
 
   function escapeHtml(s) {
@@ -270,6 +324,8 @@
     "   if(el.shadow)inner.style.boxShadow='0 24px 48px -18px rgba(0,0,0,.42)';",
     "   var img=document.createElement('img');img.src=el.src;",
     "   img.style.objectFit=el.fit==='contain'?'contain':'cover';inner.appendChild(img)}",
+    "  else if(el.type==='media'){inner.classList.add('el-media');inner.style.overflow='hidden';",
+    "   inner.innerHTML='<'+(el.kind==='audio'?'audio':'video')+' controls src=\"'+el.src+'\" style=\"width:100%;height:100%;object-fit:contain;background:#000\"></'+(el.kind==='audio'?'audio':'video')+'>'}",
     "  else if(el.type==='icon'){inner.classList.add('el-icon');",
     "   inner.innerHTML=iconSvg(el.icon,el.color||undefined)}",
     "  else if(el.type==='chart'){inner.classList.add('el-chart');",

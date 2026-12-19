@@ -1038,15 +1038,9 @@
     var body = $("propsBody");
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
       body.innerHTML = '<div class="props-empty">' +
-        "<b>מצגת מאפס</b><br>המצגת כולה HTML אחד שהמודל כתב, בלי תבניות של המערכת. " +
-        "לחצו על טקסט כדי לערוך אותו במקום. לחצו על תמונה, תרשים או בלוק כדי לבחור, " +
-        "גררו להזזה (קווי עזר ורודים מראים מרכז ויישור לאלמנטים אחרים, " +
-        "האלמנט מתמגנט לקו בעדינות בלי להילכד, Alt תוך כדי גרירה מבטל מגנט), ידיות לשינוי גודל, " +
-        "חצים מזיזים אלמנט נבחר בצעד של 5px ו־Shift+חץ בצעד של 50px, " +
-        "ולחיצה ארוכה על חץ מזיזה ברצף ובחלקות כמו גרירה, Esc מבטל גרירה, " +
-        "Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
-        "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
-        "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
+        "<b>עריכה</b><br>לחצו על כל אלמנט כדי לבחור, גררו להזזה, " +
+        "ידיות לשינוי גודל, לחיצה על טקסט עורכת אותו במקום. " +
+        "הכלים בצד מוסיפים טקסט, צורות ותמונות, כולל תמונת AI מ־Codex.<br><br>" +
         '<div class="layers-panel"><b>שכבות השקף</b>' +
         '<p class="modal-hint">השורה העליונה בקדמת השקף, התחתונה מאחור. ' +
         'לחיצה בוחרת שכבה על השקף, גרירת שורה למעלה או למטה משנה ' +
@@ -1523,11 +1517,40 @@
     PS.renderStage(); PS.renderThumbs(); PS.autosave();
   };
 
+
+  /* From-scratch decks accept inserted elements too: the snippet
+     lands in the current slide, everything else untouched. */
+  function insertScratchSnippet(snippet, toastMsg) {
+    if (!PS.insertIntoScratchSlide) return null;
+    PS.pushHistory();
+    PS.state.deck.html = PS.insertIntoScratchSlide(
+      PS.state.deck.html, PS.state.slideIndex, snippet);
+    if (PS.scratchDeckFromHtml) {
+      var deck = PS.scratchDeckFromHtml(
+        PS.finalizeScratchHtml(PS.state.deck.html), {
+          planner: PS.state.deck.planner,
+          slideCount: PS.countScratchSlides(PS.state.deck.html),
+          themeKey: PS.state.deck.theme });
+      deck.id = PS.state.deck.id;
+      PS.state.deck = deck;
+    }
+    PS.renderAll(); PS.flushAutosave ? PS.flushAutosave() : PS.autosave();
+    if (toastMsg) PS.toast(toastMsg);
+    return true;
+  }
+  PS.insertScratchSnippet = insertScratchSnippet;
+
   /* ---------- add elements ---------- */
   PS.addElement = function (kind) {
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
-      return null;
+      var snippets = {
+        text: '<div class="ps-added-text" style="position:absolute;left:440px;top:310px;width:400px;font-size:40px;font-weight:700;text-align:center;z-index:50">טקסט חדש</div>',
+        rect: '<div class="ps-added-shape" style="position:absolute;left:490px;top:270px;width:300px;height:180px;border-radius:18px;background:#d4a94e;z-index:50"></div>',
+        circle: '<div class="ps-added-shape" style="position:absolute;left:540px;top:260px;width:200px;height:200px;border-radius:50%;background:#5b8e7d;z-index:50"></div>',
+        line: '<div class="ps-added-shape" style="position:absolute;left:440px;top:356px;width:400px;height:6px;background:#d4a94e;z-index:50"></div>'
+      };
+      return insertScratchSnippet(snippets[kind] || snippets.text,
+        "האלמנט נוסף לשקף, אפשר לגרור ולערוך אותו");
     }
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.currentSlide();
@@ -1555,8 +1578,12 @@
 
   PS.addImage = function (src, credit) {
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
-      return null;
+      var safeSrc = String(src || "").replace(/"/g, "&quot;");
+      return insertScratchSnippet(
+        '<img class="ps-added-image" data-ps-filled="editor" src="' + safeSrc +
+        '" alt="' + String(credit || "תמונה").replace(/"/g, "&quot;") +
+        '" style="position:absolute;left:390px;top:170px;width:500px;height:340px;object-fit:cover;border-radius:18px;z-index:50">',
+        "התמונה נוספה לשקף, אפשר לגרור ולשנות גודל");
     }
     var s = PS.currentSlide();
     var maxZ = Math.max.apply(null, s.elements.map(function (e) { return e.z; }).concat([0])) + 1;
@@ -1569,10 +1596,30 @@
     return el;
   };
 
+  PS.addMedia = function (src, kind, name) {
+    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
+      return insertScratchSnippet(kind === "audio"
+        ? '<audio controls src="' + src + '" style="position:absolute;left:390px;bottom:90px;width:500px;z-index:50"></audio>'
+        : '<video controls src="' + src + '" style="position:absolute;left:340px;top:170px;width:600px;height:340px;border-radius:18px;z-index:50;background:#000"></video>',
+        (kind === "audio" ? "הקול" : "הסרטון") + " נוסף לשקף");
+    }
+    var slide = PS.currentSlide();
+    var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
+    PS.pushHistory();
+    var el = PS.newElement("media", { src: src, kind: kind, credit: name || "",
+      x: 340, y: kind === "audio" ? 560 : 170, w: 600,
+      h: kind === "audio" ? 60 : 340, radius: 18, z: maxZ });
+    slide.elements.push(el);
+    PS.state.selectedId = el.id;
+    PS.renderStage(); PS.renderThumbs(); PS.renderProps(); PS.autosave();
+    return el;
+  };
+
   PS.addIcon = function (name) {
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
-      return null;
+      return insertScratchSnippet(
+        '<div class="ps-added-icon" style="position:absolute;left:560px;top:270px;width:160px;height:160px;color:#d4a94e;z-index:50">' + PS.iconSvg(name || "star", "#d4a94e") + '</div>',
+        "נוסף לשקף, אפשר לגרור ולשנות גודל");
     }
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.currentSlide();
@@ -1589,8 +1636,9 @@
 
   PS.addChart = function (chartType) {
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת אובייקטים מהתבנית");
-      return null;
+      return insertScratchSnippet(
+        '<div class="ps-added-chart" style="position:absolute;left:340px;top:170px;width:600px;height:390px;z-index:50">' + PS.chartSvg({chartType: chartType || "bar", chartTitle: "כותרת הגרף", color: "#e8eaf2", accent: "#d4a94e", chartData: [{label:"ראשון",value:42},{label:"שני",value:68},{label:"שלישי",value:35},{label:"רביעי",value:84}]}, 4) + '</div>',
+        "נוסף לשקף, אפשר לגרור ולשנות גודל");
     }
     var th = PS.THEMES[PS.state.deck.theme];
     var s = PS.currentSlide();
@@ -1821,6 +1869,38 @@
     });
     window.addEventListener("resize", function () { PS.renderStage(); PS.renderThumbs(); });
     $("addSlideBtn").addEventListener("click", PS.addSlide);
+    function railClick(id, fn) { if ($(id)) $(id).addEventListener("click", fn); }
+    railClick("railAiImageBtn", function () { $("aiImageBtn").click(); });
+    railClick("railIconBtn", function () { $("iconBtn").click(); });
+    railClick("railChartBtn", function () { $("chartBtn").click(); });
+    railClick("railSearchBtn", function () { $("imageSearchBtn").click(); });
+    railClick("railAnimBtn", function () { $("previewAnimBtn").click(); });
+    railClick("railVideoBtn", function () { $("videoFile").click(); });
+    railClick("railAudioBtn", function () { $("audioFile").click(); });
+    [["videoFile", "video"], ["audioFile", "audio"]].forEach(function (pair) {
+      if (!$(pair[0])) return;
+      $(pair[0]).addEventListener("change", function (e) {
+        var file = e.target.files[0]; e.target.value = "";
+        if (!file) return;
+        if (file.size > 12 * 1024 * 1024) {
+          PS.toast("הקובץ גדול מ־12MB, כדאי גרסה קטנה יותר למצגת עצמאית", 8000);
+          return;
+        }
+        var reader = new FileReader();
+        reader.onload = function () { PS.addMedia(reader.result, pair[1], file.name); };
+        reader.readAsDataURL(file);
+      });
+    });
+    railClick("railLayersBtn", function () {
+      var el = document.querySelector(".layers-panel");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      else PS.toast("שכבות זמינות במצגת מאפס");
+    });
+    railClick("railAiEditBtn", function () {
+      var el = $("aiEditRequest");
+      if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.focus(); }
+      else PS.toast("עריכת AI זמינה במצגת מאפס");
+    });
     $("previewAnimBtn").addEventListener("click", function () {
       PS.renderStage(true);
       setTimeout(function () { PS.renderStage(false); }, 3400);

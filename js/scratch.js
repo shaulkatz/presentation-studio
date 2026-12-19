@@ -130,6 +130,8 @@
       "אתה בונה מצגת שלמה מאפס, כקובץ HTML עצמאי אחד. אין תבנית, אין מערכת עיצוב מוכנה, אין פריסות קבועות: אתה ממציא את העולם החזותי, המבנה, הטיפוגרפיה, הצבעים, האנימציות והחשיפה ההדרגתית בעצמך, מתוך הנושא.",
       "בקשת המשתמש: \"" + request + "\"",
       audience ? "קהל יעד: " + audience + ". התאם אליו עומק, דוגמאות וטון." : "",
+      (PS.styleDirectionLines ? PS.styleDirectionLines(opts).join("\n") : ""),
+      (PS.sourcesPromptLines ? PS.sourcesPromptLines(opts.sources, opts.sourceScope).join("\n") : ""),
       "בדיוק " + slideCount + " שקופיות, לא יותר ולא פחות. כתוב בשפת הבקשה (עברית: lang=\"he\" dir=\"rtl\").",
       "זרע יצירתי לבנייה הזו: " + seed + ". הוא רק תזכורת שהמצגת הזו נבנית עכשיו, לנושא הזה, ולא אמורה להיראות כמו מצגת קודמת. העולם החזותי נובע מהנושא ומהקהל, לא מרשימה מוכנה.",
       "",
@@ -153,7 +155,7 @@
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
       "חוזה טכני מחייב, כדי שהמערכת תוכל להציג, לשמור ולייצא את הקובץ:",
-      "- מסמך HTML שלם אחד: <!DOCTYPE html> ועד </html>, כל ה־CSS בתוך <style> וכל ה־JS בתוך <script> אחד בסוף ה־body. בלי קבצים חיצוניים, חוץ מגופני Google Fonts אם צריך.",
+      "- מסמך HTML שלם אחד: <!DOCTYPE html> ועד </html>, כל ה־CSS בתוך <style> וכל ה־JS בתוך <script> אחד בסוף ה־body. בלי קבצים חיצוניים, בלי גופנים חיצוניים: רק גופני מערכת, כדי שהקובץ ירוץ בלי אינטרנט בכל מחשב.",
       "- כל שקופית היא <section class=\"slide\" data-slide> אחת, בדיוק " + slideCount +
         " כאלה, בלי section מקונן בתוך שקופית. כל שקופית 1280×720, והמסמך ממקם וממדרג אותן למסך בעצמו.",
       "- ניווט: חצים, רווח, לחיצה, גלגלת ומגע כולם קוראים לאותה פונקציית next()/prev(): קודם חושפים את ה־step הבא, עם האנימציה ששייכת לו, ורק אז עוברים שקף. חץ הפוך חוזר אחורה באותו סדר הפוך.",
@@ -286,12 +288,8 @@
       "אלמנט חיצוני");
     strip(/<meta[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, "הפניה אוטומטית");
     strip(/<link[^>]*>/gi, "קישור חיצוני");
-    /* re-add Google Fonts links only */
-    var fonts = String(html || "").match(/<link[^>]*fonts\.googleapis\.com[^>]*>/gi);
-    if (fonts && fonts.length) {
-      out = out.replace(/<\/head\s*>/i, fonts.join("\n") + "\n</head>");
-      removed = removed.filter(function (r) { return r !== "קישור חיצוני"; });
-    }
+    /* No external fonts: the exported file must run offline on
+       any computer, so system font stacks only. */
     strip(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "מאפיין אירוע");
     out = out.replace(/(href|src|action)\s*=\s*(["'])\s*(?:javascript:|data:text\/html)[^"']*\2/gi,
       function (m, attr) { removed.push("קישור מסוכן"); return attr + '="#"'; });
@@ -1825,6 +1823,22 @@
     return out;
   };
 
+
+  /* Insert an element snippet into one slide of a from-scratch
+     deck, before its speaker notes. Everything else stays
+     byte-for-byte identical. */
+  PS.insertIntoScratchSlide = function (html, slideIndex, snippet) {
+    var source = String(html || "");
+    var spans = slideSpansOf(source);
+    var span = spans[Math.max(0, Math.min(spans.length - 1, slideIndex || 0))];
+    if (!span) return source;
+    var body = source.slice(span.start, span.end);
+    var notesAt = body.search(/<aside\b[^>]*class\s*=\s*["'][^"']*notes/i);
+    var closeAt = body.toLowerCase().lastIndexOf("</section>");
+    var at = notesAt >= 0 ? notesAt : (closeAt >= 0 ? closeAt : body.length);
+    return source.slice(0, span.start + at) + "\n" + snippet + "\n" +
+      source.slice(span.start + at);
+  };
 
   /* ---------- direct text editing in the editor ----------
      The deck iframe stays sandboxed (allow-scripts only), so the
@@ -4306,7 +4320,10 @@
       var prompt = PS.buildScratchPrompt({
         request: request, slideCount: slideCount, audience: opts.audience,
         visualMode: opts.visualMode, styleMode: opts.styleMode,
-        themeKey: opts.themeKey, seed: opts.seed
+        themeKey: opts.themeKey, seed: opts.seed,
+        sources: opts.sources, sourceScope: opts.sourceScope,
+        styleGuidance: opts.styleGuidance,
+        libraryStyleId: opts.libraryStyleId
       });
       return generate(prompt, plannerLabel === "Codex מקומי"
         ? "Codex מקומי בונה את המצגת מאפס מהמנוי: עיצוב, פריסה ואנימציות בלי תבניות…"
@@ -4320,7 +4337,27 @@
         companionAvailable: companionAvailable });
       return fillIllustrations(reviewed.html, fillOpts, onStatus)
         .then(function (filled) {
-          var finalHtml = PS.finalizeScratchHtml(filled.html);
+          var withMedia = filled.html;
+          (opts.sources || []).forEach(function (src) {
+            if (!src.mediaDataUri) return;
+            var esc = src.name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            var re = new RegExp("(<(?:video|audio)\\b[^>]*data-source-media=[\"']" +
+              esc + "[\"'][^>]*?)>", "gi");
+            if (re.test(withMedia)) {
+              withMedia = withMedia.replace(re,
+                "$1 src=\"" + src.mediaDataUri + "\">");
+            } else {
+              /* model forgot the placeholder: append the media to
+                 the second slide rather than losing the source */
+              withMedia = PS.insertIntoScratchSlide(withMedia, 1,
+                (src.kind === "video"
+                  ? '<video controls src="' + src.mediaDataUri +
+                    '" style="position:absolute;left:340px;top:170px;width:600px;height:340px;border-radius:18px;z-index:50;background:#000"></video>'
+                  : '<audio controls src="' + src.mediaDataUri +
+                    '" style="position:absolute;left:390px;bottom:90px;width:500px;z-index:50"></audio>'));
+            }
+          });
+          var finalHtml = PS.finalizeScratchHtml(withMedia);
           var deck = PS.scratchDeckFromHtml(finalHtml, {
             planner: plannerLabel, slideCount: slideCount,
             themeKey: opts.themeKey, reviewSummary: reviewed.summary,
