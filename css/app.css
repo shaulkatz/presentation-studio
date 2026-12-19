@@ -447,9 +447,20 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 }
 .chip.on { background: #d4a94e; color: #191204; border-color: #d4a94e; }
 .source-drop {
+  position: relative;
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   border: 1.5px dashed #31364c; border-radius: 12px; padding: 12px;
   cursor: pointer;
+}
+/* Not display:none: a display:none file input can refuse
+   programmatic/label activation in some browsers. Keep it
+   rendered but invisible and focusable. */
+.visually-hidden-file {
+  position: absolute; width: 1px; height: 1px; opacity: 0;
+  overflow: hidden; padding: 0; border: 0;
+}
+.source-drop:focus-within {
+  outline: 2px solid #d4a94e; outline-offset: 2px;
 }
 .source-drop:hover { border-color: #4a5070; }
 .source-drop:focus-visible {

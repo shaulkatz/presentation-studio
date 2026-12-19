@@ -46,14 +46,22 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
                     "sourceBeyondBtn", "styleFreeBtn", "styleLibraryBtn",
                     "styleGuidance", "styleLibraryGrid"])
     assert(gen.includes('id="' + id + '"'), id + " missing");
-  /* Regression: the upload button and drop area had no listeners
-     at all, so clicking did nothing. The wiring must open the
-     picker from the button and the area, take picked files,
-     reset the input, and accept drops. */
+  /* Regression: the upload button did nothing for the user twice.
+     First it had no listeners; then the fixed JS apparently never
+     reached his browser (stale cache / Pages deploy lag). Opening
+     the picker is therefore native label activation, independent
+     of JS, the input is not display:none, and a watchdog reloads
+     once with a cache-busting URL if app.js is stale. */
   const uploadJs = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
-  assert(/sourcePickBtn/.test(uploadJs) &&
-    /input\.click\(\)/.test(uploadJs),
-    "pick button opens the file picker");
+  assert(/<label id="sourceDrop"[^>]*for="sourceFiles"/.test(index),
+    "drop area is a native label for the file input");
+  assert(!/<input type="file" id="sourceFiles"[^>]*class="hidden"/.test(index) &&
+    /id="sourceFiles"[^>]*class="visually-hidden-file"/.test(index),
+    "file input is visually hidden, not display:none");
+  assert(/__psSourceUploadWired/.test(uploadJs) &&
+    /__psSourceUploadWired/.test(index) &&
+    /ps-fresh-reload/.test(index),
+    "stale-JS watchdog compares the wired flag");
   assert(/input\.addEventListener\("change"/.test(uploadJs) &&
     /addSourceFiles\(input\.files\)/.test(uploadJs) &&
     /input\.value = ""/.test(uploadJs),
@@ -62,9 +70,8 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     /addSourceFiles\(files\)/.test(uploadJs) &&
     /drop\.addEventListener\("dragover"|"dragenter", "dragover"/.test(uploadJs),
     "drop area accepts dragged files");
-  assert(/drop\.addEventListener\("click"/.test(uploadJs) &&
-    /drop\.addEventListener\("keydown"/.test(uploadJs),
-    "whole drop area is clickable and keyboard reachable");
+  assert(/drop\.addEventListener\("keydown"/.test(uploadJs),
+    "drop area is keyboard reachable");
   /* side tool rail with AI image, video, audio, layers */
   for (const id of ["toolRail", "railAiImageBtn", "railVideoBtn",
                     "railAudioBtn", "railLayersBtn", "railAiEditBtn"])

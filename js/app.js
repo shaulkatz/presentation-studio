@@ -399,30 +399,23 @@
       renderSources();
       processSourceQueue();
     }
-    /* Pick button + drop area. These listeners were missing, so
-       the button looked alive but did nothing and dropping a file
-       navigated the browser to it. The whole dashed area opens
-       the file picker (button included, exactly once), files can
-       be dropped on it, and the area is keyboard reachable. */
+    /* Source upload. Opening the picker is native: #sourceDrop is
+       a <label for="sourceFiles">, so a click opens it even if
+       this file is stale in cache or init died earlier. JS here
+       only queues picked/dropped files and handles the keyboard.
+       The wired flag feeds the stale-JS watchdog in index.html. */
+    PS.addSourceFiles = addSourceFiles;
     (function wireSourceUpload() {
-      var drop = $("sourceDrop"), pick = $("sourcePickBtn"),
-        input = $("sourceFiles");
+      var drop = $("sourceDrop"), input = $("sourceFiles");
       if (!input) return;
+      window.__psSourceUploadWired = "20261219-26";
       function openPicker() { input.click(); }
-      if (pick) pick.addEventListener("click", function (e) {
-        e.stopPropagation();
-        openPicker();
-      });
       input.addEventListener("change", function () {
         addSourceFiles(input.files);
         /* Reset so picking the same file again still fires. */
         input.value = "";
       });
       if (!drop) return;
-      drop.addEventListener("click", function (e) {
-        if (e.target === input) return;
-        openPicker();
-      });
       drop.addEventListener("keydown", function (e) {
         if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
           e.preventDefault();
