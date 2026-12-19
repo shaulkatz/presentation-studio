@@ -2013,12 +2013,15 @@
      release). Undo/redo reloads the stage iframe from the
      restored HTML on the same slide; an earlier in-place DOM
      patch proved unreliable on real decks and was removed. */
+  /* Handles are 32px inside the 1280px-wide deck: on a phone the
+     stage scales to ~0.28, so the old 14px handle was a 4px touch
+     target. 32px is ~9px on a phone and ~18px on desktop. */
   var DRAG_STYLE = "<style data-ps-drag-style>" +
     ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important;touch-action:none!important}" +
     ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
     ".ps-dragging{transition:none!important;animation:none!important;will-change:transform;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
-    ".ps-drag-handle{position:fixed;left:0;top:0;width:14px;height:14px;background:#fff;will-change:transform;" +
-    "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none;pointer-events:auto!important}" +
+    ".ps-drag-handle{position:fixed;left:0;top:0;width:32px;height:32px;background:#fff;will-change:transform;" +
+    "border:3px solid #2ea08c;border-radius:7px;z-index:2147483647;box-sizing:border-box;touch-action:none;pointer-events:auto!important}" +
     /* Generated decks routinely switch pointer-events off on
        labels, text layers and whole content wrappers so clicks
        fall through to their own navigation. In the editor that
@@ -2379,7 +2382,7 @@
     "[r.right,r.top+r.height/2],[r.right,r.bottom],[r.left+r.width/2,r.bottom]," +
     "[r.left,r.bottom],[r.left,r.top+r.height/2]];" +
     "handles.forEach(function(h,i){h.style.transform='translate3d('+" +
-    "(pts[i][0]-7)+'px,'+(pts[i][1]-7)+'px,0)';});}" +
+    "(pts[i][0]-16)+'px,'+(pts[i][1]-16)+'px,0)';});}" +
     "function ensureGuides(){if(guides.length)return;" +
     "['v','h','c'].forEach(function(k){var g=document.createElement('div');" +
     "g.className='ps-drag-guide'+(k==='c'?' ps-drag-center-marker':'');g.style.display='none';" +

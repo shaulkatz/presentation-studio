@@ -1745,10 +1745,10 @@ function geminiText(text) {
       assert.strictEqual(irisHandles.length, 8,
         "exact label selection shows 8 handles");
       assert.strictEqual(irisHandles[0].style.transform,
-        "translate3d(293px,293px,0)",
+        "translate3d(284px,284px,0)",
         "frame starts at the label itself, not the slide corner");
       assert.strictEqual(irisHandles[4].style.transform,
-        "translate3d(473px,329px,0)",
+        "translate3d(464px,320px,0)",
         "frame ends at the label itself, not the slide edge");
       const irisPost = postedD.filter((d) => d.type === "ps-selection").pop();
       assert.ok(irisPost.selected && irisPost.address.tag === "SPAN" &&
@@ -1802,10 +1802,10 @@ function geminiText(text) {
       const rayHandles = body.descendants()
         .filter((el) => el.classList.contains("ps-drag-handle"));
       assert.strictEqual(rayHandles[0].style.transform,
-        "translate3d(73px,173px,0)",
+        "translate3d(64px,164px,0)",
         "frame starts at the rays, not the slide corner");
       assert.strictEqual(rayHandles[4].style.transform,
-        "translate3d(593px,533px,0)",
+        "translate3d(584px,524px,0)",
         "frame ends at the rays, not the slide edge");
       const rayPost = postedD.filter((d) => d.type === "ps-selection").pop();
       assert.ok(rayPost.descriptor.name === "rays" &&
@@ -1837,7 +1837,7 @@ function geminiText(text) {
       const retinaHandles = body.descendants()
         .filter((el) => el.classList.contains("ps-drag-handle"));
       assert.strictEqual(retinaHandles[0].style.transform,
-        "translate3d(753px,73px,0)",
+        "translate3d(744px,64px,0)",
         "retina frame is around the retina only");
       fireD("pointerup", { target: retinaPath, clientX: 950, clientY: 300 });
       /* Generic: an image inside a slide-sized figure frames
