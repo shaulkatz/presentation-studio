@@ -278,5 +278,81 @@ function geminiText(text) {
     console.log("✓ companion: חילוץ HTML ופרומפט מאפס משדות");
   }
 
+  /* 7. Model returns 4 when 8 requested: fragment completion
+        adds exactly the missing slides. */
+  {
+    let calls = 0;
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        calls++;
+        const p = JSON.parse(options.body).prompt;
+        const fragment = [5, 6, 7, 8].map((n) =>
+          '<section class="slide" data-slide><h1>שקופית משלימה ' + n +
+          '</h1><p style="font-size:22px">המשך הסיפור, שלב ' + n + ".</p>" +
+          '<aside class="notes">הערות לשקופית ' + n + ".</aside></section>"
+        ).join("\n");
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: p.includes("שקופיות נוספות") ? fragment : scratchHtml(4) }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const deck = await PS.aiBuildDeck({
+      planner: "codex", provider: "gemini", apiKey: "",
+      request: "איך מזגן עובד", slideCount: 8, visualMode: "none",
+      selfReview: false, retryDelays: [1, 1, 1], onStatus: () => {}
+    });
+    assert.strictEqual(deck.slides.length, 8, "4 completed to exactly 8");
+    assert.strictEqual(PS.countScratchSlides(deck.html), 8);
+    assert.strictEqual(calls, 2, "one build + one fragment completion");
+    console.log("✓ מודל החזיר 4 מתוך 8: הושלם בדיוק ל־8");
+  }
+
+  /* 8. Model stubbornly returns 4: clear failure with completion
+        flag, never a silent 4-slide deck. */
+  {
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        const p = JSON.parse(options.body).prompt;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: p.includes("שקופיות נוספות") ? "אין לי עוד שקופיות"
+            : scratchHtml(4) }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    let failure = null;
+    try {
+      await PS.aiBuildDeck({
+        planner: "codex", provider: "gemini", apiKey: "",
+        request: "איך מזגן עובד", slideCount: 8, visualMode: "none",
+        selfReview: false, retryDelays: [1, 1, 1], onStatus: () => {}
+      });
+    } catch (err) { failure = err; }
+    assert.ok(failure, "build must fail, not resolve with 4");
+    assert.strictEqual(failure.needsCompletion, true, "completion flag");
+    assert.strictEqual(failure.requestedSlideCount, 8);
+    assert.ok(failure.message.includes("לא נבנתה עם פחות"), "clear message");
+    console.log("✓ מודל עקשן על 4: כשלון ברור עם דגל השלמה");
+  }
+
+  /* 9. Counting ignores script/style/comment mentions of slides. */
+  {
+    const tricky = scratchHtml(4).replace("</body>",
+      "<script>var t='<section class=\"slide\">x</section>" +
+      "<section class=\"slide\">y</section>" +
+      "<section class=\"slide\">z</section>" +
+      "<section class=\"slide\">w</section>';<\/script>" +
+      "<!-- <section class=\"slide\"> --></body>");
+    assert.strictEqual(PS.countScratchSlides(tricky), 4,
+      "only real sections counted");
+    assert.strictEqual(PS.scratchSlideInfo(tricky).length, 4);
+    console.log("✓ ספירה אמינה: אזכורים בקוד לא נספרים כשקופיות");
+  }
+
   console.log("All scratch mock tests passed.");
 })().catch((err) => { console.error(err); process.exit(1); });

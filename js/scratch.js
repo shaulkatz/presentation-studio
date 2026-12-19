@@ -141,12 +141,27 @@
     return { html: out, removed: removed };
   };
 
-  var SLIDE_RE = /<section\b[^>]*class\s*=\s*(["'])[^"']*\bslide\b[^"']*\1[^>]*>/gi;
+  /* Reliable slide counting: only real <section> tags in markup.
+     Script/style/comment text is stripped first, so a JS string or
+     CSS comment mentioning section.slide can never inflate the
+     count (that let a 4-slide deck pass as 8). A slide is a section
+     whose class list contains "slide" or that carries data-slide. */
+  function markupOnly(html) {
+    return String(html || "")
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
+      .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "");
+  }
+  function slideSectionTags(html) {
+    var tags = markupOnly(html).match(/<section\b[^>]*>/gi) || [];
+    return tags.filter(function (tag) {
+      if (/\bdata-slide\b/i.test(tag)) return true;
+      var cls = tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+      return !!(cls && cls[2].split(/\s+/).indexOf("slide") >= 0);
+    });
+  }
   PS.countScratchSlides = function (html) {
-    var m = String(html || "").match(SLIDE_RE);
-    if (m) return m.length;
-    var alt = String(html || "").match(/<section\b[^>]*\bdata-slide\b[^>]*>/gi);
-    return alt ? alt.length : 0;
+    return slideSectionTags(html).length;
   };
 
   function stripTags(s) {
@@ -159,26 +174,28 @@
      bar and the presenter. Slides are not nested (prompt contract),
      so a split on slide sections is enough. */
   PS.scratchSlideInfo = function (html) {
-    var parts = String(html || "").split(SLIDE_RE);
-    /* split with a capture group interleaves the quote captures */
+    var markup = markupOnly(html);
     var infos = [];
-    for (var i = 1; i < parts.length; i += 2) {
-      var body = parts[i + 1] || "";
+    var re = /<section\b[^>]*>/gi;
+    var starts = [];
+    var m;
+    while ((m = re.exec(markup)) !== null) {
+      var tag = m[0];
+      var cls = tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+      if (/\bdata-slide\b/i.test(tag) ||
+          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
+        starts.push({ at: m.index, end: m.index + tag.length });
+    }
+    starts.forEach(function (s, i) {
+      var body = markup.slice(s.end,
+        i + 1 < starts.length ? starts[i + 1].at : markup.length);
       var notes = "";
       var nm = body.match(/<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>([\s\S]*?)<\/aside\s*>/i);
       if (nm) notes = stripTags(nm[2]);
       var hm = body.match(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/i);
       infos.push({ heading: hm ? stripTags(hm[1]) : "", notes: notes,
         textLength: stripTags(body).length });
-    }
-    if (!infos.length) {
-      var alt = String(html || "").split(/<section\b[^>]*\bdata-slide\b[^>]*>/gi);
-      for (var j = 1; j < alt.length; j++) {
-        var hm2 = alt[j].match(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]\s*>/i);
-        infos.push({ heading: hm2 ? stripTags(hm2[1]) : "", notes: "",
-          textLength: stripTags(alt[j]).length });
-      }
-    }
+    });
     return infos;
   };
 
@@ -310,13 +327,35 @@
   };
 
   function trimExtraSlides(html, expected) {
-    /* remove slide sections beyond the expected count */
-    var count = 0, out = "", rest = String(html);
-    var re = /<section\b[^>]*class\s*=\s*(["'])[^"']*\bslide\b[^"']*\1[^>]*>[\s\S]*?<\/section\s*>/gi;
-    out = rest.replace(re, function (m) {
-      count++;
-      return count <= expected ? m : "";
-    });
+    /* remove whole slide sections beyond the expected count,
+       respecting nested sections inside a slide */
+    var src = String(html);
+    var re = /<\/?section\b[^>]*>/gi;
+    var m, slideIndex = 0, depth = 0, removing = false;
+    var out = "", last = 0;
+    while ((m = re.exec(src)) !== null) {
+      var tag = m[0];
+      var isClose = tag.charAt(1) === "/";
+      if (!isClose && depth === 0) {
+        var cls = tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+        var isSlide = /\bdata-slide\b/i.test(tag) ||
+          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0);
+        if (isSlide) {
+          slideIndex++;
+          depth = 1;
+          removing = slideIndex > expected;
+          if (removing) out += src.slice(last, m.index);
+          continue;
+        }
+      } else if (depth > 0) {
+        depth += isClose ? -1 : 1;
+        if (depth === 0 && removing) {
+          last = m.index + tag.length;
+          removing = false;
+        }
+      }
+    }
+    out += src.slice(last);
     return out;
   }
 
@@ -496,27 +535,92 @@
         });
     }
 
+    function countError(count) {
+      var err = new Error("המודל החזיר " + count + " שקופיות במקום " +
+        slideCount + " גם אחרי בקשות השלמה. המצגת לא נבנתה עם פחות " +
+        "מהמבוקש. לחצו על כפתור ההשלמה כדי לבנות שוב ל־" + slideCount +
+        " שקופיות, או בחרו במפורש את מצב תבניות המערכת כגיבוי.");
+      err.needsCompletion = true;
+      err.requestedSlideCount = slideCount;
+      err.actualSlideCount = count;
+      return err;
+    }
+
+    /* Insert extra slide sections before the deck's own script /
+       closing body, so existing navigation picks them up. */
+    function insertSlides(html, fragment) {
+      var scriptAt = html.search(/<script\b[^>]*>(?![\s\S]*<script\b)/i);
+      var bodyAt = html.toLowerCase().lastIndexOf("</body>");
+      var at = scriptAt >= 0 ? scriptAt : (bodyAt >= 0 ? bodyAt : html.length);
+      return html.slice(0, at) + "\n" + fragment + "\n" + html.slice(at);
+    }
+
     function ensureCount(html, attempt) {
       var count = PS.countScratchSlides(html);
       if (count === slideCount) return Promise.resolve(html);
-      if (attempt >= 2) {
-        if (count > slideCount) {
-          var trimmed = trimExtraSlides(html, slideCount);
-          if (PS.countScratchSlides(trimmed) === slideCount) return Promise.resolve(trimmed);
-        }
-        throw new Error("המודל החזיר " + count + " שקופיות במקום " + slideCount +
-          " גם אחרי תיקונים. נסו שוב, או בחרו במפורש את מצב תבניות המערכת כגיבוי.");
+      if (count > slideCount) {
+        var trimmed = trimExtraSlides(html, slideCount);
+        if (PS.countScratchSlides(trimmed) === slideCount)
+          return Promise.resolve(trimmed);
       }
+      if (attempt >= 4) throw countError(count);
+      var missing = slideCount - count;
       onStatus("המודל החזיר " + count + " שקופיות במקום " + slideCount +
-        ", מבקש תיקון למספר המדויק…");
-      var fixPrompt = [
-        "הנה מצגת HTML שבנית. יש בה " + count + " שקופיות section.slide, אבל נדרשות בדיוק " +
-          slideCount + ". תקן את המסמך: הוסף או הסר שקופיות שלמות בלי לשבור את העיצוב,",
-        "שמור על כל החוזה הטכני (section.slide, step, notes, __PS_GOTO__), והחזר אך ורק את מסמך ה־HTML המלא המתוקן.",
-        "", html
+        ", מבקש להשלים עוד " + missing + " שקופיות…");
+      /* Ask only for the missing slides, not a full rewrite: a full
+         document fix prompt is huge and models kept returning the
+         same short deck. A small fragment is reliable to insert. */
+      var headings = PS.scratchSlideInfo(html).map(function (s, i) {
+        return (i + 1) + ". " + (s.heading || "(בלי כותרת)");
+      }).join("\n");
+      var fragPrompt = [
+        "מצגת HTML בנושא: \"" + request + "\" נבנתה עם " + count +
+          " שקופיות, אבל נדרשות בדיוק " + slideCount + ".",
+        "השקופיות הקיימות:",
+        headings,
+        "כתוב עכשיו בדיוק " + missing + " שקופיות נוספות שממשיכות את הסיפור " +
+          "ומשלימות אותו, בלי לחזור על הקיימות. כל שקופית היא " +
+          "<section class=\"slide\" data-slide> אחת שלמה, 1280×720, עם כותרת, " +
+          "ויזואליה שמסבירה (SVG עם תוויות בעברית על החלקים), שלבי " +
+          "class=\"step\" data-step לחשיפה הדרגתית, והערות דובר ב־<aside class=\"notes\">.",
+        "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
+          "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות.",
+        "החזר אך ורק את " + missing + " תגיות ה־section, בלי מסמך HTML, " +
+          "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
+          "בלי הסברים ובלי גדרות Markdown."
       ].join("\n");
-      return generate(fixPrompt, "מתקן את מספר השקופיות ל־" + slideCount + "…")
-        .then(function (fixed) { return ensureCount(fixed, attempt + 1); });
+      return withHeartbeat(function () { return providerCall(fragPrompt); })
+        .then(function (text) {
+          var raw = String(text || "").replace(/```(?:html)?/gi, "");
+          var fragCount = PS.countScratchSlides(raw);
+          if (fragCount > missing) raw = trimExtraSlides(raw, missing);
+          if (PS.countScratchSlides(raw) < 1)
+            throw new Error("fragment empty");
+          var start = raw.search(/<section\b/i);
+          var fragment = PS.sanitizeScratchHtml(raw.slice(start)).html;
+          var merged = insertSlides(html, fragment);
+          var mergedCount = PS.countScratchSlides(merged);
+          if (mergedCount <= count) throw new Error("fragment did not add slides");
+          onStatus("הושלמו שקופיות: עכשיו " + mergedCount + " מתוך " +
+            slideCount + "…");
+          return ensureCount(merged, attempt + 1);
+        })
+        .catch(function (err) {
+          if (err && err.needsCompletion) throw err;
+          /* Fragment route failed: one full-document rewrite try,
+             then keep looping until the attempt budget ends. */
+          var fixPrompt = [
+            "הנה מצגת HTML שבנית. יש בה " + count + " שקופיות section.slide, אבל נדרשות בדיוק " +
+              slideCount + ". הוסף שקופיות שלמות בלי לשבור את העיצוב,",
+            "שמור על כל החוזה הטכני (section.slide, step, notes, __PS_GOTO__), והחזר אך ורק את מסמך ה־HTML המלא המתוקן.",
+            "", html
+          ].join("\n");
+          return generate(fixPrompt, "מתקן את מספר השקופיות ל־" + slideCount + "…")
+            .then(function (fixed) {
+              var fixedCount = PS.countScratchSlides(fixed);
+              return ensureCount(fixedCount > count ? fixed : html, attempt + 1);
+            });
+        });
     }
 
     function selfReview(html) {
@@ -582,6 +686,11 @@
             planner: plannerLabel, slideCount: slideCount,
             themeKey: opts.themeKey, reviewSummary: reviewed.summary,
             visualSummary: filled.summary });
+          /* Final gate: never resolve with fewer (or more) slides
+             than requested, whatever path produced the HTML. */
+          if (deck.slides.length !== slideCount ||
+              PS.countScratchSlides(finalHtml) !== slideCount)
+            throw countError(PS.countScratchSlides(finalHtml));
           deck.modelSlideCount = deck.slides.length;
           deck.locallyCompletedCount = 0;
           onStatus("נוצרו " + deck.slides.length +

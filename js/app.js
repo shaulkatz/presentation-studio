@@ -471,6 +471,14 @@
           progress.classList.remove("hidden");
         }
         btn.dataset.retry = "1";
+        /* Slide-count failure: explicit completion button, never a
+           silent short deck. */
+        var completeBtn = $("completeSlidesBtn");
+        if (completeBtn && err && err.needsCompletion) {
+          completeBtn.textContent = "השלם מהמודל: בנה שוב ל־" +
+            (err.requestedSlideCount || chosenCount) + " שקופיות";
+          completeBtn.classList.remove("hidden");
+        }
       }).then(function () {
         btn.disabled = false;
         btn.textContent = btn.dataset.retry
