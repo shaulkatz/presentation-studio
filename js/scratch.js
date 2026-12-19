@@ -1965,10 +1965,10 @@
     "(function(){",
     "var PRES=!!window.__PS_PRESENTER__;",
     "var EDITOR=!PRES&&!!window.__PS_EDITOR__;",
-    "/* Thumbnail preview: one slide, deck scripts stripped for",
-    "   weight, so the deck's own fit/position script never runs",
-    "   and the slide can sit at its CSS default, a small corner",
-    "   of the frame. The bridge must land it filling the frame. */",
+    "/* Thumbnail preview: same deck and scripts as the stage,",
+    "   opened at its slide. If the deck's fit/position script",
+    "   still leaves the slide in a corner of the frame, the",
+    "   bridge must land it filling the frame. */",
     "var THUMB=EDITOR&&!!window.__PS_THUMB__;",
     "/* Deck direction decides click zones: Hebrew RTL decks go",
     "   forward to the left, so back is the right edge. Arrows",
@@ -2824,6 +2824,69 @@
       source.slice(span.start + at);
   };
 
+  /* ---------- add / duplicate / delete a slide ----------
+     A from-scratch deck is code, but adding a slide is not a
+     template operation: the new <section class="slide"> goes
+     into the deck HTML itself, after the current slide and
+     before the deck scripts, so the deck's own navigation,
+     the bridge, thumbnails and export all see it like any
+     other slide. Duplicate copies the exact section; delete
+     removes exactly it. Everything else stays byte-for-byte. */
+  function exactSlideEnd(src, start) {
+    var re = /<\/?section\b[^>]*>/gi;
+    re.lastIndex = start;
+    var depth = 0, m;
+    while ((m = re.exec(src)) !== null) {
+      if (m[0].charAt(1) === "/") {
+        depth--;
+        if (depth === 0) return m.index + m[0].length;
+      } else if (!/\/>$/.test(m[0])) depth++;
+    }
+    return -1;
+  }
+  function scratchSlideSpan(html, index) {
+    var src = String(html || "");
+    var starts = PS.topLevelSlideStarts(src);
+    var i = Math.max(0, Math.min(starts.length - 1,
+      parseInt(index, 10) || 0));
+    if (!starts.length) return null;
+    var end = exactSlideEnd(src, starts[i].at);
+    if (end < 0) return null;
+    return { src: src, index: i, count: starts.length,
+      start: starts[i].at, end: end };
+  }
+  PS.addScratchSlide = function (html, afterIndex) {
+    var span = scratchSlideSpan(html, afterIndex);
+    if (!span) return null;
+    var bg = PS.scratchDeckBackground
+      ? PS.scratchDeckBackground(span.src) : "#14161f";
+    var lum = /^#[0-9a-f]{6}$/i.test(bg) ? hexLuminance(bg) : null;
+    var ink = lum != null && lum > 0.45 ? "#16181f" : "#f4f1e8";
+    var slide = '\n<section class="slide ps-added-slide" ' +
+      'style="width:1280px;height:720px;box-sizing:border-box;' +
+      'padding:72px 88px;background:' + bg + ';color:' + ink + ';' +
+      'font-family:inherit;overflow:hidden">' +
+      '<h1 style="font-size:54px;line-height:1.15;margin:0 0 28px">' +
+      'כותרת חדשה</h1>' +
+      '<p style="font-size:30px;line-height:1.6;margin:0">' +
+      'טקסט השקופית</p>' +
+      '<aside class="notes"></aside></section>\n';
+    return span.src.slice(0, span.end) + slide +
+      span.src.slice(span.end);
+  };
+  PS.duplicateScratchSlide = function (html, index) {
+    var span = scratchSlideSpan(html, index);
+    if (!span) return null;
+    var copy = span.src.slice(span.start, span.end);
+    return span.src.slice(0, span.end) + "\n" + copy +
+      span.src.slice(span.end);
+  };
+  PS.deleteScratchSlide = function (html, index) {
+    var span = scratchSlideSpan(html, index);
+    if (!span || span.count <= 1) return null;
+    return span.src.slice(0, span.start) + span.src.slice(span.end);
+  };
+
   /* ---------- direct text editing in the editor ----------
      The deck iframe stays sandboxed (allow-scripts only), so the
      parent cannot touch its DOM and deck code cannot reach the
@@ -3055,6 +3118,63 @@
     "return tag==='G'&&!!elementName(el);}" +
     "function isSvgShape(el){return /^(PATH|LINE|POLYLINE|POLYGON|CIRCLE|" +
     "ELLIPSE|RECT|USE|IMAGE)$/.test(el.tagName.toUpperCase());}" +
+    "/* A data chart is ONE element in selection, never one bar." +
+    "   Clicking a bar, a value label or an axis tick selects the" +
+    "   whole chart (frame around it, drag/resize/AI-edit act on" +
+    "   it as a unit); Alt+click still reaches the exact bar." +
+    "   Recognised by chart class/data-chart, by an SVG with" +
+    "   plotted rects and numeric labels, or structurally: an" +
+    "   ancestor holding at least three bar-like parts with" +
+    "   numeric labels, at chart size, not slide size. A long" +
+    "   text (a title above the chart) is not hijacked. */" +
+    "function chartClass(el){try{if(el.getAttribute&&" +
+    "el.getAttribute('data-chart')!=null)return true;}catch(e){}" +
+    "return /(^|\\s)(chart|graph|plot|bar-chart|line-chart|" +
+    "column-chart|forest-plot|chart-wrap|chart-container|" +
+    "graph-wrap|bars|columns)(\\s|$)/i.test(classNameOf(el));}" +
+    "function barLike(el){return /(^|\\s)(bar|column|pillar|" +
+    "bar-fill|col-fill)(\\s|$)/i.test(classNameOf(el))||" +
+    "!!(el.getAttribute&&el.getAttribute('data-value')!=null);}" +
+    "function numericLabels(el){var m=String(el.textContent||'')" +
+    ".match(/-?\\d+(?:[.,]\\d+)?/g);return m?m.length:0;}" +
+    "function isChartRoot(el,slide){if(!el||el===slide)return false;" +
+    "var tag=el.tagName.toUpperCase();" +
+    "if(/^(SECTION|BODY|HTML|ASIDE|SCRIPT|STYLE)$/.test(tag))return false;" +
+    "var sr=slide?slide.getBoundingClientRect():null;" +
+    "var r=el.getBoundingClientRect?el.getBoundingClientRect():null;" +
+    "if(sr&&r&&r.width>=sr.width*0.97&&r.height>=sr.height*0.97)" +
+    "return false;" +
+    "if(chartClass(el))return true;" +
+    "if(!el.querySelectorAll)return false;" +
+    "var nodes=el.querySelectorAll('*'),bars=0,rects=0;" +
+    "for(var i=0;i<nodes.length;i++){var n=nodes[i];" +
+    "if(barLike(n))bars++;" +
+    "if(n.tagName.toUpperCase()==='RECT')rects++;}" +
+    "if(tag==='SVG')return rects>=3&&numericLabels(el)>=2;" +
+    "if(bars<3||numericLabels(el)<2)return false;" +
+    "if(sr&&r&&rectArea(r)>rectArea(sr)*0.92)return false;" +
+    "/* bars, not cards: most bar-like parts carry no prose */" +
+    "var prose=0;for(var j=0;j<nodes.length;j++)" +
+    "if(barLike(nodes[j])&&normText(nodes[j].textContent).length>24)prose++;" +
+    "return prose<=bars/3;}" +
+    "function chartRootFor(t,slide){if(!t||!slide)return null;" +
+    "var txt=normText(t.textContent);" +
+    "if(isTextLeaf(t)&&txt.length>40&&!/^-?[\\d.,%\\s]+$/.test(txt))" +
+    "return null;" +
+    "var named=null,structural=null,n=t;" +
+    "while(n&&n!==slide){" +
+    "if(chartClass(n)&&isChartRoot(n,slide))named=n;" +
+    "else if(!structural&&isChartRoot(n,slide))structural=n;" +
+    "n=n.parentElement;}" +
+    "if(named)return named;" +
+    "if(!structural)return null;" +
+    "/* include an axis/labels wrapper one level up when it adds" +
+    "   only short label text, so the frame covers the chart */" +
+    "var up=structural.parentElement;" +
+    "if(up&&up!==slide&&isChartRoot(up,slide)&&" +
+    "normText(up.textContent).length<=" +
+    "normText(structural.textContent).length+48)return up;" +
+    "return structural;}" +
     "/* Exact element at the point inside a large container: the" +
     "   smallest text/media/SVG-part/block descendant under the" +
     "   cursor, never the container itself. A named SVG group" +
@@ -3063,7 +3183,8 @@
     "   retina arc), whose bounding box merely covers the point" +
     "   although nothing of it is painted there. */" +
     "function descendantAt(el,x,y){if(x==null||y==null||!el.querySelectorAll)" +
-    "return null;var er=el.getBoundingClientRect(),ea=rectArea(er);" +
+    "return null;if(isChartRoot(el,slideOf(el)))return el;" +
+    "var er=el.getBoundingClientRect(),ea=rectArea(er);" +
     "if(!(ea>0))return null;var best=null,bestScore=null;" +
     "var bestNamed=null,bestNamedArea=null;" +
     "var slide=slideOf(el),sr=slide?slide.getBoundingClientRect():er;" +
@@ -3085,7 +3206,7 @@
     "   only a large scene SVG is picked apart into layers. */" +
     "if(owner&&rectArea(owner.getBoundingClientRect())<=slideArea*0.35)" +
     "continue;}" +
-    "var exact=isTextLeaf(n)||shape||" +
+    "var exact=isTextLeaf(n)||shape||isChartRoot(n,slide)||" +
     "/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag);" +
     "if(a>ea*(exact?0.98:0.65))continue;" +
     "if(!exact&&n.children.length)continue;" +
@@ -3147,6 +3268,7 @@
     "var slide=slideOf(t);if(!slide||t===slide)return null;" +
     "if(t.closest&&t.closest('aside.notes'))return null;" +
     "if(alt)return t;" +
+    "var chart=chartRootFor(t,slide);if(chart)return chart;" +
     "var cell=t.closest?t.closest('td,th,figcaption'):null;" +
     "if(cell&&slideOf(cell)===slide&&isTextLeaf(cell))return cell;" +
     "var tag0=t.tagName.toUpperCase();" +
@@ -3444,7 +3566,8 @@
     "   selects/highlights the exact element when a row is" +
     "   clicked/hovered in the panel. Topmost layer first. */" +
     "var layerHover=null;" +
-    "function layerKind(el){var tag=el.tagName.toUpperCase();" +
+    "function layerKind(el){if(chartClass(el))return 'גרף';" +
+    "var tag=el.tagName.toUpperCase();" +
     "if(isTextLeaf(el)||tag==='TEXT')return 'טקסט';" +
     "if(tag==='IMG'||tag==='IMAGE')return 'תמונה';" +
     "if(tag==='SVG')return 'תרשים';" +
@@ -3462,7 +3585,7 @@
     "var addr=address(el);if(!addr)return;" +
     "var r=el.getBoundingClientRect();" +
     "layers.push({address:addr,descriptor:descriptorOf(el)," +
-    "kind:layerKind(el),depth:depth,z:layerZ(el)," +
+    "kind:isChartRoot(el,slide)?'גרף':layerKind(el),depth:depth,z:layerZ(el)," +
     "width:Math.round(r.width),height:Math.round(r.height)});}" +
     "function walkSvg(el,depth){for(var i=0;i<el.children.length;i++){" +
     "var child=el.children[i],tag=child.tagName.toUpperCase();" +
@@ -3482,6 +3605,7 @@
     "if(el.classList&&(el.classList.contains('ps-drag-handle')||" +
     "el.classList.contains('ps-drag-guide')))return;" +
     "var r=el.getBoundingClientRect();" +
+    "if(isChartRoot(el,slide)){push(el,depth);return;}" +
     "if(isTextLeaf(el)){push(el,depth);return;}" +
     "if(/^(IMG|CANVAS|VIDEO|TABLE)$/.test(tag)){push(el,depth);return;}" +
     "if(tag==='SVG'){if(rectArea(r)<=slideArea*0.35)push(el,depth);" +
@@ -4635,47 +4759,48 @@
     "opacity:1!important;visibility:visible!important;" +
     "clip-path:none!important}</style>";
 
-  /* Thumbnail HTML: only the target slide. Every thumbnail used
-     to load a full copy of the deck, all slides and all embedded
-     illustrations, so a 15-slide article deck opened sixteen
-     heavy iframes at once and the editor stage itself could sit
-     dark and empty while they competed. Styles stay, the bridge
-     stays, deck scripts and the other slides go. */
-  function thumbOnlyHtml(html, startIndex) {
+  /* Thumbnail HTML: the SAME deck the stage renders, scripts
+     and all slides included, opened at the same slide with the
+     same editor-final state. The old preview kept only the
+     target slide and stripped every deck script for weight, so
+     anything the deck script positions, scales, counts or draws
+     (fit-to-screen transform, JS bar heights, counters, canvas
+     charts, class-gated layout) and anything CSS sibling /
+     nth-child / counter rules derive from the other slides
+     rendered differently in the rail than on the stage: a real
+     gap between editor and thumbnails. Weight is handled where
+     it actually hurt: the parent loads thumbnails one at a time
+     after the stage, and embedded media (the megabytes) is
+     stripped only from the slides this thumbnail does not show.
+     The shown slide is byte-for-byte the stage's slide. */
+  function thumbDeckHtml(html, startIndex) {
     var src = String(html || "");
-    var starts = PS.topLevelSlideStarts(src);
-    if (!starts.length) return src;
-    var target = Math.max(0, Math.min(starts.length - 1,
+    var spans = slideSpansOf(src);
+    if (spans.length < 2) return src;
+    var target = Math.max(0, Math.min(spans.length - 1,
       parseInt(startIndex, 10) || 0));
-    var bodyEnd = src.toLowerCase().lastIndexOf("</body>");
-    if (bodyEnd < 0) bodyEnd = src.length;
     var out = "", cursor = 0;
-    starts.forEach(function (st, i) {
-      var end = i + 1 < starts.length ? starts[i + 1].at : bodyEnd;
-      if (i === target) {
-        out += src.slice(cursor, end);
-      } else {
-        out += src.slice(cursor, st.at);
+    spans.forEach(function (span, i) {
+      out += src.slice(cursor, span.start);
+      var body = src.slice(span.start, span.end);
+      if (i !== target) {
+        /* heavy embedded media of slides not shown: the DOM,
+           classes and layout boxes stay (scripts and CSS see
+           the same deck), only the payload goes */
+        body = body
+          .replace(/(\b(?:src|poster|href)\s*=\s*")data:[^"]*"/gi, '$1"')
+          .replace(/(\b(?:src|poster|href)\s*=\s*')data:[^']*'/gi, "$1'")
+          .replace(/url\(\s*(["']?)data:[^)]*\)/gi, "url($1$1)");
       }
-      cursor = end;
+      out += body;
+      cursor = span.end;
     });
     out += src.slice(cursor);
-    /* deck scripts expect every slide; the bridge alone reveals
-       the finished slide for the preview. The bridge sits after
-       the last slide, so preserve it explicitly when the target
-       is not the last slide. */
-    var bridge = (src.match(
-      /<script[^>]*data-ps-bridge[^>]*>[\s\S]*?<\/script\s*>/i) || [""])[0];
-    out = out.replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "");
-    if (bridge)
-      out = /<\/body\s*>/i.test(out)
-        ? out.replace(/<\/body\s*>/i, bridge + "</body>")
-        : out + bridge;
     return out;
   }
   PS.scratchDisplayHtml = function (deck, startIndex, opts) {
     var html = PS.finalizeScratchHtml(deck.html);
-    if (opts && opts.thumb) html = thumbOnlyHtml(html, startIndex);
+    if (opts && opts.thumb) html = thumbDeckHtml(html, startIndex);
     if (opts && (opts.editable || opts.thumb))
       html = /<\/head\s*>/i.test(html)
         ? html.replace(/<\/head\s*>/i, EDITOR_FINAL_STYLE + "</head>")

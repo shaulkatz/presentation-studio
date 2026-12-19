@@ -1773,7 +1773,7 @@ function geminiText(text) {
         editorSrcU.includes('newFrame.style.visibility = "hidden"') &&
         editorSrcU.includes("requestAnimationFrame(swap)"),
         "undo reload is double-buffered behind the old view, no blank stage");
-      assert.ok(editorSrcU.includes("refreshThumbSeamless(i)"),
+      assert.ok(editorSrcU.includes("refreshThumbSeamless(i,"),
         "thumbnails refresh behind old previews on undo, rail never blanks");
       assert.ok(editorSrcU.includes("thumbRebuildGen") &&
         editorSrcU.includes("requestIdleCallback") &&
@@ -2432,6 +2432,33 @@ function geminiText(text) {
       assert.ok(disp.includes("window.__PS_START__=2") &&
         disp.includes("startLocked"),
         "reload starts on editor slide and locks it briefly");
+    }
+    /* A data chart is ONE element in selection: clicking a
+       bar selects the whole chart, not the column. Alt+click
+       still reaches the exact bar. */
+    {
+      const chart = slide.appendChild(new DEl("div", "chart", {},
+        "80 136 113 136 116 171",
+        { left: 100, top: 420, width: 700, height: 260 }));
+      const bars = [80, 136, 113].map((v, k) =>
+        chart.appendChild(new DEl("div", "bar", {}, "",
+          { left: 140 + k * 120, top: 520 - v, width: 70, height: v })));
+      fireD("pointerdown", { target: bars[1], clientX: 290, clientY: 450, pointerId: 2 });
+      assert.ok(chart.classList.contains("ps-drag-selected"),
+        "clicking a bar selects the whole chart");
+      assert.ok(!bars[1].classList.contains("ps-drag-selected"),
+        "the single column is not the selection");
+      const selPost = postedD.filter((d) => d.type === "ps-selection").pop();
+      assert.ok(selPost && selPost.descriptor &&
+        /chart/.test(selPost.descriptor.className),
+        "AI-edit scope is the chart element");
+      fireD("pointerup", { target: bars[1], clientX: 290, clientY: 450 });
+      fireD("pointerdown", { target: bars[1], clientX: 290, clientY: 450,
+        pointerId: 3, altKey: true });
+      assert.ok(bars[1].classList.contains("ps-drag-selected"),
+        "Alt+click still selects the exact bar");
+      fireD("pointerup", { target: bars[1], clientX: 290, clientY: 450 });
+      console.log("✓ בחירה: הגרף עצמו אלמנט אחד, לא עמודה אחת");
     }
     /* prompt: no hidden duplicate layers */
     const promptBg = PS.buildScratchPrompt
@@ -3248,8 +3275,30 @@ function geminiText(text) {
         "clicking another thumbnail forces that slide on screen");
       assert.strictEqual(broken[0].style.display, "none");
       const thumbHtml = PS.scratchDisplayHtml(edDeck, 1, { thumb: true });
-      assert.strictEqual(PS.countScratchSlides(thumbHtml), 1,
-        "thumbnail loads only its own slide, not the whole deck");
+      /* Regression: gap between stage and side thumbnails. The
+         preview used to keep only its slide and strip deck
+         scripts, so script-positioned/scaled/counted content
+         and sibling CSS rendered differently in the rail. The
+         thumbnail is now the same deck, same scripts, opened
+         at the same slide as the stage. */
+      assert.strictEqual(PS.countScratchSlides(thumbHtml), 3,
+        "thumbnail renders the same deck as the stage");
+      assert.ok(thumbHtml.includes("window.__PS_GOTO__"),
+        "thumbnail keeps the deck script, like the stage");
+      assert.ok(thumbHtml.includes("window.__PS_START__=1"),
+        "thumbnail opens at its slide");
+      {
+        const mediaDeck = PS.scratchDeckFromHtml(
+          scratchHtml(3).replace("שקופית 1",
+            'שקופית 1 <img src="data:image/png;base64,AAAA">')
+            .replace("שקופית 2",
+              'שקופית 2 <img src="data:image/png;base64,BBBB">'), {});
+        const t2 = PS.scratchDisplayHtml(mediaDeck, 1, { thumb: true });
+        assert.ok(t2.includes("base64,BBBB"),
+          "shown slide media kept byte-for-byte");
+        assert.ok(!t2.includes("base64,AAAA"),
+          "heavy media stripped only from slides not shown");
+      }
       assert(thumbHtml.includes("data-ps-bridge"),
         "thumbnail keeps the bridge");
       assert(thumbHtml.includes("window.__PS_EDITOR__=true"));
@@ -3302,6 +3351,42 @@ function geminiText(text) {
         editorSrc.includes("item.frame"),
         "thumbnail scale computed from the real frame, re-applied on load");
       console.log("✓ ממוזערות: השקף ממלא את המסגרת, לא פינה קטנה");
+      /* add / duplicate / delete a slide in a from-scratch deck:
+         real section.slide in the HTML, count follows, the
+         rest of the deck untouched, last slide cannot go */
+      {
+        const base = scratchHtml(3);
+        const added = PS.addScratchSlide(base, 0);
+        assert.strictEqual(PS.countScratchSlides(added), 4,
+          "add inserts a real slide");
+        assert.ok(added.indexOf("כותרת חדשה") <
+          added.indexOf("שקופית 2"),
+          "new slide lands after the current one");
+        assert.ok(added.indexOf("כותרת חדשה") <
+          added.indexOf("window.__PS_GOTO__"),
+          "new slide is before the deck script, so navigation sees it");
+        const dup = PS.duplicateScratchSlide(base, 1);
+        assert.strictEqual(PS.countScratchSlides(dup), 4,
+          "duplicate adds one slide");
+        assert.strictEqual(
+          (dup.match(/שקופית 2 על מזגן/g) || []).length, 2,
+          "duplicated slide content copied exactly");
+        const del = PS.deleteScratchSlide(base, 1);
+        assert.strictEqual(PS.countScratchSlides(del), 2,
+          "delete removes one slide");
+        assert.ok(!del.includes("שקופית 2 על מזגן") &&
+          del.includes("שקופית 3 על מזגן"),
+          "only the deleted slide is gone");
+        assert.strictEqual(PS.deleteScratchSlide(scratchHtml(1), 0), null,
+          "the last slide cannot be deleted");
+        const editorSrc2 = fs.readFileSync(
+          path.join(root, "js/editor.js"), "utf8");
+        assert.ok(editorSrc2.includes("PS.addScratchSlide") &&
+          editorSrc2.includes("scratchSlideAction") &&
+          !editorSrc2.includes("לא בהוספת שקפים מהתבנית"),
+          "editor add/duplicate/delete wired for scratch decks");
+        console.log("✓ שקופיות מאפס: הוספה, שכפול ומחיקה");
+      }
       /* every slide opens complete; staged only for mechanism */
       const revealPrompt = PS.buildScratchPrompt({
         request: "מצגת על מאמר", slideCount: 8 });

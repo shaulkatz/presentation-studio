@@ -408,7 +408,7 @@
   var thumbRefreshTimer = null, thumbRefreshSlides = {}, thumbRefreshHtml = null;
   var scratchNudging = false;
   var thumbAckTimers = {}, thumbAckSeq = 0;
-  var thumbRebuildGen = 0;
+  var thumbRebuildGen = 0, thumbRebuildHtml = null;
   var thumbLoadQueue = [], thumbLoadGen = 0, thumbLoading = false;
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
@@ -458,25 +458,36 @@
         done = true;
         setTimeout(run, 40);
       };
+      var htmlAtLoad = PS.state.deck && PS.state.deck.html;
       item.node.onload = function () {
         scaleThumbFrame(item.frame, item.node);
+        /* deck changed while this preview loaded: it is already
+           stale, refresh it from the current HTML */
+        if (PS.state.deck && PS.state.deck.html !== htmlAtLoad)
+          scheduleThumbRefresh([item.index]);
         next();
       };
       setTimeout(next, 3000);
-      item.node.srcdoc = item.html;
+      /* generate at load time, not queue time: a queued preview
+         used to load the HTML captured when it was queued, so
+         an edit landing before its turn left a stale thumbnail
+         that nothing ever refreshed */
+      item.node.srcdoc = isHtml()
+        ? PS.scratchDisplayHtml(PS.state.deck, item.index, { thumb: true })
+        : item.html;
     };
     if (window.requestIdleCallback)
       requestIdleCallback(run, { timeout: 700 });
     else setTimeout(run, 250);
   }
   function markThumbsCurrent() { thumbHtmlRef = PS.state.deck.html; }
-  function refreshThumbSeamless(i) {
+  function refreshThumbSeamless(i, done) {
     var wrap = $("thumbs");
     var thumb = wrap && wrap.children[i];
-    if (!thumb || !isHtml()) return;
+    if (!thumb || !isHtml()) { if (done) done(false); return; }
     var frame = thumb.querySelector(".thumb-frame");
     var old = frame && frame.querySelector(".thumb-scratch-frame");
-    if (!frame || !old) return;
+    if (!frame) { if (done) done(false); return; }
     var htmlAtStart = PS.state.deck.html;
     var node = document.createElement("iframe");
     node.className = "scratch-frame thumb-scratch-frame";
@@ -489,23 +500,29 @@
     node.style.width = PS.W + "px";
     node.style.height = PS.H + "px";
     scaleThumbFrame(frame, node);
-    if (!node.style.transform) node.style.transform = old.style.transform;
-    node.style.visibility = "hidden";
+    if (!node.style.transform && old)
+      node.style.transform = old.style.transform;
+    if (old) node.style.visibility = "hidden";
     var swapped = false;
-    node.onload = function () {
-      if (swapped || node.parentNode !== frame) return;
+    var swap = function () {
+      if (swapped) return;
       swapped = true;
+      if (node.parentNode !== frame) { if (done) done(false); return; }
       requestAnimationFrame(function () {
         scaleThumbFrame(frame, node);
         node.style.visibility = "";
-        if (old.parentNode === frame) frame.removeChild(old);
-        if (PS.state.deck.html !== htmlAtStart) scheduleThumbRefresh([i]);
+        if (old && old.parentNode === frame) frame.removeChild(old);
+        if (PS.state.deck.html !== htmlAtStart)
+          scheduleThumbRefresh([i]);
+        if (done) done(true);
       });
     };
+    node.onload = swap;
     frame.appendChild(node);
-    setTimeout(function () {
-      if (!swapped && node.parentNode === frame) frame.removeChild(node);
-    }, 6000);
+    /* a lost onload must not discard the fresh preview and keep
+       the stale one forever (the rail was already marked
+       current): swap anyway, like the stage does */
+    setTimeout(swap, 6000);
   }
   /* Undo/redo: thumbnails must be rebuilt from the restored
      HTML, never reused from the pre-undo deck. Clearing the
@@ -513,6 +530,8 @@
      pending refreshes for the old HTML are dropped. */
   PS.invalidateScratchThumbs = function () {
     thumbHtmlRef = null;
+    thumbRebuildHtml = null;
+    thumbRebuildGen++;
     thumbRefreshSlides = {};
     thumbRefreshHtml = null;
     if (thumbRefreshTimer) {
@@ -546,8 +565,22 @@
         scheduleThumbRefresh([]);
         return;
       }
-      markThumbsCurrent();
-      slides.forEach(function (i) { refreshThumbSeamless(+i); });
+      /* marked current only once every preview actually
+         swapped: marking first meant a failed refresh left a
+         stale thumbnail that no later render ever retried */
+      var pending = slides.length, failed = [];
+      if (!pending) { markThumbsCurrent(); return; }
+      slides.forEach(function (i) {
+        refreshThumbSeamless(+i, function (ok) {
+          if (!ok) failed.push(+i);
+          if (--pending > 0) return;
+          if (thumbRefreshHtml !== PS.state.deck.html) return;
+          if (failed.length) {
+            failed.forEach(function (f) { thumbRefreshSlides[f] = true; });
+            setTimeout(function () { scheduleThumbRefresh([]); }, 800);
+          } else markThumbsCurrent();
+        });
+      });
     }, scratchNudging ? 300 : 0);
   }
   function cancelThumbRefresh() {
@@ -645,21 +678,35 @@
            each a full copy of the deck -- starved the stage
            reload and made undo feel like long thinking before
            the swap. The stage swaps first; previews follow. */
-        markThumbsCurrent();
         Array.prototype.forEach.call(wrap.children, function (thumb, i) {
           thumb.classList.toggle("active", i === PS.state.slideIndex);
         });
+        /* a rebuild for this exact HTML is already in flight:
+           do not restart it on every render, and do not mark
+           the rail current until every preview has swapped */
+        if (thumbRebuildHtml === PS.state.deck.html) return;
+        thumbRebuildHtml = PS.state.deck.html;
         var gen = ++thumbRebuildGen;
         var order = [PS.state.slideIndex];
         for (var oi = 0; oi < wrap.children.length; oi++)
           if (oi !== PS.state.slideIndex) order.push(oi);
         var htmlAtRebuild = PS.state.deck.html;
+        var pending = order.length, failed = [];
         order.forEach(function (i, k) {
           var run = function () {
             if (gen !== thumbRebuildGen ||
                 !PS.state.deck || PS.state.deck.html !== htmlAtRebuild)
               return;
-            refreshThumbSeamless(i);
+            refreshThumbSeamless(i, function (ok) {
+              if (!ok) failed.push(i);
+              if (--pending > 0) return;
+              if (thumbRebuildHtml === htmlAtRebuild)
+                thumbRebuildHtml = null;
+              if (!PS.state.deck ||
+                  PS.state.deck.html !== htmlAtRebuild) return;
+              if (failed.length) scheduleThumbRefresh(failed);
+              else markThumbsCurrent();
+            });
           };
           if (window.requestIdleCallback)
             requestIdleCallback(run, { timeout: 400 + k * 250 });
@@ -713,13 +760,14 @@
       thumb.appendChild(num);
 
       var actions = document.createElement("div");
-      actions.className = "thumb-actions" +
-        ((PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) ? " hidden" : "");
-      actions.innerHTML =
-        '<button data-act="up" title="הזזה למעלה">↑</button>' +
-        '<button data-act="down" title="הזזה למטה">↓</button>' +
-        '<button data-act="dup" title="שכפול שקף">⧉</button>' +
-        '<button data-act="del" title="מחיקת שקף">✕</button>';
+      actions.className = "thumb-actions";
+      actions.innerHTML = isHtml()
+        ? '<button data-act="dup" title="שכפול שקופית">⧉</button>' +
+          '<button data-act="del" title="מחיקת שקופית">✕</button>'
+        : '<button data-act="up" title="הזזה למעלה">↑</button>' +
+          '<button data-act="down" title="הזזה למטה">↓</button>' +
+          '<button data-act="dup" title="שכפול שקף">⧉</button>' +
+          '<button data-act="del" title="מחיקת שקף">✕</button>';
       thumb.appendChild(actions);
 
       thumb.addEventListener("click", function (e) {
@@ -761,7 +809,56 @@
     scheduleThumbLoads();
   };
 
+  /* From-scratch deck: add/duplicate/delete operate on the
+     deck HTML itself (a real section.slide), then the slide
+     list is re-read from the HTML so stage, thumbnails,
+     presenter and export all agree on the count. Undoable. */
+  function syncScratchSlides(html, index) {
+    var deck = PS.state.deck;
+    deck.html = html;
+    var infos = PS.scratchSlideInfo ? PS.scratchSlideInfo(html) : [];
+    deck.slides = infos.map(function (info, k) {
+      var old = deck.slides[k];
+      var sl = old && old.id ? old : PS.newSlide("html");
+      sl.notes = info.notes || "";
+      sl.heading = info.heading || "";
+      sl.elements = [];
+      return sl;
+    });
+    if (!deck.slides.length) {
+      var s0 = PS.newSlide("html"); s0.elements = [];
+      deck.slides = [s0];
+    }
+    deck.requestedSlideCount = deck.slides.length;
+    PS.state.slideIndex = Math.max(0,
+      Math.min(deck.slides.length - 1, index));
+    PS.state.selectedId = null;
+    scratchSelected = false;
+    scratchAiSelection = null;
+    if (PS.invalidateScratchThumbs) PS.invalidateScratchThumbs();
+    PS.renderAll(); PS.autosave();
+  }
+  function scratchSlideAction(act, i) {
+    var deck = PS.state.deck;
+    if (act === "del" && deck.slides.length <= 1) {
+      PS.toast("חייב להישאר לפחות שקף אחד"); return;
+    }
+    var html = act === "dup" && PS.duplicateScratchSlide
+      ? PS.duplicateScratchSlide(deck.html, i)
+      : act === "del" && PS.deleteScratchSlide
+        ? PS.deleteScratchSlide(deck.html, i) : null;
+    if (!html || html === deck.html) {
+      PS.toast("לא הצלחתי לשנות את השקופיות במצגת"); return;
+    }
+    PS.pushHistory();
+    syncScratchSlides(html,
+      act === "dup" ? i + 1 : Math.min(i, deck.slides.length - 2));
+    PS.toast(act === "dup"
+      ? "השקופית שוכפלה. Ctrl+Z לביטול"
+      : "השקופית נמחקה. Ctrl+Z לביטול");
+  }
   function slideAction(act, i) {
+    if (isHtml()) { scratchSlideAction(act, i); return; }
     var slides = PS.state.deck.slides;
     if (act === "del" && slides.length <= 1) { PS.toast("חייב להישאר לפחות שקף אחד"); return; }
     PS.pushHistory();
@@ -786,8 +883,16 @@
   }
 
   PS.addSlide = function () {
-    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      PS.toast("מצגת מאפס נערכת בקוד ה־HTML, לא בהוספת שקפים מהתבנית");
+    if (isHtml()) {
+      var deck = PS.state.deck;
+      var html = PS.addScratchSlide
+        ? PS.addScratchSlide(deck.html, PS.state.slideIndex) : null;
+      if (!html || html === deck.html) {
+        PS.toast("לא הצלחתי להוסיף שקופית למצגת"); return;
+      }
+      PS.pushHistory();
+      syncScratchSlides(html, PS.state.slideIndex + 1);
+      PS.toast("נוספה שקופית חדשה אחרי הנוכחית. Ctrl+Z לביטול");
       return;
     }
     PS.pushHistory();
