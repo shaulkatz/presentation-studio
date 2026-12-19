@@ -31,6 +31,51 @@
     var el = $("aiEditScope");
     if (el) el.textContent = aiEditScopeText();
   }
+  /* AI edit state lives outside the properties panel: renderProps
+     rebuilds that panel on every slide change, so a status kept
+     only in the DOM vanished when the user moved to another
+     slide mid-edit and never came back. The job (instruction,
+     origin slide, status, elapsed clock, cancel flag) survives
+     renderAll; syncAiEditBox repaints whatever panel exists now.
+     The draft request is kept too, so navigating away and back
+     does not wipe what was typed. */
+  var aiEditJob = null;
+  var aiEditDraft = "", aiEditDraftDeckId = null;
+  function aiEditJobForCurrentDeck() {
+    return aiEditJob && PS.state.deck &&
+      aiEditJob.deckId === PS.state.deck.id ? aiEditJob : null;
+  }
+  function syncAiEditBox() {
+    var btn = $("aiEditBtn"), cancel = $("aiEditCancel"),
+      status = $("aiEditStatus"), text = $("aiEditRequest");
+    if (!btn && !text && !status) return;
+    var job = aiEditJobForCurrentDeck();
+    if (text) {
+      var draft = aiEditDraftDeckId === (PS.state.deck && PS.state.deck.id)
+        ? aiEditDraft : "";
+      if (document.activeElement !== text && text.value !== draft)
+        text.value = draft;
+      text.disabled = !!(job && job.running);
+    }
+    if (btn) btn.disabled = !!(job && job.running);
+    if (cancel)
+      cancel.classList.toggle("hidden", !(job && job.running && !job.cancelled));
+    if (status) {
+      if (job && job.status) {
+        status.classList.remove("hidden");
+        var secs = Math.round((Date.now() - job.started) / 1000);
+        status.textContent = job.status +
+          (job.running ? " (" + secs + " שניות)" : "");
+      } else {
+        status.classList.add("hidden");
+        status.textContent = "";
+      }
+    }
+  }
+  function setAiEditStatus(job, text) {
+    job.status = text;
+    if (aiEditJob === job) syncAiEditBox();
+  }
   var pendingStageFrame = null;
   /* Undo/redo replaces the deck: force the stage iframe to reload
      from the restored HTML even when the string compares equal
@@ -736,63 +781,98 @@
         PS.toast("הקוד נשמר: " + deck.slides.length + " שקופיות");
       });
       var aiBtn = $("aiEditBtn"), aiCancel = $("aiEditCancel"),
-        aiStatus = $("aiEditStatus"), aiText = $("aiEditRequest");
+        aiText = $("aiEditRequest");
       updateAiEditScopeHint();
+      if (aiText) aiText.addEventListener("input", function () {
+        aiEditDraft = aiText.value;
+        aiEditDraftDeckId = PS.state.deck.id;
+      });
+      if (aiCancel) aiCancel.addEventListener("click", function () {
+        var job = aiEditJobForCurrentDeck();
+        if (!job || !job.running || job.cancelled) return;
+        job.cancelled = true;
+        setAiEditStatus(job, "מבטל את העריכה… המצגת לא תשתנה.");
+      });
+      /* Restore a running (or just-finished) edit into the freshly
+         rebuilt panel: instruction, disabled button, cancel and
+         live status with its elapsed clock. */
+      syncAiEditBox();
       if (aiBtn) aiBtn.addEventListener("click", function () {
+        if (aiEditJob && aiEditJob.running) return;
         var instruction = aiText.value.trim();
         if (!instruction) { PS.toast("כתבו מה לשנות במצגת"); aiText.focus(); return; }
-        var cancelled = false, started = Date.now(), lastStatus = "";
-        aiBtn.disabled = true;
-        aiCancel.classList.remove("hidden");
-        aiStatus.classList.remove("hidden");
-        function showStatus(text) {
-          lastStatus = text;
-          aiStatus.textContent = text;
-        }
-        var heartbeat = setInterval(function () {
-          var secs = Math.round((Date.now() - started) / 1000);
-          aiStatus.textContent = lastStatus + " (" + secs + " שניות)";
-        }, 1000);
-        aiCancel.onclick = function () {
-          cancelled = true;
-          showStatus("מבטל את העריכה… המצגת לא תשתנה.");
-          aiCancel.classList.add("hidden");
+        /* Snapshot everything the edit targets NOW: origin slide
+           and element selection must not drift if the user moves
+           to another slide while the model works. */
+        var job = {
+          deckId: PS.state.deck.id,
+          deckHtml: PS.state.deck.html,
+          slideIndex: PS.state.slideIndex,
+          instruction: instruction,
+          status: "",
+          started: Date.now(),
+          cancelled: false,
+          running: true,
+          heartbeat: null
         };
+        aiEditJob = job;
+        aiEditDraft = aiText.value;
+        aiEditDraftDeckId = job.deckId;
+        job.heartbeat = setInterval(syncAiEditBox, 1000);
         var providerEl = $("aiProvider");
         var provider = providerEl ? providerEl.value : "gemini";
         /* AI edit always tries local Codex first when it is
            available; the generator's stored planner preference
            must not route a small edit to a busy Gemini. */
         var planner = "codex";
-        showStatus("מתחיל עריכת AI…");
+        setAiEditStatus(job, "מתחיל עריכת AI בשקופית " +
+          (job.slideIndex + 1) + "…");
         PS.aiEditScratchDeck({
           deck: PS.state.deck,
           instruction: instruction,
-          slideIndex: PS.state.slideIndex,
-          elementAddress: scratchAiSelection,
+          slideIndex: job.slideIndex,
+          elementAddress: scratchAiSelection
+            ? JSON.parse(JSON.stringify(scratchAiSelection)) : null,
           planner: planner,
           provider: provider,
           apiKey: PS.aiLoadKey ? PS.aiLoadKey(provider) : "",
           model: PS.aiLoadModel ? PS.aiLoadModel(provider) : "",
           visualMode: "free-ai",
-          isCancelled: function () { return cancelled; },
-          onStatus: showStatus
+          isCancelled: function () { return job.cancelled; },
+          onStatus: function (text) { setAiEditStatus(job, text); }
         }).then(function (edited) {
-          if (cancelled) throw Object.assign(new Error("בוטל"), { cancelled: true });
+          if (job.cancelled)
+            throw Object.assign(new Error("בוטל"), { cancelled: true });
+          if (!PS.state.deck || PS.state.deck.id !== job.deckId ||
+              PS.state.deck.html !== job.deckHtml)
+            throw Object.assign(new Error(
+              "המצגת השתנתה בזמן העריכה, אז התוצאה לא הוחלה כדי לא " +
+              "לדרוס את השינויים החדשים. הריצו את העריכה שוב."),
+              { conflict: true });
           PS.pushHistory();
           PS.state.deck = edited;
-          PS.state.slideIndex = Math.min(PS.state.slideIndex, edited.slides.length - 1);
+          /* Stay on the slide the user is looking at now; the edit
+             itself was scoped to the origin slide at send time. */
+          PS.state.slideIndex = Math.min(PS.state.slideIndex,
+            edited.slides.length - 1);
+          job.running = false;
+          setAiEditStatus(job, "השינוי יושם בשקופית " +
+            (job.slideIndex + 1) + " ונשמר.");
           PS.renderAll();
           return PS.flushAutosave().then(function () {
-            PS.toast("השינוי יושם ונשמר: " + edited.slides.length + " שקופיות");
+            PS.toast("השינוי יושם בשקופית " + (job.slideIndex + 1) +
+              " ונשמר: " + edited.slides.length + " שקופיות");
           });
         }).catch(function (err) {
-          showStatus(err && err.message ? err.message : "העריכה נכשלה, המצגת לא שונתה.");
-          if (!(err && err.cancelled)) PS.toast("עריכת ה־AI נכשלה, המצגת נשארה כמו שהייתה");
+          job.running = false;
+          setAiEditStatus(job, err && err.message
+            ? err.message : "העריכה נכשלה, המצגת לא שונתה.");
+          if (!(err && err.cancelled))
+            PS.toast("עריכת ה־AI נכשלה, המצגת נשארה כמו שהייתה");
         }).then(function () {
-          clearInterval(heartbeat);
-          aiBtn.disabled = false;
-          aiCancel.classList.add("hidden");
+          clearInterval(job.heartbeat);
+          job.running = false;
+          syncAiEditBox();
         });
       });
       return;

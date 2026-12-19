@@ -608,6 +608,131 @@ function geminiText(text) {
     console.log("✓ עריכת AI: שינוי על HTML קיים, מספר ועיצוב נשמרים, ביטול עובד");
   }
 
+  /* 11b. AI edit state survives slide changes: renderProps
+        rebuilds the panel on navigation, so instruction, status,
+        elapsed clock and cancel must be restored from job state,
+        and the result lands on the origin slide while the user
+        stays on the slide they moved to. */
+  {
+    class FakeEl {
+      constructor(id) {
+        this.id = id; this.value = ""; this.textContent = "";
+        this.disabled = false; this._listeners = {};
+        const classes = new Set(
+          (id === "aiEditCancel" || id === "aiEditStatus" ||
+           id === "scratchCodeWrap") ? ["hidden"] : []);
+        this.classList = {
+          add: (c) => classes.add(c),
+          remove: (c) => classes.delete(c),
+          contains: (c) => classes.has(c),
+          toggle: (c, force) => {
+            if (force === undefined) force = !classes.has(c);
+            if (force) classes.add(c); else classes.delete(c);
+          }
+        };
+      }
+      addEventListener(type, fn) {
+        (this._listeners[type] = this._listeners[type] || []).push(fn);
+      }
+      dispatch(type) {
+        (this._listeners[type] || []).forEach((fn) => fn({ target: this }));
+      }
+      focus() {}
+    }
+    const els = {};
+    const propsBody = new FakeEl("propsBody");
+    Object.defineProperty(propsBody, "innerHTML", {
+      get() { return this._html || ""; },
+      set(html) {
+        this._html = html;
+        /* a panel rebuild creates brand-new DOM nodes */
+        ["aiEditScope", "aiEditRequest", "aiEditBtn", "aiEditCancel",
+         "aiEditStatus", "scratchCodeBtn", "scratchCodeWrap",
+         "scratchCode", "scratchCodeSave"].forEach((id) => {
+          els[id] = new FakeEl(id);
+        });
+      }
+    });
+    els.propsBody = propsBody;
+    let resolveEdit = null, editOpts = null;
+    const deck = { id: "deck-1", html: "<html>origin</html>",
+      slides: [{}, {}, {}, {}] };
+    const editedDeck = { id: "deck-1", html: "<html>edited</html>",
+      slides: [{}, {}, {}, {}] };
+    const editorContext = {
+      console, setTimeout, clearTimeout, setInterval, clearInterval,
+      Promise, JSON, Date, Math, Object, Array, String, Number,
+      document: {
+        activeElement: null,
+        getElementById: (id) => els[id] || null,
+        querySelectorAll: () => []
+      },
+      PS: {
+        state: { deck, slideIndex: 0, selectedId: null },
+        isHtmlDeck: () => true,
+        toast: () => {},
+        pushHistory: () => {},
+        flushAutosave: async () => {},
+        aiLoadKey: () => "", aiLoadModel: () => "",
+        aiEditScratchDeck: (opts) => {
+          editOpts = opts;
+          return new Promise((resolve) => { resolveEdit = resolve; });
+        }
+      }
+    };
+    editorContext.window = editorContext;
+    editorContext.globalThis = editorContext;
+    vm.createContext(editorContext);
+    vm.runInContext(
+      fs.readFileSync(path.join(root, "js/editor.js"), "utf8"),
+      editorContext, { filename: "js/editor.js" });
+    const EPS = editorContext.PS;
+    EPS.renderAll = () => EPS.renderProps();
+    EPS.renderProps();
+    els.aiEditRequest.value = "החלף את הלב בשקף הפתיחה";
+    els.aiEditRequest.dispatch("input");
+    els.aiEditBtn.dispatch("click");
+    assert.strictEqual(editOpts.slideIndex, 0, "edit scoped to origin slide");
+    editOpts.onStatus("Codex מקומי מיישם את השינוי");
+    assert.ok(els.aiEditStatus.textContent.includes("Codex מקומי"),
+      "status shown while running");
+    /* user moves to slide 3 while the model works, then back */
+    EPS.state.slideIndex = 2;
+    EPS.renderProps();
+    assert.strictEqual(els.aiEditRequest.value, "החלף את הלב בשקף הפתיחה",
+      "instruction restored after slide change");
+    assert.strictEqual(els.aiEditBtn.disabled, true,
+      "button stays disabled after slide change");
+    assert.strictEqual(els.aiEditRequest.disabled, true,
+      "request stays locked while running");
+    assert.ok(!els.aiEditCancel.classList.contains("hidden"),
+      "cancel still available after slide change");
+    assert.ok(!els.aiEditStatus.classList.contains("hidden") &&
+      els.aiEditStatus.textContent.includes("Codex מקומי") &&
+      /שניות/.test(els.aiEditStatus.textContent),
+      "live status and clock restored after slide change");
+    EPS.state.slideIndex = 0;
+    EPS.renderProps();
+    assert.ok(els.aiEditStatus.textContent.includes("Codex מקומי"),
+      "status still there back on the origin slide");
+    /* finish while looking at slide 3: result applies to the
+       origin slide's deck, view does not jump */
+    EPS.state.slideIndex = 2;
+    EPS.renderProps();
+    resolveEdit(editedDeck);
+    await new Promise((r) => setTimeout(r, 10));
+    assert.strictEqual(EPS.state.deck, editedDeck, "edited deck applied");
+    assert.strictEqual(EPS.state.slideIndex, 2,
+      "user stays on the slide they moved to");
+    assert.ok(els.aiEditStatus.textContent.includes("שקופית 1"),
+      "success status names the origin slide");
+    assert.strictEqual(els.aiEditBtn.disabled, false,
+      "button re-enabled after finish");
+    assert.ok(els.aiEditCancel.classList.contains("hidden"),
+      "cancel hidden after finish");
+    console.log("✓ עריכת AI: מצב נשמר בין מעברי שקפים, תוצאה על השקף הנכון");
+  }
+
   /* 12. Persistence: newest deck wins, recent library, legacy
         migration. (Node has no IndexedDB: localStorage fallback
         path is exercised; browser uses IndexedDB primary.) */
