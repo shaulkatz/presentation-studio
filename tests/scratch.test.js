@@ -3321,10 +3321,44 @@ function geminiText(text) {
         });
         return sl;
       };
+      /* Regression: the small thumbnail looked right and the
+         big stage did not. Only the thumbnail had to fill its
+         frame exactly and was re-checked every second; the
+         stage only had to be visible somewhere, and the
+         presenter was never checked, so it cropped the slide
+         at the edge. One exact geometry in every view now. */
       const stageCorner = corner();
       runBridge(stageCorner, true);
-      assert.notStrictEqual(stageCorner[0].style.position, "fixed",
-        "stage keeps the deck's own placement when slide is visible");
+      assert.strictEqual(stageCorner[0].style.position, "fixed",
+        "stage forces a corner slide to fill the frame, like the thumbnail");
+      assert.strictEqual(stageCorner[0].style.width, "1280px");
+      assert.strictEqual(stageCorner[0].style.height, "720px");
+      const presCrop = mockDeck();
+      presCrop.forEach((x) => {
+        x.getBoundingClientRect = () => ({ width: 1420, height: 720,
+          left: 0, right: 1420, top: 0, bottom: 720 });
+      });
+      runBridge(presCrop, false);
+      assert.strictEqual(presCrop[0].style.position, "fixed",
+        "presenter pins an oversized slide cropped at the right edge");
+      assert.strictEqual(presCrop[0].style.width, "1280px");
+      assert.strictEqual(presCrop[0].style.boxSizing, "border-box");
+      const presFull = mockDeck();
+      presFull.forEach((x) => {
+        x.getBoundingClientRect = () => ({ width: 1280, height: 720,
+          left: 0, right: 1280, top: 0, bottom: 720 });
+      });
+      runBridge(presFull, false);
+      assert.notStrictEqual(presFull[0].style.position, "fixed",
+        "presenter slide already filling exactly is left alone");
+      const stageFull = mockDeck();
+      stageFull.forEach((x) => {
+        x.getBoundingClientRect = () => ({ width: 1280, height: 720,
+          left: 0, right: 1280, top: 0, bottom: 720 });
+      });
+      runBridge(stageFull, true);
+      assert.notStrictEqual(stageFull[0].style.position, "fixed",
+        "stage slide already filling exactly is left alone");
       const thumbCorner = corner();
       runBridge(thumbCorner, true, true);
       assert.strictEqual(thumbCorner[0].style.position, "fixed",
