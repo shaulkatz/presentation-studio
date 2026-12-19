@@ -868,16 +868,11 @@
   };
 
   function slideBodies(html) {
-    var src = String(html || "")
-      .replace(/<script[\s\S]*?<\/script>/gi, " ")
-      .replace(/<style[\s\S]*?<\/style>/gi, " ");
-    var starts = [], re = /<section\b[^>]*>/gi, m;
-    while ((m = re.exec(src)) !== null) {
-      var cls = m[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
-      if (/\bdata-slide\b/i.test(m[0]) ||
-          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
-        starts.push({ at: m.index, end: m.index + m[0].length });
-    }
+    var src = String(html || "");
+    /* same top-level slide definition as the build gate: nested
+       or template slides are not slides the audience reaches */
+    var starts = PS.topLevelSlideStarts
+      ? PS.topLevelSlideStarts(src) : [];
     return starts.map(function (s, i) {
       var bodyEnd = i + 1 < starts.length ? starts[i + 1].at : src.length;
       var close = src.lastIndexOf("</section>", bodyEnd);
@@ -1016,20 +1011,7 @@
       .replace(/"/g, "&quot;");
   }
   function slideStartTags(src) {
-    var starts = [], re = /<section\b[^>]*>/gi, m;
-    var blocked = [];
-    var blockRe = /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, bm;
-    while ((bm = blockRe.exec(src)) !== null)
-      blocked.push([bm.index, bm.index + bm[0].length]);
-    while ((m = re.exec(src)) !== null) {
-      if (blocked.some(function (b) {
-        return m.index >= b[0] && m.index < b[1]; })) continue;
-      var cls = m[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
-      if (/\bdata-slide\b/i.test(m[0]) ||
-          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
-        starts.push({ at: m.index, end: m.index + m[0].length });
-    }
-    return starts;
+    return PS.topLevelSlideStarts ? PS.topLevelSlideStarts(src) : [];
   }
   /* Move every structured source/reliability mark off the visible
      slide and into that slide's speaker notes. This is the hard

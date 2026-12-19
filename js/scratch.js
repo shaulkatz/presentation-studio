@@ -21,6 +21,128 @@
       deck.html.length > 200);
   };
 
+  /* One source of truth for the requested slide count. The exact
+     gate used to enforce only the numeric field, while the free
+     request itself could say "15 שקופיות" next to a field left on
+     4: the prompt then contradicted itself and the gate proudly
+     enforced the wrong number. An explicit count in the request
+     wins over the field, the UI syncs the field to it, and every
+     build path resolves through here. */
+  var HEBREW_COUNTS = {
+    "ארבע": 4, "ארבעה": 4, "חמש": 5, "חמישה": 5, "שש": 6, "שישה": 6,
+    "שבע": 7, "שבעה": 7, "שמונה": 8, "תשע": 9, "תשעה": 9, "עשר": 10,
+    "עשרה": 10, "אחת עשרה": 11, "אחד עשר": 11, "שתים עשרה": 12,
+    "שנים עשר": 12, "שלוש עשרה": 13, "שלושה עשר": 13,
+    "ארבע עשרה": 14, "ארבעה עשר": 14, "חמש עשרה": 15,
+    "חמישה עשר": 15, "שש עשרה": 16, "שישה עשר": 16,
+    "שבע עשרה": 17, "שבעה עשר": 17, "שמונה עשרה": 18,
+    "שמונה עשר": 18, "תשע עשרה": 19, "תשעה עשר": 19, "עשרים": 20,
+    "שלושים": 30, "ארבעים": 40
+  };
+  PS.requestedSlideCountFromText = function (request) {
+    var text = String(request || "");
+    var m = text.match(
+      /(?:^|[^\d])(\d{1,2})\s*(?:שקופיות|שקפים|slides?)(?=\s|$|[.,:;!?])/i) ||
+      text.match(/(?:מספר\s+שקופיות|שקופיות|slides?)\s*[:=]?\s*(\d{1,2})(?=\s|$|[.,:;!?])/i);
+    if (m) {
+      var n = parseInt(m[1], 10);
+      if (n >= 4 && n <= 40) return n;
+    }
+    var words = Object.keys(HEBREW_COUNTS).sort(function (a, b) {
+      return b.length - a.length; });
+    for (var i = 0; i < words.length; i++) {
+      var re = new RegExp("(?:^|\\s)" + words[i].replace(/ /g, "\\s+") +
+        "\\s+(?:שקופיות|שקפים)(?:\\s|$|[.,:;])");
+      if (re.test(text)) return HEBREW_COUNTS[words[i]];
+    }
+    return 0;
+  };
+  PS.resolveSlideCount = function (request, fieldCount) {
+    var explicit = PS.requestedSlideCountFromText(request);
+    if (explicit) return explicit;
+    return Math.max(4, Math.min(40, parseInt(fieldCount, 10) || 12));
+  };
+
+  /* Article / journal-club presentation logic. Structure is the
+     argument of the paper, not a layout template: question,
+     methods, results, discussion, limitations, implication, in
+     that order, scaled to the exact slide count. The visual
+     language and compositions stay completely free. */
+  PS.isArticlePresentation = function (opts) {
+    opts = opts || {};
+    var request = String(opts.request || "");
+    if (/(מאמר|ג׳ורנל|ג'ורנל|journal\s*club|article|paper|מחקר)/i.test(request))
+      return true;
+    var sources = (opts.sources || []).filter(function (s) {
+      return s && s.text; });
+    return sources.some(function (s) {
+      var hay = String(s.name || "") + "\n" + String(s.text || "").slice(0, 12000);
+      var signals = 0;
+      if (/\babstract\b|תקציר/i.test(hay)) signals++;
+      if (/\bmethods?\b|שיטות|מתודולוגיה/i.test(hay)) signals++;
+      if (/\bresults?\b|תוצאות/i.test(hay)) signals++;
+      if (/\bdiscussion\b|דיון|מסקנות/i.test(hay)) signals++;
+      if (/doi\s*[:.]|10\.\d{4,}\//i.test(hay)) signals++;
+      if (/\b(journal|nejm|lancet|jama|bmj)\b|כתב עת/i.test(hay)) signals++;
+      return signals >= 3;
+    });
+  };
+  PS.articleSlideRoles = function (slideCount) {
+    var count = Math.max(4, Math.min(40, parseInt(slideCount, 10) || 12));
+    var core = [
+      "שער ושאלת המחקר: הכותרת היא השאלה שהמאמר עונה עליה, לא שם המאמר בלבד",
+      "רקע ופער ידע: מה היה ידוע ומה עדיין לא היה ברור",
+      "מטרה והשערה: מה בדיוק נבדק, באוכלוסייה ובתוצא מוגדרים",
+      "עיצוב המחקר: סוג המחקר, מסגרת, תקופה וזרועות או קבוצות",
+      "אוכלוסייה: מי נכנס, מי הוחרג, וכמה נשארו לניתוח",
+      "חשיפה או התערבות מול השוואה: מה קיבלה כל קבוצה ומתי",
+      "תוצאים ומעקב: תוצא ראשוני, תוצאים משניים, משך ונקודות מדידה",
+      "ניתוח: שיטה סטטיסטית, התאמות, ומה עלול להטות את האומדן",
+      "זרימת משתתפים ומאפייני בסיס: האם הקבוצות היו דומות בתחילת הדרך",
+      "תוצאה ראשונית: גודל אפקט, מרווח סמך ומכנה, בגרף או במספר אחד ברור",
+      "תוצאות משניות, תת־קבוצות ונזקים: רק מה שמדווח, בלי לבחור רק את הנוח",
+      "פרשנות המחברים מול פרשנות זהירה: קשר אינו סיבתיות בלי הצדקה",
+      "חוזקות: מה במחקר הזה באמת משכנע",
+      "מגבלות והטיות: מה יכול להסביר את התוצאה אחרת, ומה לא ניתן להסיק",
+      "משמעות מעשית ומסר אחד לדיון: מה משתנה בהחלטה, ומה השאלה הבאה"
+    ];
+    if (count === core.length) return core.slice();
+    if (count < core.length) {
+      /* keep the argument whole even when short */
+      var picks = [0, 3, 6, 9, 11, 13, 14, 1, 4, 7, 10, 12, 2, 5, 8]
+        .slice(0, count).sort(function (a, b) { return a - b; });
+      return picks.map(function (i) { return core[i]; });
+    }
+    var roles = core.slice();
+    var extras = [
+      "הקשר קליני: למי התוצאה רלוונטית ולמי לא",
+      "רגישות התוצאה: ניתוחי רגישות או בדיקות עקביות שדווחו",
+      "דיוק מול חשיבות: האם האפקט גדול מספיק כדי לשנות החלטה",
+      "מה לא דווח: מידע חסר שהקהל צריך לדעת שחסר",
+      "השוואה לידע קודם: מה המאמר מוסיף ומה הוא סותר"
+    ];
+    var at = roles.length - 1;
+    for (var i = 0; roles.length < count; i++)
+      roles.splice(at, 0, extras[i % extras.length] +
+        (i >= extras.length ? " (העמקה נוספת)" : ""));
+    return roles;
+  };
+  PS.articlePromptLines = function (opts, slideCount, range) {
+    if (!PS.isArticlePresentation(opts)) return [];
+    var roles = PS.articleSlideRoles(slideCount);
+    var start = range && range.start ? range.start : 0;
+    var end = range && range.end ? range.end : roles.length;
+    var lines = [
+      "הצגת מאמר, מבנה טיעון מחייב (לא תבנית עיצוב): המצגת מספרת את המאמר כטיעון אחד: שאלה, שיטה, תוצאות, דיון, מגבלות, משמעות. אל תדחוס את כל המאמר לארבעה שקפים ואל תהפוך אותו לסיכום כללי. כל שקף עונה על שאלה אחת, וכותרתו היא הטענה או התשובה, לא תווית פרק יבשה כמו \"שיטות\" בלבד.",
+      "מפת השקפים המדויקת למצגת הזו:"
+    ];
+    for (var i = start; i < Math.min(end, roles.length); i++)
+      lines.push("- שקופית " + (i + 1) + " מתוך " + slideCount + ": " + roles[i] + ".");
+    lines.push(
+      "קומפוזיציית מאמר: הראיה היא הוויזואליה. שיטה נראית כזרימה או ציר זמן, תוצאה כגרף אפקט עם מרווח סמך, השוואה כטבלה שעוצבה מחדש למספרים החשובים בלבד, ומגבלה כתרשים של דרך חלופית להסביר את התוצאה. לא צילום טבלה מהמאמר, לא קיר טקסט, ולא שקף שהתוכן שלו דחוס בשליש העליון והחצי התחתון ריק. השתמש במלוא גובה 720px: כותרת־טענה, ראיה ויזואלית גדולה במרכז, ושורת פרשנות אחת שמחברת למסר. מספר תמיד עם מכנה, יחידה ומרווח סמך כשדווח; אם לא דווח, אמור בהערות הדובר שלא דווח ואל תמציא. הבחן במפורש בין קשר לסיבתיות, ובין מובהקות סטטיסטית לחשיבות מעשית.");
+    return lines;
+  };
+
   /* A random creative seed per build, so even the same topic does
      not converge on the same look twice. No seed-world list: a
      random unrelated world (harbour, loom) fought the topic
@@ -121,7 +243,7 @@
   PS.buildScratchPrompt = function (opts) {
     opts = opts || {};
     var request = String(opts.request || "").trim();
-    var slideCount = Math.max(4, Math.min(40, parseInt(opts.slideCount, 10) || 12));
+    var slideCount = PS.resolveSlideCount(request, opts.slideCount);
     var audience = String(opts.audience || "").trim();
     var visualMode = opts.visualMode || "free-ai";
     var seed = typeof opts.seed === "number" ? opts.seed
@@ -129,14 +251,22 @@
     var lines = [
       "אתה בונה מצגת שלמה מאפס, כקובץ HTML עצמאי אחד. אין תבנית, אין מערכת עיצוב מוכנה, אין פריסות קבועות: אתה ממציא את העולם החזותי, המבנה, הטיפוגרפיה, הצבעים, האנימציות והחשיפה ההדרגתית בעצמך, מתוך הנושא.",
       "בקשת המשתמש: \"" + request + "\"",
+      /* Exact count and the article map come BEFORE the source
+         text. They used to sit after tens of thousands of source
+         characters, where a long article buried them and the
+         model summarised the paper into four slides. */
+      "מספר שקופיות מחייב, לפני כל מקור: בדיוק " + slideCount +
+        " שקופיות, לא יותר ולא פחות, כולל שער וסיום. אם המקור ארוך, חלק אותו ל־" +
+        slideCount + " צעדי טיעון; אל תדחוס אותו לפחות שקפים. כתוב בשפת הבקשה (עברית: lang=\"he\" dir=\"rtl\").",
       audience ? "קהל יעד: " + audience + ". התאם אליו עומק, דוגמאות וטון." : "",
       (PS.styleDirectionLines ? PS.styleDirectionLines(opts).join("\n") : ""),
+      PS.articlePromptLines(opts, slideCount).join("\n"),
+      "מיקוד תוכן, מחייב: המצגת עוסקת בדיוק בנושא שביקש המשתמש, \"" + request + "\", ומתמקדת בו מהשקף הראשון עד האחרון. כל שקף משרת את הנושא הזה ישירות: אם ביקש אנטומיה של העין, המצגת היא אנטומיה של העין, מבנים, שכבות, חלקים ויחסים ביניהם, ולא בורחת למחלות, לטיפול, להיסטוריה או לנושא סמוך מעניין. נושא סמוך נכנס רק כהקשר קצר שהנושא עצמו צריך, במשפט אחד, וחוזרים מיד לנושא. לפני החזרה עבור שקף שקף: שקף שלא מקדם את הנושא המבוקש נכתב מחדש או מוחלף. עומק בתוך הנושא עדיף תמיד על רוחב מחוצה לו.",
       (PS.sourcesPromptLines && (opts.sources || []).length
         ? PS.sourcesPromptLines(opts.sources, opts.sourceScope).join("\n")
         : (PS.reliabilityPromptLines
             ? PS.reliabilityPromptLines([], opts.sourceScope).join("\n") : "")),
-      "מיקוד תוכן, מחייב: המצגת עוסקת בדיוק בנושא שביקש המשתמש, \"" + request + "\", ומתמקדת בו מהשקף הראשון עד האחרון. כל שקף משרת את הנושא הזה ישירות: אם ביקש אנטומיה של העין, המצגת היא אנטומיה של העין, מבנים, שכבות, חלקים ויחסים ביניהם, ולא בורחת למחלות, לטיפול, להיסטוריה או לנושא סמוך מעניין. נושא סמוך נכנס רק כהקשר קצר שהנושא עצמו צריך, במשפט אחד, וחוזרים מיד לנושא. לפני החזרה עבור שקף שקף: שקף שלא מקדם את הנושא המבוקש נכתב מחדש או מוחלף. עומק בתוך הנושא עדיף תמיד על רוחב מחוצה לו.",
-      "בדיוק " + slideCount + " שקופיות, לא יותר ולא פחות. כתוב בשפת הבקשה (עברית: lang=\"he\" dir=\"rtl\").",
+      "אחרי המקורות, שוב: בדיוק " + slideCount + " שקופיות section.slide ברמה העליונה, אחים זה לצד זה, לא מקוננים בתוך שקף אחר ולא בתוך template. ספור אותן אחת אחת לפני ההחזרה.",
       "זרע יצירתי לבנייה הזו: " + seed + ". הוא רק תזכורת שהמצגת הזו נבנית עכשיו, לנושא הזה, ולא אמורה להיראות כמו מצגת קודמת. העולם החזותי נובע מהנושא ומהקהל, לא מרשימה מוכנה.",
       "",
       "חופש וכיוון איכות:",
@@ -341,27 +471,90 @@
     return { html: out, removed: removed };
   };
 
-  /* Reliable slide counting: only real <section> tags in markup.
-     Script/style/comment text is stripped first, so a JS string or
-     CSS comment mentioning section.slide can never inflate the
-     count (that let a 4-slide deck pass as 8). A slide is a section
-     whose class list contains "slide" or that carries data-slide. */
+  /* Reliable slide counting: only slides the presenter can
+     actually reach. The previous counter counted every real
+     section.slide tag anywhere, so eleven slides nested inside
+     four chapter slides, or parked in a <template>, passed a
+     15-slide gate while the audience saw four. A counted slide
+     is a top-level slide section: not nested inside another
+     slide, and not inside inert/raw containers (template,
+     textarea, noscript, script, style, title, comments). */
   function markupOnly(html) {
     return String(html || "")
       .replace(/<!--[\s\S]*?-->/g, "")
       .replace(/<script\b[^>]*>[\s\S]*?<\/script\s*>/gi, "")
       .replace(/<style\b[^>]*>[\s\S]*?<\/style\s*>/gi, "");
   }
+  function isSlideTag(tag) {
+    if (/\bdata-slide\b/i.test(tag)) return true;
+    var cls = tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+    return !!(cls && cls[2].split(/\s+/).indexOf("slide") >= 0);
+  }
+  /* Scan tags respecting quoted attribute values, tracking the
+     section stack and inert containers. Returns counted slide
+     starts in the ORIGINAL html coordinates. */
+  PS.topLevelSlideStarts = function (html) {
+    var src = String(html || "");
+    var starts = [];
+    var sectionStack = [];   /* {isSlide, counted} */
+    var inertStack = [];
+    var i = 0;
+    while (i < src.length) {
+      var lt = src.indexOf("<", i);
+      if (lt < 0) break;
+      if (src.startsWith("<!--", lt)) {
+        var commentEnd = src.indexOf("-->", lt + 4);
+        i = commentEnd < 0 ? src.length : commentEnd + 3;
+        continue;
+      }
+      var m = src.slice(lt).match(/^<(\/?)([a-zA-Z][\w-]*)/);
+      if (!m) { i = lt + 1; continue; }
+      /* find the closing > outside quotes */
+      var j = lt + m[0].length, quote = "";
+      while (j < src.length) {
+        var ch = src.charAt(j);
+        if (quote) { if (ch === quote) quote = ""; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === ">") break;
+        j++;
+      }
+      if (j >= src.length) break;
+      var tag = src.slice(lt, j + 1);
+      var closing = m[1] === "/";
+      var name = m[2].toLowerCase();
+      i = j + 1;
+      if (!closing && /^(script|style|textarea|title)$/.test(name)) {
+        var rawEnd = src.toLowerCase().indexOf("</" + name, i);
+        if (rawEnd < 0) break;
+        var rawClose = src.indexOf(">", rawEnd);
+        i = rawClose < 0 ? src.length : rawClose + 1;
+        continue;
+      }
+      if (name === "template" || name === "noscript") {
+        if (closing) {
+          var at = inertStack.lastIndexOf(name);
+          if (at >= 0) inertStack.splice(at, 1);
+        } else inertStack.push(name);
+        continue;
+      }
+      if (name !== "section") continue;
+      if (closing) {
+        if (sectionStack.length) sectionStack.pop();
+        continue;
+      }
+      var slide = isSlideTag(tag);
+      var insideSlide = sectionStack.some(function (s) { return s.isSlide; });
+      var counted = slide && !insideSlide && !inertStack.length;
+      if (counted) starts.push({ at: lt, end: j + 1, tag: tag });
+      sectionStack.push({ isSlide: slide, counted: counted });
+    }
+    return starts;
+  };
   function slideSectionTags(html) {
-    var tags = markupOnly(html).match(/<section\b[^>]*>/gi) || [];
-    return tags.filter(function (tag) {
-      if (/\bdata-slide\b/i.test(tag)) return true;
-      var cls = tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
-      return !!(cls && cls[2].split(/\s+/).indexOf("slide") >= 0);
-    });
+    return PS.topLevelSlideStarts(html).map(function (s) { return s.tag; });
   }
   PS.countScratchSlides = function (html) {
-    return slideSectionTags(html).length;
+    return PS.topLevelSlideStarts(html).length;
   };
 
   function stripTags(s) {
@@ -374,21 +567,12 @@
      bar and the presenter. Slides are not nested (prompt contract),
      so a split on slide sections is enough. */
   PS.scratchSlideInfo = function (html) {
-    var markup = markupOnly(html);
+    var markup = String(html || "");
     var infos = [];
-    var re = /<section\b[^>]*>/gi;
-    var starts = [];
-    var m;
-    while ((m = re.exec(markup)) !== null) {
-      var tag = m[0];
-      var cls = tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
-      if (/\bdata-slide\b/i.test(tag) ||
-          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
-        starts.push({ at: m.index, end: m.index + tag.length });
-    }
+    var starts = PS.topLevelSlideStarts(markup);
     starts.forEach(function (s, i) {
-      var body = markup.slice(s.end,
-        i + 1 < starts.length ? starts[i + 1].at : markup.length);
+      var body = markupOnly(markup.slice(s.end,
+        i + 1 < starts.length ? starts[i + 1].at : markup.length));
       var notes = "";
       var nm = body.match(/<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>([\s\S]*?)<\/aside\s*>/i);
       if (nm) notes = stripTags(nm[2]);
@@ -551,22 +735,9 @@
     return false;
   }
   function slideSpansOf(html) {
-    var rawRanges = [];
-    var rawRe = /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, rm;
-    while ((rm = rawRe.exec(html)) !== null)
-      rawRanges.push([rm.index, rm.index + rm[0].length]);
-    function inRaw(at) {
-      return rawRanges.some(function (r) { return at >= r[0] && at < r[1]; });
-    }
-    var starts = [], re = /<section\b[^>]*>/gi, m;
-    while ((m = re.exec(html)) !== null) {
-      if (inRaw(m.index)) continue;
-      var cls = m[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
-      if (/\bdata-slide\b/i.test(m[0]) ||
-          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
-        starts.push(m.index);
-    }
-    var bodyEnd = html.toLowerCase().lastIndexOf("</body>");
+    var starts = PS.topLevelSlideStarts(html).map(function (s) {
+      return s.at; });
+    var bodyEnd = String(html || "").toLowerCase().lastIndexOf("</body>");
     return starts.map(function (at, i) {
       return { start: at,
         end: i + 1 < starts.length ? starts[i + 1]
@@ -922,18 +1093,11 @@
        blocks / long text together) and sparse (little text and
        no visual at all) both read as broken layout */
     (function () {
-      var markup = markupOnly(html);
-      var starts = [];
-      var secRe = /<section\b[^>]*>/gi, sm;
-      while ((sm = secRe.exec(markup)) !== null) {
-        var cls = sm[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
-        if (/\bdata-slide\b/i.test(sm[0]) ||
-            (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
-          starts.push({ at: sm.index, end: sm.index + sm[0].length });
-      }
+      var markup = String(html || "");
+      var starts = PS.topLevelSlideStarts(markup);
       starts.forEach(function (s, i) {
-        var body = markup.slice(s.end,
-          i + 1 < starts.length ? starts[i + 1].at : markup.length);
+        var body = markupOnly(markup.slice(s.end,
+          i + 1 < starts.length ? starts[i + 1].at : markup.length));
         var elements = (body.match(/<[a-z][^>]*>/gi) || []).length;
         var abs = (body.match(/position\s*:\s*absolute/gi) || []).length;
         var visuals = (body.match(/<(svg|img|canvas)\b/gi) || []).length;
@@ -949,8 +1113,46 @@
           issues.push({ code: "sparse-composition",
             msg: "שקופית " + (i + 1) + " דלילה: מעט טקסט ובלי " +
               "ויזואליה, נראית ריקה ולא גמורה" });
+        /* Top-heavy slide: every positioned block sits in the
+           upper half and nothing reaches the lower half, the
+           article deck failure where content was squeezed at
+           the top over an empty bottom. */
+        var tops = [], tm;
+        var topRe = /top\s*:\s*(\d+(?:\.\d+)?)px/gi;
+        while ((tm = topRe.exec(body)) !== null) tops.push(parseFloat(tm[1]));
+        var bottoms = (body.match(/bottom\s*:\s*\d+(?:\.\d+)?px/gi) || []).length;
+        if (tops.length >= 3 && Math.max.apply(null, tops) < 400 &&
+            !bottoms && info.textLength >= 70)
+          issues.push({ code: "top-heavy-composition",
+            msg: "שקופית " + (i + 1) + " דחוסה בחלק העליון: כל " +
+              "הגושים ממוקמים מעל 400px והחצי התחתון ריק. פזר את " +
+              "הקומפוזיציה על מלוא גובה 720px, ראיה ויזואלית גדולה " +
+              "במרכז ושורת פרשנות למטה" });
       });
     })();
+    /* Article argument audit: a journal-club deck that never
+       reaches methods, results, discussion, limitations or
+       implication is a summary, not a presentation of the paper. */
+    if (PS.isArticlePresentation(reviewOpts || {}) && count >= 6) {
+      var visibleAll = stripTags(markupOnly(html)
+        .replace(/<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>[\s\S]*?<\/aside\s*>/gi, " "));
+      var needed = [
+        ["שאלת המחקר", /(שאלת המחקר|האם|מטרת המחקר|research question|objective|hypothesis)/i],
+        ["שיטה", /(שיטות|שיטה|עיצוב המחקר|אוכלוסייה|משתתפים|methods|participants|cohort|randomi)/i],
+        ["תוצאות", /(תוצאות|תוצאה ראשונית|גודל אפקט|מרווח סמך|results|effect|confidence interval)/i],
+        ["דיון ופרשנות", /(דיון|פרשנות|קשר אינו|סיבתיות|discussion|interpretation|causal)/i],
+        ["מגבלות", /(מגבלות|מגבלה|הטיה|הטיות|limitations?|bias|confound)/i],
+        ["משמעות", /(משמעות|מסר|מה משתנה|השלכה|implication|take-home|conclusion)/i]
+      ];
+      var missingRoles = needed.filter(function (pair) {
+        return !pair[1].test(visibleAll); })
+        .map(function (pair) { return pair[0]; });
+      if (missingRoles.length)
+        issues.push({ code: "article-structure",
+          msg: "הצגת המאמר חסרה: " + missingRoles.join(", ") +
+            ". מבנה המאמר חייב לעבור שאלה, שיטה, תוצאות, דיון, " +
+            "מגבלות ומשמעות, כל אחד בשקף משלו לפי מפת השקפים" });
+    }
     /* letters on top of letters, labels on labels */
     var overlaps = PS.findScratchTextOverlaps(html);
     if (overlaps.length) {
@@ -1144,7 +1346,7 @@
     "try{return getComputedStyle(de).direction==='rtl';}",
     "catch(e){return false;}}",
     "var RTL=deckRtl();",
-    "var slides=[].slice.call(document.querySelectorAll('section.slide,[data-slide]'));",
+    "var slides=[].slice.call(document.querySelectorAll('section.slide,[data-slide]')).filter(function(s){var p=s.parentElement;while(p){if(p.matches&&p.matches('section.slide,[data-slide]'))return false;p=p.parentElement;}return true;});",
     "var STEP_SEL='[data-step],.step,.reveal,[data-reveal],.fragment';",
     "function visibleIndex(){for(var i=0;i<slides.length;i++){var s=slides[i];",
     "var cs=getComputedStyle(s);if(cs.display!=='none'&&cs.visibility!=='hidden'&&+cs.opacity>0.05)return i;}return 0;}",
@@ -1922,7 +2124,7 @@
     "!pointInText(c,e.clientX,e.clientY))return null;}}" +
     "return c;}" +
     "function slides(){return [].slice.call(" +
-    "document.querySelectorAll('section.slide,[data-slide]'));}" +
+    "document.querySelectorAll('section.slide,[data-slide]')).filter(function(s){var p=s.parentElement;while(p){if(p.matches&&p.matches('section.slide,[data-slide]'))return false;p=p.parentElement;}return true;});}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');" +
     "if(!sec)return null;var path=[],n=el;" +
     "while(n!==sec){var p=n.parentElement;if(!p)return null;" +
@@ -2042,7 +2244,7 @@
     "var nudgeRect=null,nudgeStartDx=0,nudgeStartDy=0,nudgeCache=null,nudgeSafetyAt=0;" +
     "var nudgeStack=[],nudgeMat=null;" +
     "var SNAP=12,SNAP_PULL=22,SNAP_HOLD=17,SNAP_RELEASE=30;" +
-    "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
+    "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]')).filter(function(s){var p=s.parentElement;while(p){if(p.matches&&p.matches('section.slide,[data-slide]'))return false;p=p.parentElement;}return true;});}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
     "var path=[],n=el;while(n!==sec){var p=n.parentElement;if(!p)return null;" +
     "path.unshift([].indexOf.call(p.children,n));n=p;}" +
@@ -2960,7 +3162,7 @@
      element, transform-only, with no reload and no re-render. */
   var THUMB_BRIDGE = "<script data-ps-thumb-bridge>(function(){" +
     "function slides(){return [].slice.call(" +
-    "document.querySelectorAll('section.slide,[data-slide]'));}" +
+    "document.querySelectorAll('section.slide,[data-slide]')).filter(function(s){var p=s.parentElement;while(p){if(p.matches&&p.matches('section.slide,[data-slide]'))return false;p=p.parentElement;}return true;});}" +
     "function locate(addr){var sec=slides()[addr.slideIndex];if(!sec)return null;" +
     "var el=sec,path=addr.path||[];" +
     "for(var i=0;i<path.length;i++){el=el&&el.children[path[i]];if(!el)break;}" +
@@ -4082,7 +4284,7 @@
   PS.buildScratchDeck = function (opts) {
     opts = opts || {};
     var request = String(opts.request || "").trim();
-    var slideCount = Math.max(4, Math.min(40, parseInt(opts.slideCount, 10) || 12));
+    var slideCount = PS.resolveSlideCount(request, opts.slideCount);
     var onStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
     var withHeartbeat = typeof opts.withHeartbeat === "function"
       ? opts.withHeartbeat : function (fn) { return Promise.resolve().then(fn); };
@@ -4189,13 +4391,44 @@
       return err;
     }
 
-    /* Insert extra slide sections before the deck's own script /
-       closing body, so existing navigation picks them up. */
+    /* Insert extra slides as siblings AFTER the last top-level
+       slide, never inside it. Inserting before the last script
+       used to nest the completion inside an unclosed final
+       slide: the old counter counted them, the presenter never
+       reached them, and a 15-slide gate passed over 4 visible
+       slides. An unclosed last slide is closed first. */
     function insertSlides(html, fragment) {
+      var starts = PS.topLevelSlideStarts(html);
       var scriptAt = html.search(/<script\b[^>]*>(?![\s\S]*<script\b)/i);
       var bodyAt = html.toLowerCase().lastIndexOf("</body>");
       var at = scriptAt >= 0 ? scriptAt : (bodyAt >= 0 ? bodyAt : html.length);
-      return html.slice(0, at) + "\n" + fragment + "\n" + html.slice(at);
+      var prefix = "";
+      if (starts.length) {
+        var last = starts[starts.length - 1];
+        var tail = html.slice(last.end, at);
+        var depth = 1, tm;
+        var tagRe = /<\/?section\b[^>]*>/gi;
+        while ((tm = tagRe.exec(tail)) !== null)
+          depth += tm[0].charAt(1) === "/" ? -1 : 1;
+        while (depth > 0) { prefix += "</section>\n"; depth--; }
+      }
+      return html.slice(0, at) + "\n" + prefix + fragment + "\n" +
+        html.slice(at);
+    }
+    function sourceDigest() {
+      var sources = (opts.sources || []).filter(function (s) {
+        return s && s.text; });
+      if (!sources.length) return "";
+      var budget = 12000, parts = [];
+      sources.forEach(function (s, i) {
+        if (budget <= 0) return;
+        var text = String(s.text).slice(0, budget);
+        budget -= text.length;
+        parts.push("--- מקור [S" + (i + 1) + "]: " + s.name + " ---\n" + text);
+      });
+      return "תקציר המקור לשקפי ההשלמה (העובדות מהמקור בלבד" +
+        (opts.sourceScope === "only" ? ", בלי ידע חיצוני" : "") + "):\n" +
+        parts.join("\n\n");
     }
 
     function ensureCount(html, attempt) {
@@ -4206,26 +4439,36 @@
         if (PS.countScratchSlides(trimmed) === slideCount)
           return Promise.resolve(trimmed);
       }
-      if (attempt >= 4) throw countError(count);
+      /* Completion in chunks of at most four slides. Asking for
+         eleven missing slides in one fragment is exactly how a
+         15-slide article deck stayed at four: the fragment came
+         back short or invalid and the attempt budget ran out. */
+      var maxAttempts = Math.max(6, Math.ceil(slideCount / 2));
+      if (attempt >= maxAttempts) throw countError(count);
       var missing = slideCount - count;
+      var chunk = Math.min(4, missing);
       onStatus("המודל החזיר " + count + " שקופיות במקום " + slideCount +
-        ", מבקש להשלים עוד " + missing + " שקופיות…");
-      /* Ask only for the missing slides, not a full rewrite: a full
-         document fix prompt is huge and models kept returning the
-         same short deck. A small fragment is reliable to insert. */
+        ", משלים במנות: עכשיו שקופיות " + (count + 1) + "–" +
+        (count + chunk) + " מתוך " + slideCount + "…");
       var headings = PS.scratchSlideInfo(html).map(function (s, i) {
         return (i + 1) + ". " + (s.heading || "(בלי כותרת)");
       }).join("\n");
       var fragPrompt = [
         "מצגת HTML בנושא: \"" + request + "\" נבנתה עם " + count +
-          " שקופיות, אבל נדרשות בדיוק " + slideCount + ".",
+          " שקופיות ברמה העליונה, אבל נדרשות בדיוק " + slideCount + ".",
         "השקופיות הקיימות:",
         headings,
-        "כתוב עכשיו בדיוק " + missing + " שקופיות נוספות שממשיכות את הסיפור " +
-          "ומשלימות אותו, בלי לחזור על הקיימות. כל שקופית היא " +
-          "<section class=\"slide\" data-slide> אחת שלמה, 1280×720, עם כותרת, " +
-          "ויזואליה שמסבירה (SVG עם תוויות בעברית על החלקים), שלבי " +
-          "class=\"step\" data-step לחשיפה הדרגתית, והערות דובר ב־<aside class=\"notes\">.",
+        PS.articlePromptLines(opts, slideCount,
+          { start: count, end: count + chunk }).join("\n"),
+        sourceDigest(),
+        "כתוב עכשיו בדיוק " + chunk + " שקופיות נוספות, שקופיות " +
+          (count + 1) + " עד " + (count + chunk) + " מתוך " + slideCount +
+          ", שממשיכות את הסיפור ומשלימות אותו, בלי לחזור על הקיימות. " +
+          "כל שקופית היא <section class=\"slide\" data-slide> אחת שלמה " +
+          "ברמה העליונה, אחות לשקופיות הקיימות ולא מקוננת בתוכן, " +
+          "1280×720, עם כותרת, ויזואליה שמסבירה (SVG עם תוויות בעברית " +
+          "על החלקים), שלבי class=\"step\" data-step לחשיפה הדרגתית, " +
+          "והערות דובר ב־<aside class=\"notes\">.",
         "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
           "קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
@@ -4238,7 +4481,7 @@
         MECHANISM_LINES.join("\n"),
         COMPOSITION_LINES.join("\n"),
         LAYERED_SCENE_LINES.join("\n"),
-        "החזר אך ורק את " + missing + " תגיות ה־section, בלי מסמך HTML, " +
+        "החזר אך ורק את " + chunk + " תגיות ה־section, בלי מסמך HTML, " +
           "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
           "בלי הסברים ובלי גדרות Markdown."
       ].join("\n");
@@ -4297,7 +4540,8 @@
         : "";
       html = backdrop.html;
       var review = PS.reviewScratchHtml(html, slideCount,
-        { sources: opts.sources, sourceScope: opts.sourceScope });
+        { sources: opts.sources, sourceScope: opts.sourceScope,
+          request: request });
       if (!review.issues.length) {
         return Promise.resolve({ html: html,
           summary: "ביקורת עצמית: לא נמצאו ליקויים, " + slideCount +
@@ -4323,7 +4567,8 @@
           var refixed = PS.fixScratchTextOnImageContrast(fixed);
           fixed = refixed.html;
           var after = PS.reviewScratchHtml(fixed, slideCount,
-          { sources: opts.sources, sourceScope: opts.sourceScope });
+          { sources: opts.sources, sourceScope: opts.sourceScope,
+          request: request });
           return { html: fixed, summary: "ביקורת עצמית מצאה ותיקנה: " +
             review.issues.map(function (i) { return i.msg; }).join("; ") +
             (after.issues.length

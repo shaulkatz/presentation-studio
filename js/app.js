@@ -728,7 +728,13 @@
       if (PS.saveFreeIllustrationSettings)
         PS.saveFreeIllustrationSettings(currentFreeIllustrationSettings());
       var progress = $("aiProgress");
-      var chosenCount = Math.max(4, Math.min(40, parseInt($("aiSlideCount").value, 10) || 12));
+      /* An explicit count in the request ("15 שקופיות") wins over
+         a stale field, and the field is synced so what the user
+         sees is what the build enforces. */
+      var chosenCount = PS.resolveSlideCount
+        ? PS.resolveSlideCount($("aiRequest").value, $("aiSlideCount").value)
+        : Math.max(4, Math.min(40, parseInt($("aiSlideCount").value, 10) || 12));
+      $("aiSlideCount").value = chosenCount;
       if (progress) {
         progress.textContent = "בונה מצגת של " + chosenCount + " שקופיות…";
         progress.classList.remove("hidden");
@@ -740,7 +746,7 @@
         provider: provider,
         apiKey: key,
         request: $("aiRequest").value,
-        slideCount: $("aiSlideCount").value,
+        slideCount: chosenCount,
         model: selectedAiModel(),
         themeKey: $("genTheme").value,
         styleMode: styleMode,

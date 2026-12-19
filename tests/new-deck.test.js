@@ -119,6 +119,115 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
   assert(/רק מתוך המקורות/.test(prompt));
   assert(!/Google Fonts/.test(prompt), "offline: no external fonts");
 
+  /* Regression, article deck: user asked for 15, got 4. Root
+     causes: the exact gate enforced the numeric field even when
+     the request itself said 15, the counter counted nested and
+     template slides the presenter never reaches, the count and
+     article structure sat after the whole source text, and
+     completion asked for all missing slides in one fragment
+     with no article roles and no source text. */
+  assert.strictEqual(PS.resolveSlideCount("מצגת של 15 שקופיות על המאמר", 4), 15,
+    "explicit request count beats a stale field");
+  assert.strictEqual(PS.resolveSlideCount("חמש עשרה שקופיות על המאמר", 4), 15);
+  assert.strictEqual(PS.resolveSlideCount("מצגת על המאמר", 15), 15);
+  assert.strictEqual(PS.resolveSlideCount("מאמר בן 15 עמודים", 8), 8,
+    "pages are not slides");
+  const article = { name: "dup-article.pdf", chars: 9000,
+    text: "Abstract. Background and objective. Methods: cohort of 171 " +
+      "patients, duration of untreated psychosis. Results: shorter DUP " +
+      "associated with better outcome at 20 years. Discussion and " +
+      "limitations. doi: 10.1000/dup. Journal of Psychiatry." };
+  const articlePrompt = PS.buildScratchPrompt({
+    request: "מצגת של 15 שקופיות על המאמר", slideCount: 4,
+    sources: [article], sourceScope: "only" });
+  assert(articlePrompt.includes("בדיוק 15 שקופיות"),
+    "prompt enforces the requested 15, not the stale field");
+  assert(articlePrompt.indexOf("בדיוק 15 שקופיות") <
+    articlePrompt.indexOf("dup-article.pdf"),
+    "exact count comes before the source text");
+  for (const role of ["שאלת המחקר", "עיצוב המחקר", "תוצאה ראשונית",
+                      "מגבלות והטיות", "משמעות מעשית"])
+    assert(articlePrompt.includes(role), "article role missing: " + role);
+  assert.strictEqual(PS.articleSlideRoles(15).length, 15);
+  /* nested/template slides are not reachable slides */
+  const nested = "<html><body>" +
+    Array.from({ length: 4 }, (_, i) =>
+      '<section class="slide" data-slide><h1>פרק ' + (i + 1) + "</h1>" +
+      '<section class="slide" data-slide><h2>מקונן</h2></section>' +
+      '<section class="slide" data-slide><h2>מקונן</h2></section>' +
+      "</section>").join("") +
+    "<template>" +
+    '<section class="slide" data-slide><h1>תבנית</h1></section>'.repeat(3) +
+    "</template></body></html>";
+  assert.strictEqual(PS.countScratchSlides(nested), 4,
+    "only top-level slides count");
+  assert.strictEqual(PS.scratchSlideInfo(nested).length, 4);
+  /* full build: model returns the nested 4, completion chunks
+     4+4+3 with article roles and source digest, deck lands on 15 */
+  {
+    const prompts = [];
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return { ok: true, status: 200,
+        json: async () => ({ ok: true, version: 9,
+          service: "presentation-studio-companion",
+          capabilities: { illustrate: true, plan: true, buildHtml: true,
+            fragmentEdit: true, cloudflareProxy: true },
+          codex: { found: true, loggedIn: true, ready: true,
+            planningReady: true, message: "מוכן" } }) };
+      if (u.endsWith("/build-html")) {
+        const p = JSON.parse(options.body).prompt;
+        prompts.push(p);
+        const m = p.match(/כתוב עכשיו בדיוק (\d+) שקופיות נוספות/);
+        if (!m) return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html:
+            "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><title>מאמר</title>" +
+            "<style>.slide{width:1280px;height:720px}</style></head><body>" +
+            nested.slice(nested.indexOf("<section"), nested.indexOf("</template>") + 11) +
+            "<script>window.__PS_GOTO__=function(){};</script></body></html>" }) };
+        const n = parseInt(m[1], 10);
+        const frag = Array.from({ length: n }, (_, i) =>
+          '<section class="slide" data-slide><h1>השלמה ' + prompts.length +
+          "-" + (i + 1) + '</h1><p style="font-size:22px">תוכן מהמאמר.</p>' +
+          '<aside class="notes">הערות. <cite class="source-cite" ' +
+          'data-source-ref="S1">מקור: [S1]</cite></aside></section>').join("\n");
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html: frag }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const built = await PS.aiBuildDeck({
+      planner: "codex", provider: "gemini", apiKey: "",
+      request: "מצגת של 15 שקופיות על המאמר", slideCount: 4,
+      sources: [article], sourceScope: "only",
+      visualMode: "none", selfReview: false,
+      retryDelays: [1, 1, 1], onStatus: () => {} });
+    assert.strictEqual(built.slides.length, 15,
+      "asked 15, got 15 top-level slides");
+    assert.strictEqual(PS.countScratchSlides(built.html), 15);
+    assert.strictEqual(built.requestedSlideCount, 15);
+    assert.strictEqual(prompts.length, 4,
+      "one build + three completion chunks, got " + prompts.length);
+    assert(/שקופיות 5–8 מתוך 15|שקופיות 5 עד 8/.test(prompts[1]) &&
+      /תקציר המקור/.test(prompts[1]) && /171/.test(prompts[1]),
+      "completion chunk carries position, roles and source text");
+    context.fetch = async () => { throw new Error("offline"); };
+  }
+  /* article review: missing argument parts and top-heavy layout */
+  const thinArticle = "<html><body>" + Array.from({ length: 6 }, (_, i) =>
+    '<section class="slide" data-slide><h1>שקופית ' + (i + 1) + "</h1>" +
+    '<div style="position:absolute;top:60px">טקסט</div>' +
+    '<div style="position:absolute;top:140px">עוד טקסט ארוך למדי כאן עם הסבר מלא על התוצאה</div>' +
+    '<div style="position:absolute;top:220px">ועוד שורה של תוכן שמסבירה את המשמעות לקהל</div>' +
+    '<aside class="notes">הערות</aside></section>').join("") +
+    "</body></html>";
+  const thinReview = PS.reviewScratchHtml(thinArticle, 6,
+    { request: "מצגת על המאמר", sources: [article], sourceScope: "only" });
+  assert(thinReview.issues.some((i) => i.code === "article-structure"),
+    "missing methods/results/limitations flagged");
+  assert(thinReview.issues.some((i) => i.code === "top-heavy-composition"),
+    "top-heavy empty-bottom composition flagged");
+
   /* insert element/media into a from-scratch slide */
   const deck = "<html><head></head><body>" +
     '<section class="slide" data-slide><h1>א</h1><aside class="notes">n</aside></section>' +

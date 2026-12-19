@@ -121,6 +121,10 @@
         ". התאם אליו את העומק, הדוגמאות והטון.");
     if (first && PS.styleDirectionLines)
       lines = lines.concat(PS.styleDirectionLines(styleOpts));
+    if (PS.articlePromptLines)
+      lines = lines.concat(PS.articlePromptLines(
+        Object.assign({}, styleOpts, { request: request }), slideCount,
+        { start: chunk.start + 1, end: chunk.start + chunk.count + 1 }));
     if (PS.sourcesPromptLines && (styleOpts.sources || []).length)
       lines = lines.concat(PS.sourcesPromptLines(
         styleOpts.sources, styleOpts.sourceScope));
@@ -1254,7 +1258,9 @@
     var info = PS.AI_PROVIDERS[provider];
     var key = String(opts.apiKey || "").trim();
     var request = String(opts.request || "").trim();
-    var slideCount = Math.max(4, Math.min(40, parseInt(opts.slideCount, 10) || 12));
+    var slideCount = PS.resolveSlideCount
+      ? PS.resolveSlideCount(request, opts.slideCount)
+      : Math.max(4, Math.min(40, parseInt(opts.slideCount, 10) || 12));
     if (!request) return Promise.reject(new Error("כתבו מה לבנות — למשל: מצגת שמסבירה את בסיס החשמל."));
     /* Codex-first planning needs no API key. The key is only the
        fallback planner, so it is required only when the API path is
