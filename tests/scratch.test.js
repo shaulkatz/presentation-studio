@@ -284,7 +284,7 @@ function geminiText(text) {
     assert.ok(deck.planner.includes("Gemini"), "gemini built: " + deck.planner);
     assert.ok(!deck.html.includes("data-illustration"),
       "placeholder filled or removed, never broken");
-    assert.ok(statuses.some((t) => t.includes("השרת המקומי לא פועל")),
+    assert.ok(statuses.some((t) => t.includes("הסיבה שלא Codex מקומי") && t.includes("לא ענה לבדיקת הבריאות")),
       "companion-off explained");
     console.log("✓ אין Codex: Gemini בונה HTML מאפס באותה צורה");
   }
@@ -627,6 +627,305 @@ function geminiText(text) {
       editorSrc2.includes("aiEditScratchDeck"),
       "AI edit box wired in editor");
     console.log("✓ גרירה ושינוי גודל: בחירה, ידיות, שמירה ל־HTML, ביטול");
+  }
+
+
+  /* 13b. Drag bridge in a mock DOM: animation/transition freeze
+        (no floating), exact pointer tracking, smart-guide snap
+        to slide center, Alt disables snap, arrow-key nudge. */
+  {
+    class DEl {
+      constructor(tag, cls, attrs, text, rect) {
+        this.tagName = tag.toUpperCase();
+        this.nodeType = 1;
+        this.className = cls || "";
+        this.attrs = attrs || {};
+        this.textContent = text || "";
+        this.childNodes = text ? [{ nodeType: 3, textContent: text }] : [];
+        this.children = [];
+        this.parentElement = null;
+        this.style = {};
+        this.dataset = {};
+        this._rect = rect || { left: 0, top: 0, width: 0, height: 0 };
+        const self = this;
+        this.classList = {
+          add(c) { if (!self.classList.contains(c)) self.className += " " + c; },
+          remove(c) {
+            self.className = self.className.split(/\s+/)
+              .filter((x) => x && x !== c).join(" ");
+          },
+          contains(c) { return self.className.split(/\s+/).includes(c); }
+        };
+      }
+      appendChild(el) { el.parentElement = this; this.children.push(el); return el; }
+      remove() {
+        if (this.parentElement)
+          this.parentElement.children =
+            this.parentElement.children.filter((c) => c !== this);
+        this.parentElement = null;
+      }
+      descendants() {
+        const out = [];
+        for (const c of this.children) { out.push(c); out.push(...c.descendants()); }
+        return out;
+      }
+      contains(el) { let n = el; while (n) { if (n === this) return true; n = n.parentElement; } return false; }
+      matchesOne(sel) {
+        sel = sel.trim();
+        if (sel === "*") return true;
+        const m = sel.match(/^([a-z]+)?((?:\.[a-z-]+|\[[a-z-]+\])*)$/i);
+        if (!m) return false;
+        if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+        for (const part of (m[2] || "").match(/\.[a-z-]+|\[[a-z-]+\]/gi) || []) {
+          if (part[0] === ".") { if (!this.classList.contains(part.slice(1))) return false; }
+          else if (!(part.slice(1, -1) in this.attrs)) return false;
+        }
+        return true;
+      }
+      matchesAny(sel) { return sel.split(",").some((s) => this.matchesOne(s)); }
+      querySelectorAll(sel) {
+        return this.descendants().filter((el) => el.matchesAny(sel));
+      }
+      closest(sel) {
+        let n = this;
+        while (n) { if (n.matchesAny && n.matchesAny(sel)) return n; n = n.parentElement; }
+        return null;
+      }
+      getBoundingClientRect() {
+        const m = String(this.style.transform || "")
+          .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
+        const dx = m ? +m[1] : 0, dy = m ? +m[2] : 0;
+        const w = parseFloat(this.style.width) || this._rect.width;
+        const h = parseFloat(this.style.height) || this._rect.height;
+        const left = this._rect.left + dx, top = this._rect.top + dy;
+        return { left, top, width: w, height: h, right: left + w, bottom: top + h };
+      }
+      setPointerCapture() {}
+    }
+    const body = new DEl("body", "", {}, "", { left: 0, top: 0, width: 1280, height: 720 });
+    const slide = body.appendChild(new DEl("section", "slide", { "data-slide": "" }, "",
+      { left: 0, top: 0, width: 1280, height: 720 }));
+    const card = slide.appendChild(new DEl("div", "card", {}, "כרטיס טקסט",
+      { left: 100, top: 200, width: 200, height: 100 }));
+    const img = slide.appendChild(new DEl("img", "", {}, "",
+      { left: 500, top: 200, width: 400, height: 300 }));
+    img._anim = "float"; /* running keyframe animation, the floater */
+    const deckD = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(4)), { slideCount: 4 });
+    const editHtmlD = PS.scratchDisplayHtml(deckD, 0, { editable: true });
+    const bridgeMatch = editHtmlD.match(
+      /<script data-ps-drag-bridge>([\s\S]*?)<\/script>/);
+    assert.ok(bridgeMatch, "drag bridge present");
+    assert.ok(editHtmlD.includes(".ps-dragging{transition:none!important;animation:none!important"),
+      "drag freeze style kills transition lag and animation float");
+    assert.ok(editHtmlD.includes("ps-drag-guide"), "smart guide style");
+    const postedD = [];
+    const handlersD = {};
+    const docD = {
+      body, activeElement: body,
+      querySelectorAll: (sel) => body.querySelectorAll(sel),
+      addEventListener: (t, fn) => { (handlersD[t] = handlersD[t] || []).push(fn); },
+      createElement: (tag) => new DEl(tag)
+    };
+    const ctxD = {
+      console, setTimeout, clearTimeout, setInterval: () => 0,
+      parent: { postMessage: (d) => postedD.push(d) },
+      document: docD,
+      getComputedStyle: (el) => ({
+        animationName: el._anim || "none", display: "block", visibility: "visible" }),
+      requestAnimationFrame: (fn) => { fn(); return 1; },
+      cancelAnimationFrame: () => {}
+    };
+    ctxD.window = ctxD;
+    ctxD.addEventListener = (t, fn) => { (handlersD[t] = handlersD[t] || []).push(fn); };
+    vm.createContext(ctxD);
+    vm.runInContext(bridgeMatch[1], ctxD, { filename: "drag-bridge.js" });
+    const fireD = (type, ev) => (handlersD[type] || []).forEach((fn) =>
+      fn(Object.assign({ preventDefault() {}, stopPropagation() {} }, ev)));
+    /* grab the animated background image and drag toward center:
+       center would land at 645, snaps to slide center 640 */
+    fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 1 });
+    assert.ok(img.classList.contains("ps-dragging"),
+      "animation/transition frozen while dragging");
+    fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
+    assert.ok(img.style.transform.includes("translate(-60px,0px)"),
+      "snapped to slide center, got " + img.style.transform);
+    const guides = body.descendants().filter((el) => el.classList.contains("ps-drag-guide"));
+    assert.ok(guides[0].style.display === "block" && guides[0].style.left === "639px",
+      "vertical smart guide at slide center");
+    /* Alt disables snapping: exact 1:1 tracking */
+    fireD("pointermove", { target: img, clientX: 563, clientY: 337, altKey: true });
+    assert.ok(img.style.transform.includes("translate(-37px,37px)"),
+      "exact pointer tracking with Alt, got " + img.style.transform);
+    assert.strictEqual(guides[0].style.display, "none", "guide hidden with Alt");
+    fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
+    fireD("pointerup", { target: img, clientX: 545, clientY: 300 });
+    const dragPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
+    assert.deepStrictEqual([dragPost.dx, dragPost.dy], [-60, 0], "geometry posted");
+    assert.strictEqual(dragPost.freeze.length, 1,
+      "animated element reported for animation freeze in saved HTML");
+    assert.strictEqual(img.style.animation, "none",
+      "animation stays off after release so position sticks");
+    assert.ok(!img.classList.contains("ps-dragging"), "freeze class removed");
+    /* arrow keys: 1px, Shift+arrow 10px, saved on keyup */
+    fireD("keydown", { target: body, key: "ArrowRight" });
+    assert.ok(img.style.transform.includes("translate(-59px,0px)"),
+      "arrow nudges 1px, got " + img.style.transform);
+    fireD("keydown", { target: body, key: "ArrowDown", shiftKey: true });
+    assert.ok(img.style.transform.includes("translate(-59px,10px)"),
+      "Shift+arrow nudges 10px, got " + img.style.transform);
+    fireD("keyup", { target: body, key: "ArrowDown" });
+    const nudgePost = postedD.filter((d) => d.type === "ps-element-transform").pop();
+    assert.ok(nudgePost.nudge && nudgePost.dx === -59 && nudgePost.dy === 10,
+      "nudge burst saved once");
+    /* arrows never steal the caret while editing text */
+    docD.activeElement = { isContentEditable: true, closest: () => null };
+    fireD("keydown", { target: body, key: "ArrowRight" });
+    assert.ok(img.style.transform.includes("translate(-59px,10px)"),
+      "no nudge while editing text");
+    docD.activeElement = body;
+    /* Esc mid-drag reverts */
+    fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 2 });
+    fireD("pointermove", { target: img, clientX: 650, clientY: 350, altKey: true });
+    fireD("keydown", { target: body, key: "Escape" });
+    assert.ok(img.style.transform.includes("translate(-59px,10px)"),
+      "Esc reverts drag, got " + img.style.transform);
+    /* freeze merge into saved HTML */
+    const withAnim = scratchHtml(4).replace("</section>",
+      '<img src="data:image/png;base64,AAAA" alt="רקע" ' +
+      'style="width:400px;animation:float 3s infinite"></section>');
+    const deckA = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(withAnim), { slideCount: 4 });
+    const frozen = PS.applyScratchElementTransform(deckA.html, {
+      slideIndex: 0, path: [5], tag: "IMG", occurrence: 0,
+      dx: -60, dy: 0, width: "", height: "",
+      freeze: [{ path: [5], tag: "IMG", occurrence: 0 }] });
+    assert.ok(frozen.includes("translate(-60px,0px)") &&
+      frozen.includes("animation:none") &&
+      !frozen.includes("animation:float"),
+      "moved animated element saved with animation off");
+    console.log("✓ גרירה: בלי ציפה, מעקב מדויק, קווי עזר והצמדה, חצים לכוונון");
+  }
+
+  /* 13c. AI edit routing: Codex first even when the stored
+        planner says API; small edit falls to Gemini Flash, large
+        to the strong model; fallback reason is shown. */
+  {
+    assert.strictEqual(PS.classifyScratchEdit("שנה את צבע הרכב לכחול").size,
+      "small", "color change is small");
+    assert.strictEqual(PS.classifyScratchEdit("הגדל את התרשים בשקף הזה").size,
+      "small", "resize is small");
+    assert.strictEqual(PS.classifyScratchEdit("בנה מחדש את כל המצגת בעיצוב אחר").size,
+      "large", "rebuild is large");
+    assert.strictEqual(PS.classifyScratchEdit("הוסף שקופית על אבחון").size,
+      "large", "new slide is large");
+    assert.strictEqual(PS.classifyScratchEdit("שנה ".repeat(80)).size,
+      "large", "long request is large");
+    const deckR = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(8)), { slideCount: 8 });
+    /* stored planner says api, Codex is up: Codex must win */
+    let codexCalls = 0, geminiUrls = [];
+    const statuses = [];
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        codexCalls++;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: scratchHtml(8).replace("שקופית 1 על מזגן", "רכב כחול") }) };
+      }
+      geminiUrls.push(u);
+      throw new Error("Gemini must not be called " + u);
+    };
+    const editedR = await PS.aiEditScratchDeck({
+      deck: deckR, instruction: "שנה את צבע הרכב לכחול", slideIndex: 0,
+      planner: "api", provider: "gemini", apiKey: "key",
+      model: "gemini-4-hydrogen", visualMode: "none",
+      onStatus: (s) => statuses.push(s) });
+    assert.strictEqual(codexCalls, 1, "Codex tried first despite stored api planner");
+    assert.strictEqual(geminiUrls.length, 0, "Gemini untouched");
+    assert.ok(editedR.html.includes("רכב כחול"), "small edit applied by Codex");
+    assert.ok(statuses.some((s) => s.includes("Codex מקומי זמין")),
+      "status names the working model");
+    /* Codex down, small edit: Gemini Flash, not Hydrogen */
+    geminiUrls = [];
+    const statuses2 = [];
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) throw new Error("connection refused");
+      if (u.includes("generativelanguage")) {
+        geminiUrls.push(u);
+        return { ok: true, status: 200, json: async () => ({
+          candidates: [{ content: { parts: [{ text:
+            scratchHtml(8).replace("שקופית 1 על מזגן", "רכב כחול בפלאש") }] } }] }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedF = await PS.aiEditScratchDeck({
+      deck: deckR, instruction: "שנה את צבע הרכב לכחול", slideIndex: 0,
+      planner: "api", provider: "gemini", apiKey: "key",
+      model: "gemini-4-hydrogen", visualMode: "none",
+      onStatus: (s) => statuses2.push(s) });
+    assert.ok(geminiUrls[0].includes("gemini-3.8-flash"),
+      "small edit routed to Flash, got " + geminiUrls[0]);
+    assert.ok(editedF.html.includes("רכב כחול בפלאש"), "flash edit applied");
+    assert.ok(statuses2.some((s) => s.includes("הסיבה שלא Codex מקומי") &&
+      s.includes("gemini-3.8-flash")),
+      "status shows model and fallback reason");
+    /* Codex down, large edit: the strong selected model */
+    geminiUrls = [];
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) throw new Error("connection refused");
+      if (u.includes("generativelanguage")) {
+        geminiUrls.push(u);
+        return { ok: true, status: 200, json: async () => ({
+          candidates: [{ content: { parts: [{ text: scratchHtml(8) }] } }] }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    await PS.aiEditScratchDeck({
+      deck: deckR, instruction: "בנה מחדש את כל המצגת בעיצוב אחר לגמרי",
+      slideIndex: 0, planner: "codex", provider: "gemini", apiKey: "key",
+      model: "gemini-4-hydrogen", visualMode: "none", onStatus: () => {} });
+    assert.ok(geminiUrls[0].includes("gemini-4-hydrogen"),
+      "large edit routed to strong model, got " + geminiUrls[0]);
+    /* Codex fails, then Gemini 429: both reasons surface */
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html"))
+        return { ok: false, status: 429, json: async () => ({
+          ok: false, error: "נגמרו טוקני Codex להיום", code: "CODEX_QUOTA" }) };
+      if (u.includes("generativelanguage"))
+        return { ok: false, status: 429, json: async () => ({}) };
+      throw new Error("unexpected fetch " + u);
+    };
+    let failureR = null;
+    try {
+      await PS.aiEditScratchDeck({
+        deck: deckR, instruction: "שנה את צבע הרכב לכחול", slideIndex: 0,
+        planner: "codex", provider: "gemini", apiKey: "key",
+        model: "gemini-4-hydrogen", visualMode: "none",
+        retryDelays: [1, 1], onStatus: () => {} });
+    } catch (err) { failureR = err; }
+    assert.ok(failureR && failureR.message.includes("נגמרו טוקני Codex") &&
+      failureR.message.includes("429"),
+      "both Codex and Gemini failures shown, got " +
+        (failureR && failureR.message));
+    /* blocker reasons are specific */
+    assert.ok(PS.companionScratchBlocker(null).includes("לא ענה"));
+    assert.ok(PS.companionScratchBlocker(
+      { capabilities: {}, codex: { found: true, loggedIn: true } })
+      .includes("גרסה ישנה"));
+    assert.ok(PS.companionScratchBlocker(
+      { capabilities: { buildHtml: true }, codex: { found: false } })
+      .includes("לא נמצא"));
+    assert.strictEqual(PS.companionScratchBlocker(
+      { capabilities: { buildHtml: true },
+        codex: { found: true, loggedIn: true } }), null);
+    console.log("✓ ניתוב עריכת AI: Codex קודם, קטן לפלאש, גדול לחזק, סיבת נפילה גלויה");
   }
 
   /* 14. Presenter anchoring: fixed 1280x720 iframe scaled inside a

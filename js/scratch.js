@@ -1355,15 +1355,26 @@
      (layout flow untouched, design cannot break), resize sets
      explicit px width/height. On release it posts the element
      address + geometry; the parent merges it into the saved
-     HTML inline style. Esc during drag reverts, no post. */
+     HTML inline style. Esc during drag reverts, no post.
+     Dragging freezes the deck's own transitions/animations on
+     the element chain (they made the element float and lag
+     behind the cursor), tracks the pointer exactly once per
+     frame, snaps gently to slide center/edges and to other
+     elements with PowerPoint-style smart guides (Alt disables
+     snapping), and the selected element nudges with arrow keys
+     (1px, Shift+arrow 10px). */
   var DRAG_STYLE = "<style data-ps-drag-style>" +
-    ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important}" +
-    ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px}" +
+    ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important;touch-action:none!important}" +
+    ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
+    ".ps-dragging{transition:none!important;animation:none!important;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
     ".ps-drag-handle{position:fixed;width:14px;height:14px;background:#fff;" +
-    "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box}" +
+    "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none}" +
+    ".ps-drag-guide{position:fixed;background:#e84393;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.65)}" +
     "</style>";
   var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
-    "var selected=null,handles=[],drag=null,hoverEl=null;" +
+    "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
+    "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null;" +
+    "var SNAP=7;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
     "var path=[],n=el;while(n!==sec){var p=n.parentElement;if(!p)return null;" +
@@ -1391,70 +1402,221 @@
     "el=el.parentElement;}return null;}" +
     "function parseTranslate(el){var m=String(el.style.transform||'').match(/translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\)/);" +
     "return m?{x:parseFloat(m[1]),y:parseFloat(m[2])}:{x:0,y:0};}" +
+    "function num(v){return Math.round(v*100)/100;}" +
     "function setTranslate(el,x,y){var rest=String(el.style.transform||'')" +
     ".replace(/translate\\([^)]*\\)/,'').trim();" +
-    "el.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)'+(rest?' '+rest:'');}" +
+    "el.style.transform='translate('+num(x)+'px,'+num(y)+'px)'+(rest?' '+rest:'');}" +
+    "/* The deck's own CSS is why dragging felt like floating: a" +
+    "   transition on transform makes every pointermove animate toward" +
+    "   the cursor with lag, and a running keyframe animation (Ken" +
+    "   Burns background, floating card) overrides the inline" +
+    "   translate entirely and moves the element on its own. Freeze" +
+    "   both on the element and its ancestors up to the slide for the" +
+    "   duration of the drag, so the element tracks the pointer 1:1." +
+    "   An element the user deliberately moved keeps its animation" +
+    "   off afterwards (saved into the HTML), otherwise the animation" +
+    "   would override the new position again on release. */" +
+    "function hasAnimation(el){try{var cs=getComputedStyle(el);" +
+    "return !!(cs.animationName&&cs.animationName!=='none');}catch(e){return false;}}" +
+    "function freezeChain(el){var slide=el.closest('section.slide,[data-slide]');" +
+    "var chain=[],freeze=[],n=el;" +
+    "while(n){chain.push(n);n.classList.add('ps-dragging');" +
+    "if(n!==slide&&hasAnimation(n))freeze.push(n);" +
+    "if(n===slide)break;n=n.parentElement;}" +
+    "return {chain:chain,freeze:freeze};}" +
+    "function unfreeze(chain,keepFreeze){(chain||[]).forEach(function(c){" +
+    "c.classList.remove('ps-dragging');});" +
+    "(keepFreeze||[]).forEach(function(c){c.style.animation='none';});}" +
+    "function freezeAddrs(freeze){return (freeze||[]).map(address).filter(Boolean);}" +
+    "function ensureHandles(){if(handles.length)return;" +
+    "['nw','n','ne','e','se','s','sw','w'].forEach(function(dir){" +
+    "var h=document.createElement('div');h.className='ps-drag-handle';" +
+    "h.dataset.dir=dir;h.style.cursor=dir+'-resize';" +
+    "document.body.appendChild(h);handles.push(h);});}" +
     "function clearHandles(){handles.forEach(function(h){h.remove();});handles=[];}" +
-    "function placeHandles(){clearHandles();if(!selected)return;" +
-    "var r=selected.getBoundingClientRect();" +
-    "var pts=[['nw',r.left,r.top],['n',r.left+r.width/2,r.top],['ne',r.right,r.top]," +
-    "['e',r.right,r.top+r.height/2],['se',r.right,r.bottom],['s',r.left+r.width/2,r.bottom]," +
-    "['sw',r.left,r.bottom],['w',r.left,r.top+r.height/2]];" +
-    "pts.forEach(function(p){var h=document.createElement('div');" +
-    "h.className='ps-drag-handle';h.dataset.dir=p[0];" +
-    "h.style.left=(p[1]-7)+'px';h.style.top=(p[2]-7)+'px';" +
-    "h.style.cursor=p[0]+'-resize';document.body.appendChild(h);handles.push(h);});}" +
-    "function select(el){if(selected)selected.classList.remove('ps-drag-selected');" +
-    "selected=el;if(selected)selected.classList.add('ps-drag-selected');placeHandles();}" +
-    "function post(el){var addr=address(el);if(!addr)return;var t=parseTranslate(el);" +
+    "/* Handles are created once and only repositioned. Recreating 8" +
+    "   DOM nodes and forcing a layout read on every pointermove was" +
+    "   part of the jank; during a drag the rect is computed from the" +
+    "   drag geometry, with no layout read at all. */" +
+    "function placeHandles(rect){if(!selected){clearHandles();return;}" +
+    "ensureHandles();var r=rect||selected.getBoundingClientRect();" +
+    "var pts=[[r.left,r.top],[r.left+r.width/2,r.top],[r.right,r.top]," +
+    "[r.right,r.top+r.height/2],[r.right,r.bottom],[r.left+r.width/2,r.bottom]," +
+    "[r.left,r.bottom],[r.left,r.top+r.height/2]];" +
+    "handles.forEach(function(h,i){h.style.left=(pts[i][0]-7)+'px';" +
+    "h.style.top=(pts[i][1]-7)+'px';});}" +
+    "function ensureGuides(){if(guides.length)return;" +
+    "['v','h'].forEach(function(){var g=document.createElement('div');" +
+    "g.className='ps-drag-guide';g.style.display='none';" +
+    "document.body.appendChild(g);guides.push(g);});}" +
+    "function showGuides(gx,gy,slideRect){ensureGuides();" +
+    "var v=guides[0],h=guides[1];" +
+    "if(gx!=null){v.style.display='block';v.style.left=(gx-1)+'px';" +
+    "v.style.top=slideRect.top+'px';v.style.width='2px';" +
+    "v.style.height=slideRect.height+'px';}else v.style.display='none';" +
+    "if(gy!=null){h.style.display='block';h.style.top=(gy-1)+'px';" +
+    "h.style.left=slideRect.left+'px';h.style.height='2px';" +
+    "h.style.width=slideRect.width+'px';}else h.style.display='none';}" +
+    "function hideGuides(){guides.forEach(function(g){g.style.display='none';});}" +
+    "function post(el,freeze,nudge){var addr=address(el);if(!addr)return;" +
+    "var t=parseTranslate(el);" +
     "try{parent.postMessage({type:'ps-element-transform',slideIndex:addr.slideIndex," +
     "path:addr.path,tag:addr.tag,occurrence:addr.occurrence,dx:t.x,dy:t.y," +
-    "width:el.style.width||'',height:el.style.height||''},'*');}catch(e){}}" +
+    "width:el.style.width||'',height:el.style.height||''," +
+    "freeze:freezeAddrs(freeze),nudge:!!nudge},'*');}catch(e){}}" +
+    "function flushNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
+    "if(!nudgeEl)return;var el=nudgeEl,chain=nudgeChain,freeze=nudgeFreeze;" +
+    "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];" +
+    "unfreeze(chain,freeze);post(el,freeze,true);placeHandles();}" +
+    "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
+    "if(selected)selected.classList.remove('ps-drag-selected');" +
+    "selected=el;" +
+    "if(selected){selected.classList.add('ps-drag-selected');placeHandles();}" +
+    "else{clearHandles();hideGuides();}}" +
+    "/* Smart-guide targets, frozen at drag start: slide edges and" +
+    "   center, plus edges/centers of the other visible elements on" +
+    "   the slide (media, text boxes, leaf blocks), so two boxes can" +
+    "   be aligned to each other like in PowerPoint. */" +
+    "function collectSnap(el,slide,slideRect){" +
+    "var tx=[slideRect.left,slideRect.left+slideRect.width/2,slideRect.right];" +
+    "var ty=[slideRect.top,slideRect.top+slideRect.height/2,slideRect.bottom];" +
+    "var nodes=slide.querySelectorAll('*');" +
+    "for(var i=0;i<nodes.length&&tx.length<900;i++){var n=nodes[i];" +
+    "if(n===el||el.contains(n)||n.contains(el))continue;" +
+    "if(n.closest&&n.closest('aside.notes'))continue;" +
+    "var tag=n.tagName.toUpperCase();" +
+    "var media=/^(IMG|SVG|FIGURE|CANVAS|VIDEO|TABLE)$/.test(tag);" +
+    "var directText=false;" +
+    "for(var j=0;j<n.childNodes.length;j++)" +
+    "if(n.childNodes[j].nodeType===3&&String(n.childNodes[j].textContent||'').trim())directText=true;" +
+    "if(!media&&!directText&&n.children.length)continue;" +
+    "try{var cs=getComputedStyle(n);" +
+    "if(cs.display==='none'||cs.visibility==='hidden')continue;}catch(e){}" +
+    "var r=n.getBoundingClientRect();" +
+    "if(r.width<20||r.height<12)continue;" +
+    "if(r.right<slideRect.left||r.left>slideRect.right||" +
+    "r.bottom<slideRect.top||r.top>slideRect.bottom)continue;" +
+    "if(r.width>=slideRect.width*0.98&&r.height>=slideRect.height*0.98)continue;" +
+    "tx.push(r.left,r.left+r.width/2,r.right);" +
+    "ty.push(r.top,r.top+r.height/2,r.bottom);}" +
+    "return {x:tx,y:ty};}" +
+    "function snapMove(dx,dy){var r=drag.rect,bestX=null,bestY=null;" +
+    "var fx=[r.left+dx,r.left+r.width/2+dx,r.right+dx];" +
+    "var fy=[r.top+dy,r.top+r.height/2+dy,r.bottom+dy];" +
+    "fx.forEach(function(f){drag.snap.x.forEach(function(t){var adj=t-f;" +
+    "if(Math.abs(adj)<=SNAP&&(!bestX||Math.abs(adj)<Math.abs(bestX.adj)))" +
+    "bestX={adj:adj,guide:t};});});" +
+    "fy.forEach(function(f){drag.snap.y.forEach(function(t){var adj=t-f;" +
+    "if(Math.abs(adj)<=SNAP&&(!bestY||Math.abs(adj)<Math.abs(bestY.adj)))" +
+    "bestY={adj:adj,guide:t};});});" +
+    "return {dx:dx+(bestX?bestX.adj:0),dy:dy+(bestY?bestY.adj:0)," +
+    "gx:bestX?bestX.guide:null,gy:bestY?bestY.guide:null};}" +
+    "function applyMove(){if(!drag)return;" +
+    "var p=drag.pending;if(!p)return;drag.pending=null;" +
+    "var dx=p.x-drag.sx,dy=p.y-drag.sy;" +
+    "if(drag.mode==='move'){" +
+    "var s=p.alt?{dx:dx,dy:dy,gx:null,gy:null}:snapMove(dx,dy);" +
+    "setTranslate(drag.el,drag.t.x+s.dx,drag.t.y+s.dy);" +
+    "drag.moved=Math.abs(s.dx)+Math.abs(s.dy)>0;" +
+    "placeHandles({left:drag.rect.left+s.dx,top:drag.rect.top+s.dy," +
+    "right:drag.rect.right+s.dx,bottom:drag.rect.bottom+s.dy," +
+    "width:drag.rect.width,height:drag.rect.height});" +
+    "showGuides(s.gx,s.gy,drag.slideRect);return;}" +
+    "var dir=drag.dir,w=drag.rect.width,h=drag.rect.height;" +
+    "if(dir.indexOf('e')>=0)w=Math.max(24,drag.rect.width+dx);" +
+    "if(dir.indexOf('w')>=0)w=Math.max(24,drag.rect.width-dx);" +
+    "if(dir.indexOf('s')>=0)h=Math.max(24,drag.rect.height+dy);" +
+    "if(dir.indexOf('n')>=0)h=Math.max(24,drag.rect.height-dy);" +
+    "var tag=drag.el.tagName.toUpperCase();" +
+    "if((tag==='IMG'||tag==='SVG')&&dir.length===2)" +
+    "h=w/(drag.rect.width/Math.max(1,drag.rect.height));" +
+    "var tx=drag.t.x+(dir.indexOf('w')>=0?drag.rect.width-w:0);" +
+    "var ty=drag.t.y+(dir.indexOf('n')>=0?drag.rect.height-h:0);" +
+    "drag.el.style.width=num(w)+'px';drag.el.style.height=num(h)+'px';" +
+    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty);" +
+    "drag.moved=Math.abs(dx)+Math.abs(dy)>0;" +
+    "var left=drag.rect.left+(tx-drag.t.x),top=drag.rect.top+(ty-drag.t.y);" +
+    "placeHandles({left:left,top:top,right:left+w,bottom:top+h,width:w,height:h});" +
+    "hideGuides();}" +
+    "function endDrag(save){if(!drag)return;var d=drag;drag=null;" +
+    "if(d.frame&&window.cancelAnimationFrame)cancelAnimationFrame(d.frame);" +
+    "hideGuides();" +
+    "if(!save||!d.moved){d.el.style.transform=d.orig.transform;" +
+    "d.el.style.width=d.orig.width;d.el.style.height=d.orig.height;" +
+    "unfreeze(d.chain,null);placeHandles();return;}" +
+    "unfreeze(d.chain,d.freeze);post(d.el,d.freeze,false);placeHandles();}" +
     "document.addEventListener('mouseover',function(e){if(drag)return;" +
     "var el=draggableTarget(e);if(el!==hoverEl){" +
     "if(hoverEl)hoverEl.classList.remove('ps-drag-hover');hoverEl=el;" +
     "if(hoverEl&&hoverEl!==selected)hoverEl.classList.add('ps-drag-hover');}},true);" +
+    "document.addEventListener('dragstart',function(e){" +
+    "if(e.target.closest&&e.target.closest('section.slide,[data-slide]'))" +
+    "e.preventDefault();},true);" +
     "document.addEventListener('pointerdown',function(e){" +
     "var handle=e.target&&e.target.classList&&e.target.classList.contains('ps-drag-handle')?e.target:null;" +
-    "if(handle&&selected){e.preventDefault();e.stopPropagation();" +
-    "var r=selected.getBoundingClientRect();" +
+    "if(handle&&selected){e.preventDefault();e.stopPropagation();flushNudge();" +
+    "var f=freezeChain(selected);var r=selected.getBoundingClientRect();" +
     "drag={mode:'resize',dir:handle.dataset.dir,el:selected,sx:e.clientX,sy:e.clientY," +
-    "w:r.width,h:r.height,t:parseTranslate(selected)," +
-    "orig:{transform:selected.style.transform||'',width:selected.style.width||'',height:selected.style.height||''}};return;}" +
+    "rect:r,t:parseTranslate(selected),chain:f.chain,freeze:f.freeze,moved:false," +
+    "orig:{transform:selected.style.transform||'',width:selected.style.width||'',height:selected.style.height||''}};" +
+    "try{e.target.setPointerCapture(e.pointerId);}catch(err){}" +
+    "return;}" +
     "var el=draggableTarget(e);" +
     "if(!el){if(selected&&!(e.target.closest&&e.target.closest('.ps-drag-handle')))select(null);return;}" +
-    "e.preventDefault();e.stopPropagation();select(el);" +
+    "e.preventDefault();e.stopPropagation();select(el);flushNudge();" +
+    "if(el.tagName==='IMG')el.draggable=false;" +
+    "var fr=freezeChain(el);var rect=el.getBoundingClientRect();" +
+    "var slide=el.closest('section.slide,[data-slide]');" +
+    "var slideRect=slide.getBoundingClientRect();" +
     "drag={mode:'move',el:el,sx:e.clientX,sy:e.clientY,t:parseTranslate(el)," +
-    "orig:{transform:el.style.transform||'',width:el.style.width||'',height:el.style.height||''}};},true);" +
+    "rect:rect,slideRect:slideRect,snap:collectSnap(el,slide,slideRect)," +
+    "chain:fr.chain,freeze:fr.freeze,moved:false," +
+    "orig:{transform:el.style.transform||'',width:el.style.width||'',height:el.style.height||''}};" +
+    "placeHandles(rect);" +
+    "try{e.target.setPointerCapture(e.pointerId);}catch(err2){}},true);" +
     "document.addEventListener('pointermove',function(e){if(!drag)return;" +
     "e.preventDefault();e.stopPropagation();" +
-    "var dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;" +
-    "if(drag.mode==='move'){setTranslate(drag.el,drag.t.x+dx,drag.t.y+dy);}" +
-    "else{var dir=drag.dir,w=drag.w,h=drag.h,tx=drag.t.x,ty=drag.t.y;" +
-    "if(dir.indexOf('e')>=0)w=Math.max(24,drag.w+dx);" +
-    "if(dir.indexOf('s')>=0)h=Math.max(24,drag.h+dy);" +
-    "if(dir.indexOf('w')>=0){w=Math.max(24,drag.w-dx);tx=drag.t.x+(drag.w-w);}" +
-    "if(dir.indexOf('n')>=0){h=Math.max(24,drag.h-dy);ty=drag.t.y+(drag.h-h);}" +
-    "var tag=drag.el.tagName.toUpperCase();" +
-    "if((tag==='IMG'||tag==='SVG')&&dir.length===2){var ratio=drag.w/Math.max(1,drag.h);h=w/ratio;}" +
-    "drag.el.style.width=Math.round(w)+'px';drag.el.style.height=Math.round(h)+'px';" +
-    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty);}" +
-    "placeHandles();},true);" +
-    "function endDrag(save){if(!drag)return;var d=drag;drag=null;" +
-    "if(!save){d.el.style.transform=d.orig.transform;d.el.style.width=d.orig.width;" +
-    "d.el.style.height=d.orig.height;placeHandles();return;}" +
-    "post(d.el);placeHandles();}" +
+    "/* Latest position wins, applied once per frame: exact tracking" +
+    "   without layout thrash, no rounding steps, no drift. */" +
+    "drag.pending={x:e.clientX,y:e.clientY,alt:!!e.altKey};" +
+    "if(drag.frame)return;" +
+    "if(window.requestAnimationFrame){var d=drag;drag.frame=1;" +
+    "var fid=requestAnimationFrame(function(){if(drag===d){drag.frame=null;applyMove();}});" +
+    "if(drag===d&&drag.frame===1)drag.frame=fid;}" +
+    "else applyMove();},true);" +
     "document.addEventListener('pointerup',function(e){if(!drag)return;" +
-    "e.preventDefault();e.stopPropagation();endDrag(true);},true);" +
+    "e.preventDefault();e.stopPropagation();" +
+    "if(drag.pending)applyMove();endDrag(true);},true);" +
+    "document.addEventListener('pointercancel',function(){if(drag)endDrag(false);},true);" +
     "document.addEventListener('click',function(e){" +
     "if(selected&&(e.target===selected||selected.contains(e.target)||" +
     "(e.target.classList&&e.target.classList.contains('ps-drag-handle'))))" +
     "{e.preventDefault();e.stopPropagation();}},true);" +
     "document.addEventListener('keydown',function(e){" +
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
-    "else if(selected){select(null);}}},true);" +
-    "window.addEventListener('resize',placeHandles);" +
-    "setInterval(function(){if(selected&&!drag)placeHandles();},800);" +
+    "else if(selected)select(null);return;}" +
+    "/* Arrow keys nudge the selected element: 1px, Shift+arrow 10px." +
+    "   Physical direction (right arrow moves right) even in RTL." +
+    "   Never while editing text, where arrows move the caret. */" +
+    "if(!selected||drag)return;" +
+    "if(e.ctrlKey||e.metaKey||e.altKey)return;" +
+    "var dirs={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
+    "var d=dirs[e.key];if(!d)return;" +
+    "var ae=document.activeElement;" +
+    "if(ae&&(ae.isContentEditable||(ae.closest&&ae.closest('[contenteditable]'))))return;" +
+    "if(e.target&&e.target.closest&&e.target.closest('[contenteditable]'))return;" +
+    "e.preventDefault();e.stopPropagation();" +
+    "if(nudgeEl!==selected){flushNudge();var f=freezeChain(selected);" +
+    "nudgeEl=selected;nudgeChain=f.chain;nudgeFreeze=f.freeze;}" +
+    "var step=e.shiftKey?10:1;var t=parseTranslate(selected);" +
+    "setTranslate(selected,t.x+d[0]*step,t.y+d[1]*step);" +
+    "hideGuides();placeHandles();" +
+    "if(nudgeTimer)clearTimeout(nudgeTimer);" +
+    "nudgeTimer=setTimeout(flushNudge,450);},true);" +
+    "document.addEventListener('keyup',function(e){" +
+    "if(nudgeEl&&/^Arrow/.test(e.key))flushNudge();},true);" +
+    "window.addEventListener('resize',function(){placeHandles();});" +
+    "setInterval(function(){if(selected&&!drag&&!nudgeEl)placeHandles();},800);" +
     "})();<\/script>";
   PS.scratchEditBridgeHtml = function () { return DRAG_STYLE + DRAG_BRIDGE + EDIT_STYLE + EDIT_BRIDGE; };
 
@@ -1576,60 +1738,87 @@
       src.slice(target.innerEnd);
   };
 
-  /* Apply a drag/resize of a non-text element to the saved HTML:
-     merge translate + explicit size into that element's inline
-     style only. Everything else stays byte-identical. */
+  /* Apply a drag/resize/nudge of a non-text element to the saved
+     HTML: merge translate + explicit size into that element's
+     inline style only. Everything else stays byte-identical.
+     edit.freeze lists elements (the moved element or an ancestor)
+     whose running CSS animation was frozen so the user could
+     place the element; animation:none is saved on them, or the
+     animation would override the new position in the presenter. */
   PS.applyScratchElementTransform = function (html, edit) {
     if (!html || !edit) return null;
-    var src = String(html);
-    var root = parseTagTree(src);
-    var slides = collectSlides(root, []);
-    var slide = slides[edit.slideIndex];
-    if (!slide) return null;
-    var target = slide;
-    var path = Array.isArray(edit.path) ? edit.path : [];
-    for (var i = 0; i < path.length; i++) {
-      target = target && target.children[path[i]];
-      if (!target) break;
-    }
-    var tag = String(edit.tag || "").toLowerCase();
-    if (!target || target === slide || target.tag !== tag) {
-      var candidates = collectByTag(slide, tag, []);
-      target = candidates[edit.occurrence || 0] || null;
-      if (!target) return null;
-    }
-    var opening = src.slice(target.tagStart, target.tagEnd);
-    var styleMatch = opening.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
-    var style = styleMatch ? styleMatch[2] : "";
     function setProp(css, prop, value) {
       var re = new RegExp("(^|;)\\s*" + prop + "\\s*:[^;]*", "i");
       css = css.replace(re, "$1");
       if (value) css = css.replace(/;?\s*$/, ";") + prop + ":" + value + ";";
       return css.replace(/^;/, "");
     }
+    function locate(src, addr) {
+      var root = parseTagTree(src);
+      var slides = collectSlides(root, []);
+      var slide = slides[addr.slideIndex];
+      if (!slide) return null;
+      var target = slide;
+      var path = Array.isArray(addr.path) ? addr.path : [];
+      for (var i = 0; i < path.length; i++) {
+        target = target && target.children[path[i]];
+        if (!target) break;
+      }
+      var tag = String(addr.tag || "").toLowerCase();
+      if (!target || target === slide || target.tag !== tag) {
+        var candidates = collectByTag(slide, tag, []);
+        target = candidates[addr.occurrence || 0] || null;
+      }
+      return target;
+    }
+    function applyProps(src, addr, props) {
+      var target = locate(src, addr);
+      if (!target) return null;
+      var opening = src.slice(target.tagStart, target.tagEnd);
+      var styleMatch = opening.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+      var style = styleMatch ? styleMatch[2] : "";
+      props.forEach(function (p) { style = setProp(style, p[0], p[1]); });
+      var newOpening;
+      if (styleMatch) {
+        newOpening = opening.replace(/\sstyle\s*=\s*(["'])[\s\S]*?\1/i,
+          ' style="' + style.replace(/"/g, "&quot;") + '"');
+      } else {
+        newOpening = opening.replace(/\s*\/?>$/,
+          ' style="' + style.replace(/"/g, "&quot;") + '"' +
+          (opening.endsWith("/>") ? "/>" : ">"));
+      }
+      return src.slice(0, target.tagStart) + newOpening +
+        src.slice(target.tagEnd);
+    }
+    var src = String(html);
+    var target = locate(src, edit);
+    if (!target) return null;
+    var opening = src.slice(target.tagStart, target.tagEnd);
+    var styleMatch = opening.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+    var style = styleMatch ? styleMatch[2] : "";
     var dx = Math.round(parseFloat(edit.dx) || 0);
     var dy = Math.round(parseFloat(edit.dy) || 0);
     var existing = (style.match(/transform\s*:\s*([^;]*)/i) || [])[1] || "";
     var rest = existing.replace(/translate\([^)]*\)/i, "").trim();
-    var transform = "translate(" + dx + "px," + dy + "px)" +
-      (rest ? " " + rest : "");
-    style = setProp(style, "transform", transform);
+    var props = [["transform",
+      "translate(" + dx + "px," + dy + "px)" + (rest ? " " + rest : "")]];
     if (edit.width) {
-      style = setProp(style, "width", edit.width);
-      style = setProp(style, "max-width", "none");
+      props.push(["width", edit.width]);
+      props.push(["max-width", "none"]);
     }
-    if (edit.height) style = setProp(style, "height", edit.height);
-    var newOpening;
-    if (styleMatch) {
-      newOpening = opening.replace(/\sstyle\s*=\s*(["'])[\s\S]*?\1/i,
-        ' style="' + style.replace(/"/g, "&quot;") + '"');
-    } else {
-      newOpening = opening.replace(/\s*\/?>$/,
-        ' style="' + style.replace(/"/g, "&quot;") + '"' +
-        (opening.endsWith("/>") ? "/>" : ">"));
-    }
-    return src.slice(0, target.tagStart) + newOpening +
-      src.slice(target.tagEnd);
+    if (edit.height) props.push(["height", edit.height]);
+    src = applyProps(src, edit, props);
+    if (!src) return null;
+    var freeze = Array.isArray(edit.freeze) ? edit.freeze.slice(0, 8) : [];
+    freeze.forEach(function (addr) {
+      if (!addr || !addr.tag) return;
+      var next = applyProps(src, {
+        slideIndex: edit.slideIndex, path: addr.path,
+        tag: addr.tag, occurrence: addr.occurrence
+      }, [["animation", "none"]]);
+      if (next) src = next;
+    });
+    return src;
   };
 
   /* HTML for display in the editor/presenter iframe, starting at a
@@ -1979,15 +2168,15 @@
         providerCall = apiCall;
         return Promise.resolve(false);
       }
-      return PS.checkCompanion({ companionUrl: opts.companionUrl })
+      return PS.checkCompanion({ companionUrl: opts.companionUrl,
+          timeoutMs: 9000, retries: 1 })
         .then(function (health) {
           companionAvailable = !!health;
-          if (!health) {
-            onStatus("השרת המקומי לא פועל, לכן הבנייה מאפס עוברת למודל ה־API. " +
-              "להפעלת Codex הריצו companion/start-companion.bat מהתיקייה החדשה.");
-          } else if (!PS.companionScratchReady || !PS.companionScratchReady(health)) {
-            onStatus(PS.COMPANION_SCRATCH_UPDATE_HINT ||
-              "השרת המקומי ישן ואינו יודע לבנות מאפס, עוברים למודל ה־API.");
+          var blocker = PS.companionScratchBlocker
+            ? PS.companionScratchBlocker(health) : null;
+          if (blocker) {
+            onStatus("הבנייה מאפס עוברת למודל ה־API. הסיבה שלא Codex מקומי: " +
+              blocker + ".");
           } else {
             plannerLabel = "Codex מקומי";
             providerCall = function (prompt) {
@@ -2253,6 +2442,25 @@
     ].filter(function (l) { return l !== ""; }).join("\n");
   };
 
+  /* Edit-size routing: a small focused change (color, wording,
+     size, position) does not need the strong overloaded model.
+     It goes to local Codex when available, else to a fast API
+     model (Gemini Flash / GPT-4o mini), so a simple color change
+     never queues behind Hydrogen and dies on 429. Only a large
+     or structural request uses the strong selected model. */
+  PS.classifyScratchEdit = function (instruction) {
+    var t = String(instruction || "").trim();
+    var structural = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|כל המצגת|בכל השקופיות|כל השקפים|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|every slide|whole deck|add a slide|new diagram/i.test(t);
+    if (structural)
+      return { size: "large", reason: "בקשה מבנית או מורכבת" };
+    var parts = (t.match(/[,;\n]/g) || []).length +
+      (t.match(/וגם|ואז|בנוסף/g) || []).length;
+    if (t.length > 220 || parts >= 3)
+      return { size: "large", reason: "בקשה ארוכה או מרובת שינויים" };
+    return { size: "small", reason: "שינוי קטן וממוקד" };
+  };
+  var FAST_EDIT_MODELS = { gemini: "gemini-3.8-flash", openai: "gpt-4o-mini" };
+
   PS.aiEditScratchDeck = function (opts) {
     opts = opts || {};
     var deck = opts.deck;
@@ -2273,6 +2481,15 @@
       e.cancelled = true;
       return e;
     }
+    var editSize = PS.classifyScratchEdit(instruction);
+    var apiProvider = opts.provider || "gemini";
+    var apiModel = editSize.size === "small"
+      ? (FAST_EDIT_MODELS[apiProvider] || opts.model) : opts.model;
+    function apiLabel() {
+      var name = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[apiProvider]
+        ? PS.AI_PROVIDERS[apiProvider].name : "מודל API");
+      return name + (apiModel ? " (" + apiModel + ")" : "");
+    }
     function apiCall(prompt) {
       if (!String(opts.apiKey || "").trim())
         return Promise.reject(new Error(
@@ -2280,37 +2497,53 @@
           "(companion/start-companion.bat) או הוסיפו מפתח Gemini במחולל."));
       if (!PS.callAiText)
         return Promise.reject(new Error("מודל ה־API אינו זמין לעריכת AI."));
-      return PS.callAiText(opts.provider || "gemini", opts.apiKey, opts.model,
+      return PS.callAiText(apiProvider, opts.apiKey, apiModel,
         prompt, onStatus, { retryDelays: opts.retryDelays,
           timeoutMs: opts.requestTimeoutMs || 300000 });
     }
     var providerCall = null;
     function chooseProvider() {
-      var planner = opts.planner === "api" ? "api" : "codex";
-      function useApi() {
-        plannerLabel = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
-          ? PS.AI_PROVIDERS[opts.provider || "gemini"].name : "מודל API");
+      function useApi(reason) {
+        plannerLabel = apiLabel();
         providerCall = apiCall;
+        onStatus("עריכת ה־AI עוברת ל־" + plannerLabel +
+          (editSize.size === "small"
+            ? " (מודל מהיר, כי זה " + editSize.reason + ")" : "") +
+          ". הסיבה שלא Codex מקומי: " + reason + ".");
         return false;
       }
-      if (planner !== "codex" || !PS.checkCompanion || !PS.buildHtmlWithCodex) {
-        useApi();
+      /* Codex local first, always, when available. The stored
+         planner preference from the generator must not silently
+         route edits to Gemini: it did, and a busy Gemini then
+         answered 429 while the local server sat open. Only the
+         internal fallback after a failed Codex attempt
+         (_editFellBack) goes straight to the API. */
+      if (opts._editFellBack) {
+        plannerLabel = apiLabel();
+        providerCall = apiCall;
         return Promise.resolve(false);
       }
-      return PS.checkCompanion({ companionUrl: opts.companionUrl })
+      if (!PS.checkCompanion || !PS.buildHtmlWithCodex)
+        return Promise.resolve(useApi("גשר ה־Codex לא נטען בעמוד"));
+      onStatus("בודק את שרת ה־Codex המקומי לפני עריכת ה־AI…");
+      return PS.checkCompanion({ companionUrl: opts.companionUrl,
+          timeoutMs: 9000, retries: 1 })
         .then(function (health) {
           companionAvailable = !!health;
-          if (health && PS.companionScratchReady && PS.companionScratchReady(health)) {
+          var blocker = PS.companionScratchBlocker
+            ? PS.companionScratchBlocker(health)
+            : (health && PS.companionScratchReady &&
+               PS.companionScratchReady(health) ? null : "השרת המקומי לא מוכן");
+          if (!blocker) {
             plannerLabel = "Codex מקומי";
             providerCall = function (prompt) {
               return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl });
             };
+            onStatus("Codex מקומי זמין ועובד על העריכה" +
+              (editSize.size === "small" ? " (" + editSize.reason + ")" : "") + "…");
             return true;
           }
-          onStatus(!health
-            ? "השרת המקומי לא פועל, לכן עריכת ה־AI עוברת למודל ה־API."
-            : "השרת המקומי ישן, לכן עריכת ה־AI עוברת למודל ה־API.");
-          return useApi();
+          return useApi(blocker);
         });
     }
     function generate(prompt, label) {
@@ -2377,11 +2610,19 @@
       if (err && err.cancelled) throw err;
       if (plannerLabel === "Codex מקומי" && String(opts.apiKey || "").trim() &&
           !opts._editFellBack && !cancelled()) {
-        onStatus("עריכה ב־Codex נכשלה (" +
-          (err && err.message ? err.message : "שגיאה") +
-          "), עוברים למודל ה־API לאותו שינוי…");
+        var codexFailure = err && err.message ? err.message : "שגיאה לא ידועה";
+        onStatus("עריכה ב־Codex מקומי נכשלה (" + codexFailure +
+          "), עוברים ל־" + apiLabel() + " לאותו שינוי" +
+          (editSize.size === "small" ? " (מודל מהיר לשינוי קטן)" : "") + "…");
         return PS.aiEditScratchDeck(Object.assign({}, opts,
-          { planner: "api", _editFellBack: true }));
+          { planner: "api", _editFellBack: true,
+            _codexFailure: codexFailure }));
+      }
+      if (opts._codexFailure && err && !err.cancelled) {
+        /* Never let a Gemini 429 bury why Codex was skipped. */
+        throw new Error("העריכה נכשלה בשני הנתיבים. Codex מקומי: " +
+          opts._codexFailure + ". " + plannerLabel + ": " +
+          (err.message || "שגיאה") + " המצגת לא שונתה.");
       }
       throw err;
     });

@@ -441,7 +441,10 @@
       body.innerHTML = '<div class="props-empty">' +
         "<b>מצגת מאפס</b><br>המצגת כולה HTML אחד שהמודל כתב, בלי תבניות של המערכת. " +
         "לחצו על טקסט כדי לערוך אותו במקום. לחצו על תמונה, תרשים או בלוק כדי לבחור, " +
-        "גררו להזזה והשתמשו בידיות לשינוי גודל, Esc מבטל גרירה, Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
+        "גררו להזזה (קווי עזר ורודים מראים מרכז ויישור לאלמנטים אחרים, " +
+        "האלמנט נצמד בעדינות, Alt תוך כדי גרירה מבטל הצמדה), ידיות לשינוי גודל, " +
+        "חצים מזיזים אלמנט נבחר בצעד קטן ו־Shift+חץ בצעד גדול, Esc מבטל גרירה, " +
+        "Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
         "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
         '<div class="ai-edit-box"><b>עריכה עם AI</b>' +
@@ -506,11 +509,10 @@
         };
         var providerEl = $("aiProvider");
         var provider = providerEl ? providerEl.value : "gemini";
+        /* AI edit always tries local Codex first when it is
+           available; the generator's stored planner preference
+           must not route a small edit to a busy Gemini. */
         var planner = "codex";
-        try {
-          planner = localStorage.getItem("presentation-studio-planner") === "api"
-            ? "api" : "codex";
-        } catch (e) {}
         showStatus("מתחיל עריכת AI…");
         PS.aiEditScratchDeck({
           deck: PS.state.deck,
@@ -1007,7 +1009,7 @@
       stageFrameHtml = moved;
       PS.renderThumbs();
       PS.flushAutosave();
-      PS.toast("המיקום והגודל נשמרו במצגת. Ctrl+Z לביטול");
+      if (!d.nudge) PS.toast("המיקום והגודל נשמרו במצגת. Ctrl+Z לביטול");
       return;
     }
     if (d.type !== "ps-text-edit" || !isHtml()) return;

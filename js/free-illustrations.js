@@ -113,16 +113,29 @@
   PS.checkCompanion = function (opts) {
     opts = opts || {};
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
-    return fetchWithTimeout(base + "/health", { method: "GET" },
-      opts.timeoutMs || 1800, "השרת המקומי לא ענה בזמן.")
-      .then(function (res) {
-        if (!res.ok) return null;
-        return res.json().catch(function () { return null; });
-      })
-      .then(function (data) {
-        return data && data.service === "presentation-studio-companion" ? data : null;
-      })
-      .catch(function () { return null; });
+    function attempt(left) {
+      return fetchWithTimeout(base + "/health", { method: "GET" },
+        opts.timeoutMs || 1800, "השרת המקומי לא ענה בזמן.")
+        .then(function (res) {
+          if (!res.ok) return null;
+          return res.json().catch(function () { return null; });
+        })
+        .then(function (data) {
+          return data && data.service === "presentation-studio-companion" ? data : null;
+        })
+        .catch(function () { return null; })
+        .then(function (health) {
+          /* The companion's /health shells out to the Codex CLI
+             (version, login, features) whenever its 30s cache
+             expires, which on Windows can take well over the old
+             1.8s probe. That made a running server look dead and
+             silently routed AI edits to Gemini. Callers that
+             matter pass a patient timeout and one retry. */
+          if (!health && left > 0) return attempt(left - 1);
+          return health;
+        });
+    }
+    return attempt(Math.max(0, parseInt(opts.retries, 10) || 0));
   };
 
   /* Companion capability checks. A v1 companion has no /plan and no
@@ -151,6 +164,24 @@
     "הורידו את תיקיית companion החדשה מהריפו, סגרו את החלון הישן, " +
     "הריצו companion/start-companion.bat מהתיקייה החדשה והשאירו אותו פתוח. " +
     "בינתיים הבנייה מאפס עוברת למודל ה־API.";
+  /* Why Codex cannot build/edit from scratch right now, in words
+     the user can act on, or null when it can. The old generic
+     "server is old" message hid the real cause (probe timeout,
+     Codex not found, not logged in) behind a Gemini fallback. */
+  PS.companionScratchBlocker = function (health) {
+    if (!health)
+      return "השרת המקומי לא ענה לבדיקת הבריאות (החלון סגור, או שהוא " +
+        "עדיין מתעורר). הריצו companion/start-companion.bat והשאירו אותו פתוח";
+    if (!health.capabilities || !health.capabilities.buildHtml)
+      return "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה ועריכה מאפס " +
+        "ב־Codex (צריך companion v3). סגרו את החלון הישן והריצו " +
+        "companion/start-companion.bat מהתיקייה החדשה";
+    if (!health.codex || !health.codex.found)
+      return "השרת המקומי פועל, אבל Codex CLI לא נמצא במחשב";
+    if (!health.codex.loggedIn)
+      return "השרת המקומי פועל, אבל Codex לא מחובר לחשבון";
+    return null;
+  };
 
   /* Ask local Codex to plan the whole deck. Resolves with the
      structured outline object; rejects with a Hebrew providerError
