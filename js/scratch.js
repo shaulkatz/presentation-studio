@@ -1137,10 +1137,13 @@
     "if(cs.visibility==='hidden'||cs.visibility==='collapse')return true;",
     "if(cs.opacity!=null&&cs.opacity!==''&&+cs.opacity<=0.05)return true;",
     "if(cs.contentVisibility==='hidden')return true;",
-    "if(cs.clipPath&&/inset\\(\\s*(9[0-9]|100)%/.test(cs.clipPath))return true;",
+    "if(cs.clipPath&&/inset\\([^)]*(9[0-9]|100)%/.test(cs.clipPath))return true;",
     "if(cs.clipPath&&/circle\\(\\s*0/.test(cs.clipPath))return true;",
     "if(cs.transform&&/scale\\(\\s*0(\\.0+)?\\s*[,)]/.test(cs.transform))return true;",
-    "if(cs.transform&&/matrix\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0/.test(cs.transform))return true;",
+    "if(cs.transform&&/matrix\\(\\s*0(\\.0+)?\\s*,/.test(cs.transform))return true;",
+    "if(cs.transform&&/matrix\\([^,]+,[^,]+,[^,]+,\\s*0(\\.0+)?\\s*,/.test(cs.transform))return true;",
+    "if(cs.filter&&/opacity\\(\\s*0(\\.0+)?\\s*\\)/.test(cs.filter))return true;",
+    "if(cs.overflow==='hidden'&&((cs.width&&parseFloat(cs.width)===0)||(cs.height&&parseFloat(cs.height)===0)))return true;",
     "if(transparent(cs.color)&&transparent(cs.webkitTextFillColor||cs.color))return true;",
     "if(cs.fontSize&&parseFloat(cs.fontSize)===0)return true;",
     "if(cs.maxHeight&&parseFloat(cs.maxHeight)===0&&cs.overflow==='hidden')return true;",
@@ -1275,7 +1278,7 @@
     "   second press to advance. One press, one visible step. */",
     "function forceStyle(el,prop,val){",
     "if(el.style.setProperty)el.style.setProperty(prop,val,'important');",
-    "else el.style[prop]=val;}",
+    "else el.style[prop.replace(/-([a-z])/g,function(_,c){return c.toUpperCase();})]=val;}",
     "function showEl(el){",
     "var o=origOf(el);",
     "if(el.removeAttribute)el.removeAttribute('hidden');",
@@ -1285,12 +1288,16 @@
     "forceStyle(el,'opacity','1');forceStyle(el,'visibility','visible');",
     "if(csOf(el).display==='none')",
     "el.style.display=(o.display&&o.display!=='none')?o.display:blockDisplay(el);",
-    "if(el.style.clipPath&&/inset\\(\\s*(9[0-9]|100)%|circle\\(\\s*0/.test(el.style.clipPath))",
-    "el.style.clipPath='none';",
-    "else if(csOf(el).clipPath&&/inset\\(\\s*(9[0-9]|100)%|circle\\(\\s*0/.test(csOf(el).clipPath))",
-    "el.style.clipPath='none';",
-    "if(csOf(el).transform&&/scale\\(\\s*0(\\.0+)?\\s*[,)]|matrix\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0/.test(csOf(el).transform))",
-    "el.style.transform='none';",
+    "if(csOf(el).clipPath&&/inset\\([^)]*(9[0-9]|100)%|circle\\(\\s*0/.test(csOf(el).clipPath))",
+    "forceStyle(el,'clip-path','none');",
+    "if(csOf(el).transform&&/scale[XY]?\\(\\s*0(\\.0+)?\\s*[,)]|matrix\\(\\s*0(\\.0+)?\\s*,|matrix\\([^,]+,[^,]+,[^,]+,\\s*0(\\.0+)?\\s*,/.test(csOf(el).transform))",
+    "forceStyle(el,'transform','none');",
+    "if(csOf(el).filter&&/opacity\\(\\s*0(\\.0+)?\\s*\\)/.test(csOf(el).filter))",
+    "forceStyle(el,'filter','none');",
+    "if(csOf(el).overflow==='hidden'&&csOf(el).width&&parseFloat(csOf(el).width)===0)",
+    "forceStyle(el,'width','auto');",
+    "if(csOf(el).overflow==='hidden'&&csOf(el).height&&parseFloat(csOf(el).height)===0)",
+    "forceStyle(el,'height','auto');",
     "if(transparent(csOf(el).color))el.style.color='inherit';",
     "if(csOf(el).maxHeight&&parseFloat(csOf(el).maxHeight)===0)",
     "el.style.maxHeight='none';",
@@ -1341,22 +1348,55 @@
     "   editor-only: addresses are paths, so saving is unaffected,",
     "   and the presenter still starts from the initial state. */",
     "function finishAnimations(slide){",
-    "if(!slide||!slide.querySelectorAll)return;",
+    "if(!slide)return;",
+    "try{if(slide.getAnimations)slide.getAnimations({subtree:true})",
+    ".forEach(function(a){try{var t=a.effect&&a.effect.getTiming?a.effect.getTiming():null;",
+    "if(t&&t.iterations!==Infinity)a.finish();}catch(e){}});}catch(e){}",
+    "if(!slide.querySelectorAll)return;",
     "[].slice.call(slide.querySelectorAll('*')).forEach(function(el){",
     "if(!el.getAnimations)return;",
     "try{el.getAnimations().forEach(function(a){",
     "try{var t=a.effect&&a.effect.getTiming?a.effect.getTiming():null;",
     "if(t&&t.iterations!==Infinity)a.finish();}catch(e){}});}",
     "catch(e){}});}",
+    "var editorObserver=null,editorRevealing=false;",
     "function revealAllEditor(slide){",
-    "if(!EDITOR||!slide)return;",
+    "if(!EDITOR||!slide||editorRevealing)return;",
+    "editorRevealing=true;",
+    "if(editorObserver)try{editorObserver.disconnect();}catch(e){}",
+    "try{",
+    "/* Many decks gate content on the slide carrying .active",
+    "   (the percentage rows only animate in under it); the",
+    "   editor slide must carry it even when the deck's own",
+    "   goto never ran or its init removed it again. */",
+    "if(slide===slides[cur]&&slide.classList)",
+    "['active','current','visible','on'].forEach(function(c){slide.classList.add(c);});",
     "groups(slide).forEach(function(g){",
     "g.forEach(function(el){applyOne(el,true,slide);});});",
-    "sweep(slide);finishAnimations(slide);}",
+    "sweep(slide);finishAnimations(slide);",
+    "}finally{editorRevealing=false;",
+    "if(editorObserver&&document.body)try{editorObserver.observe(document.body,",
+    "{subtree:true,attributes:true,attributeFilter:['class','style','hidden']});}catch(e){}}}",
     "function revealAllEditorSoon(){if(!EDITOR)return;",
     "revealAllEditor(slides[cur]);",
-    "[80,350,900].forEach(function(ms){setTimeout(function(){",
+    "[80,350,900,2000].forEach(function(ms){setTimeout(function(){",
     "revealAllEditor(slides[cur]);},ms);});}",
+    "/* The deck's own script can re-hide steps after the bridge",
+    "   revealed them (DOMContentLoaded init, IntersectionObserver,",
+    "   its step state machine), which left the editor slide blank",
+    "   seconds after load. Enforcement is therefore continuous in",
+    "   the editor: a mutation observer re-reveals immediately and",
+    "   a slow interval catches anything it missed. Editor DOM",
+    "   only; saved HTML and the presenter are untouched. */",
+    "function watchEditor(){if(!EDITOR)return;",
+    "if(typeof MutationObserver!=='undefined'&&document.body){",
+    "var pending=false;",
+    "editorObserver=new MutationObserver(function(){",
+    "if(pending||editorRevealing)return;pending=true;",
+    "setTimeout(function(){pending=false;revealAllEditor(slides[cur]);},60);});",
+    "try{editorObserver.observe(document.body,",
+    "{subtree:true,attributes:true,attributeFilter:['class','style','hidden']});}catch(e){}}",
+    "setInterval(function(){revealAllEditor(slides[cur]);},1000);}",
     "var lastState='';",
     "function announce(){",
     "var st={type:'ps-state',index:cur,step:revealed,steps:total(),",
@@ -1613,7 +1653,7 @@
     "   for the first two seconds unless the user navigates by",
     "   keyboard; a parent ps-goto updates cur and is enforced",
     "   the same way. */",
-    "if(EDITOR){slides.forEach(revealAllEditor);revealAllEditorSoon();}",
+    "if(EDITOR){slides.forEach(revealAllEditor);revealAllEditorSoon();watchEditor();}",
     "var startLockUntil=Date.now()+2000;",
     "setInterval(function(){var i=visibleIndex();",
     "if(startLocked&&Date.now()<startLockUntil){if(i!==cur)gotoSlide(cur);return;}",
@@ -1752,6 +1792,8 @@
        white flash on slide transitions. */
     out = out.replace(
       /<style[^>]*data-ps-guard[^>]*>[\s\S]*?<\/style\s*>/gi, "");
+    out = out.replace(
+      /<style[^>]*data-ps-editor-final[^>]*>[\s\S]*?<\/style\s*>/gi, "");
     out = /<\/head\s*>/i.test(out)
       ? out.replace(/<\/head\s*>/i, guardCss(out) + "</head>")
       : guardCss(out) + out;
@@ -2990,8 +3032,34 @@
 
   /* HTML for display in the editor/presenter iframe, starting at a
      given slide without rebuilding the deck. */
+  /* Editor/thumbnail only: every CSS animation sits at its final
+     keyframe immediately (delay 0, near-zero duration, fill both,
+     pseudo-elements included, so percentage-bar fills drawn with
+     ::after are full), transitions are instant so class-gated
+     reveals land in their end state, and marked steps are forced
+     visible. The bridge alone could not do this: it cannot finish
+     an animation that only starts when a class lands later, and
+     getAnimations does not reliably reach pseudo-elements. Never
+     in presenter or export; finalize strips it if it ever leaks
+     into saved HTML. */
+  var EDITOR_FINAL_STYLE = "<style data-ps-editor-final>" +
+    ".slide *,[data-slide] *,.slide *::before,[data-slide] *::before," +
+    ".slide *::after,[data-slide] *::after{" +
+    "animation-delay:0s!important;animation-duration:.01ms!important;" +
+    "animation-iteration-count:1!important;" +
+    "animation-fill-mode:both!important;transition:none!important}" +
+    ".slide [data-step],[data-slide] [data-step],.slide .step," +
+    "[data-slide] .step,.slide .reveal,[data-slide] .reveal," +
+    ".slide [data-reveal],[data-slide] [data-reveal]," +
+    ".slide .fragment,[data-slide] .fragment{" +
+    "opacity:1!important;visibility:visible!important;" +
+    "clip-path:none!important}</style>";
   PS.scratchDisplayHtml = function (deck, startIndex, opts) {
     var html = PS.finalizeScratchHtml(deck.html);
+    if (opts && (opts.editable || opts.thumb))
+      html = /<\/head\s*>/i.test(html)
+        ? html.replace(/<\/head\s*>/i, EDITOR_FINAL_STYLE + "</head>")
+        : EDITOR_FINAL_STYLE + html;
     var start = "<script>window.__PS_START__=" +
       Math.max(0, parseInt(startIndex, 10) || 0) + ";" +
       (opts && opts.presenter

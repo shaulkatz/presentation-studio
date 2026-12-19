@@ -2397,6 +2397,20 @@ function geminiText(text) {
       .includes("window.__PS_EDITOR__=true"), "thumbnail shows the finished slide");
     assert.ok(!PS.scratchDisplayHtml(edDeck, 0, { presenter: true })
       .includes("window.__PS_EDITOR__=true"), "presenter still starts unrevealed");
+    const edFinal = PS.scratchDisplayHtml(edDeck, 0, { editable: true });
+    assert.ok(edFinal.includes("data-ps-editor-final") &&
+      edFinal.includes("animation-fill-mode:both!important") &&
+      edFinal.includes("*::after"),
+      "editor CSS finishes every animation at its final keyframe");
+    assert.ok(PS.scratchDisplayHtml(edDeck, 0, { thumb: true })
+      .includes("data-ps-editor-final"), "thumbnail final state too");
+    assert.ok(!PS.scratchDisplayHtml(edDeck, 0, { presenter: true })
+      .includes("data-ps-editor-final"), "presenter keeps animations");
+    assert.ok(!PS.finalizeScratchHtml(edFinal)
+      .includes("data-ps-editor-final"),
+      "editor-final style never leaks into saved html");
+    assert.ok(edSlides[0].hasClass("active"),
+      "editor slide carries .active so class-gated content shows");
     console.log("✓ עורך: השקופית כולה גלויה במצב הסופי וניתנת לבחירה");
   }
 
