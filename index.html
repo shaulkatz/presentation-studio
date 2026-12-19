@@ -40,6 +40,7 @@
   <div class="top-actions">
     <button id="undoBtn" class="icon-btn" title="ביטול (Ctrl+Z)">↶</button>
     <button id="redoBtn" class="icon-btn" title="שחזור (Ctrl+Y)">↷</button>
+    <button id="recentBtn" class="btn btn-ghost">מצגות אחרונות</button>
     <button id="generatorBtn" class="btn btn-ghost">✦ מחולל מצגת</button>
     <div class="menu-wrap">
       <button id="exportBtn" class="btn btn-ghost">ייצוא ▾</button>
@@ -107,6 +108,20 @@
     <div id="propsBody"></div>
   </aside>
 </main>
+
+<!-- Recent decks library -->
+<div id="recentModal" class="modal hidden">
+  <div class="modal-card">
+    <div class="modal-head">
+      <h2>מצגות אחרונות</h2>
+      <button class="icon-btn" data-close="recentModal">✕</button>
+    </div>
+    <div class="modal-body">
+      <p class="modal-hint">כל מצגת שנבנתה או נערכה נשמרת כאן אוטומטית בדפדפן, החדשה ביותר ראשונה. המצגת האחרונה היא זו שנטענת בפתיחה.</p>
+      <div id="recentList"></div>
+    </div>
+  </div>
+</div>
 
 <!-- Generator modal -->
 <div id="generatorModal" class="modal hidden">

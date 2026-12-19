@@ -71,13 +71,81 @@
 
   function init() {
     fillThemeSelects();
-    PS.state.deck = PS.loadSaved() || PS.sampleDeck();
+    PS.onSaveError = function (err) { PS.toast(err.message, 12000); };
+    /* Placeholder until the newest saved deck loads from
+       IndexedDB; renderAll happens after the real deck arrives,
+       so an old deck can never flash in place of the latest. */
+    PS.state.deck = PS.sampleDeck();
     PS.initEditor();
     PS.initMedia();
     PS.initPresenter();
     PS.renderAll();
     PS.refreshHistoryButtons();
     requestAnimationFrame(function () { PS.renderStage(); PS.renderThumbs(); });
+    if (PS.loadLatestDeck) {
+      PS.loadLatestDeck().then(function (deck) {
+        if (deck) {
+          PS.state.deck = deck;
+          PS.state.slideIndex = 0;
+          PS.state.selectedId = null;
+          fillThemeSelects();
+          PS.renderAll();
+          PS.toast("נטענה המצגת האחרונה: " + deck.title +
+            " (" + deck.slides.length + " שקופיות)");
+        }
+      }).catch(function () {});
+    }
+    if ($("recentBtn")) $("recentBtn").addEventListener("click", function () {
+      var list = $("recentList");
+      list.innerHTML = "טוען…";
+      $("recentModal").classList.remove("hidden");
+      PS.listRecentDecks().then(function (decks) {
+        if (!decks.length) {
+          list.innerHTML = '<p class="modal-hint">אין עדיין מצגות שמורות. מצגת שתיבנה תופיע כאן אוטומטית.</p>';
+          return;
+        }
+        list.innerHTML = "";
+        decks.forEach(function (d) {
+          var row = document.createElement("div");
+          row.className = "recent-row";
+          var when = new Date(d.updatedAt).toLocaleString("he-IL");
+          row.innerHTML = '<div class="recent-meta"><b></b><span>' + when +
+            " · " + d.slideCount + " שקופיות" +
+            (d.kind === "html" ? " · מאפס" : "") + "</span></div>";
+          row.querySelector("b").textContent = d.title || "מצגת";
+          var open = document.createElement("button");
+          open.className = "btn btn-primary";
+          open.textContent = d.id === PS.state.deck.id ? "פתוחה עכשיו" : "פתח";
+          open.disabled = d.id === PS.state.deck.id;
+          open.addEventListener("click", function () {
+            PS.loadDeckById(d.id).then(function (deck) {
+              if (!deck) { PS.toast("המצגת לא נמצאה באחסון"); return; }
+              PS.pushHistory();
+              PS.state.deck = deck;
+              PS.state.slideIndex = 0;
+              PS.state.selectedId = null;
+              $("recentModal").classList.add("hidden");
+              fillThemeSelects();
+              PS.renderAll();
+              PS.flushAutosave();
+              PS.toast("נפתחה: " + deck.title);
+            });
+          });
+          var del = document.createElement("button");
+          del.className = "btn btn-ghost";
+          del.textContent = "מחק מהספרייה";
+          del.addEventListener("click", function () {
+            PS.deleteRecentDeck(d.id).then(function () {
+              row.remove();
+              PS.toast("נמחקה מהספרייה: " + d.title);
+            });
+          });
+          row.appendChild(open);
+          row.appendChild(del);
+          list.appendChild(row);
+        });
+      });
+    });
 
     $("deckTitle").addEventListener("input", function (e) {
       PS.state.deck.title = e.target.value;
@@ -442,7 +510,10 @@
         PS.state.selectedId = null;
         $("generatorModal").classList.add("hidden");
         fillThemeSelects();
-        PS.renderAll(); PS.autosave();
+        PS.renderAll();
+        /* Save NOW, not on the debounce: a big from-scratch deck
+           must be in IndexedDB before anything else can happen. */
+        PS.flushAutosave();
         var report = [];
         if (deck.slideCountWarning) report.push(deck.slideCountWarning);
         var completeBtn = $("completeSlidesBtn");

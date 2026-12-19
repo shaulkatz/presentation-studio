@@ -112,7 +112,9 @@
     strip(/<script[^>]*\ssrc\s*=[^>]*>[\s\S]*?<\/script\s*>/gi, "סקריפט חיצוני");
     /* editor-only artifacts must never be saved into the deck */
     strip(/<script[^>]*data-ps-edit-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "גשר עריכה");
+    strip(/<script[^>]*data-ps-drag-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "גשר גרירה");
     strip(/<style[^>]*data-ps-edit-style[^>]*>[\s\S]*?<\/style\s*>/gi, "סגנון עריכה");
+    strip(/<style[^>]*data-ps-drag-style[^>]*>[\s\S]*?<\/style\s*>/gi, "סגנון גרירה");
     out = out.replace(/\scontenteditable\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
     strip(/<(iframe|object|embed|form|base|frame|frameset)[\s\S]*?(?:<\/\1\s*>|\/>|>)/gi,
       "אלמנט חיצוני");
@@ -396,7 +398,115 @@
     "document.addEventListener('focusout',function(e){" +
     "if(editing&&e.target===editing.el)setTimeout(function(){finish(true);},0);},true);" +
     "})();<\/script>";
-  PS.scratchEditBridgeHtml = function () { return EDIT_STYLE + EDIT_BRIDGE; };
+  /* Drag/resize bridge for non-text elements (images, diagrams,
+     blocks). Injected BEFORE the text-edit bridge so its capture
+     pointerdown wins for draggable elements; text clicks fall
+     through to text editing. Move uses CSS transform translate
+     (layout flow untouched, design cannot break), resize sets
+     explicit px width/height. On release it posts the element
+     address + geometry; the parent merges it into the saved
+     HTML inline style. Esc during drag reverts, no post. */
+  var DRAG_STYLE = "<style data-ps-drag-style>" +
+    ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important}" +
+    ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px}" +
+    ".ps-drag-handle{position:fixed;width:14px;height:14px;background:#fff;" +
+    "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box}" +
+    "</style>";
+  var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
+    "var selected=null,handles=[],drag=null,hoverEl=null;" +
+    "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
+    "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
+    "var path=[],n=el;while(n!==sec){var p=n.parentElement;if(!p)return null;" +
+    "path.unshift([].indexOf.call(p.children,n));n=p;}" +
+    "var same=[].slice.call(sec.querySelectorAll(el.tagName));" +
+    "return {slideIndex:slides().indexOf(sec),path:path,tag:el.tagName.toUpperCase(),occurrence:same.indexOf(el)};}" +
+    "function isTextLeaf(el){if(!el||el.nodeType!==1)return false;" +
+    "var t=el.tagName.toUpperCase();" +
+    "if(/^(IMG|SVG|CANVAS|VIDEO|FIGURE|TABLE|SECTION|BODY|HTML|ASIDE)$/.test(t))return false;" +
+    "if(!String(el.textContent||'').trim())return false;" +
+    "for(var i=0;i<el.children.length;i++){var c=el.children[i].tagName.toUpperCase();" +
+    "if(!/^(B|STRONG|EM|I|SPAN|BR|SUP|SUB|SMALL|MARK|U|S)$/.test(c))return false;}return true;}" +
+    "function draggableTarget(e){var t=e.target;if(!t||t.nodeType!==1)return null;" +
+    "if(t.closest&&t.closest('aside.notes'))return null;" +
+    "var media=t.closest?t.closest('img,svg,figure,canvas,video,table'):null;" +
+    "if(media&&media.closest('section.slide,[data-slide]'))return media;" +
+    "if(e.altKey){var a=t;while(a&&a!==document.body&&!/^(SECTION|BODY|HTML)$/.test(a.tagName)){" +
+    "if(a.closest('section.slide,[data-slide]'))return a;a=a.parentElement;}return null;}" +
+    "if(isTextLeaf(t))return null;" +
+    "var el=t;while(el&&el!==document.body){var tag=el.tagName.toUpperCase();" +
+    "if(/^(SECTION|BODY|HTML)$/.test(tag))return null;" +
+    "var r=el.getBoundingClientRect();" +
+    "if((tag==='DIV'||tag==='FIGURE'||tag==='ARTICLE')&&r.width>=160&&r.height>=100&&" +
+    "el.closest('section.slide,[data-slide]'))return el;" +
+    "el=el.parentElement;}return null;}" +
+    "function parseTranslate(el){var m=String(el.style.transform||'').match(/translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\)/);" +
+    "return m?{x:parseFloat(m[1]),y:parseFloat(m[2])}:{x:0,y:0};}" +
+    "function setTranslate(el,x,y){var rest=String(el.style.transform||'')" +
+    ".replace(/translate\\([^)]*\\)/,'').trim();" +
+    "el.style.transform='translate('+Math.round(x)+'px,'+Math.round(y)+'px)'+(rest?' '+rest:'');}" +
+    "function clearHandles(){handles.forEach(function(h){h.remove();});handles=[];}" +
+    "function placeHandles(){clearHandles();if(!selected)return;" +
+    "var r=selected.getBoundingClientRect();" +
+    "var pts=[['nw',r.left,r.top],['n',r.left+r.width/2,r.top],['ne',r.right,r.top]," +
+    "['e',r.right,r.top+r.height/2],['se',r.right,r.bottom],['s',r.left+r.width/2,r.bottom]," +
+    "['sw',r.left,r.bottom],['w',r.left,r.top+r.height/2]];" +
+    "pts.forEach(function(p){var h=document.createElement('div');" +
+    "h.className='ps-drag-handle';h.dataset.dir=p[0];" +
+    "h.style.left=(p[1]-7)+'px';h.style.top=(p[2]-7)+'px';" +
+    "h.style.cursor=p[0]+'-resize';document.body.appendChild(h);handles.push(h);});}" +
+    "function select(el){if(selected)selected.classList.remove('ps-drag-selected');" +
+    "selected=el;if(selected)selected.classList.add('ps-drag-selected');placeHandles();}" +
+    "function post(el){var addr=address(el);if(!addr)return;var t=parseTranslate(el);" +
+    "try{parent.postMessage({type:'ps-element-transform',slideIndex:addr.slideIndex," +
+    "path:addr.path,tag:addr.tag,occurrence:addr.occurrence,dx:t.x,dy:t.y," +
+    "width:el.style.width||'',height:el.style.height||''},'*');}catch(e){}}" +
+    "document.addEventListener('mouseover',function(e){if(drag)return;" +
+    "var el=draggableTarget(e);if(el!==hoverEl){" +
+    "if(hoverEl)hoverEl.classList.remove('ps-drag-hover');hoverEl=el;" +
+    "if(hoverEl&&hoverEl!==selected)hoverEl.classList.add('ps-drag-hover');}},true);" +
+    "document.addEventListener('pointerdown',function(e){" +
+    "var handle=e.target&&e.target.classList&&e.target.classList.contains('ps-drag-handle')?e.target:null;" +
+    "if(handle&&selected){e.preventDefault();e.stopPropagation();" +
+    "var r=selected.getBoundingClientRect();" +
+    "drag={mode:'resize',dir:handle.dataset.dir,el:selected,sx:e.clientX,sy:e.clientY," +
+    "w:r.width,h:r.height,t:parseTranslate(selected)," +
+    "orig:{transform:selected.style.transform||'',width:selected.style.width||'',height:selected.style.height||''}};return;}" +
+    "var el=draggableTarget(e);" +
+    "if(!el){if(selected&&!(e.target.closest&&e.target.closest('.ps-drag-handle')))select(null);return;}" +
+    "e.preventDefault();e.stopPropagation();select(el);" +
+    "drag={mode:'move',el:el,sx:e.clientX,sy:e.clientY,t:parseTranslate(el)," +
+    "orig:{transform:el.style.transform||'',width:el.style.width||'',height:el.style.height||''}};},true);" +
+    "document.addEventListener('pointermove',function(e){if(!drag)return;" +
+    "e.preventDefault();e.stopPropagation();" +
+    "var dx=e.clientX-drag.sx,dy=e.clientY-drag.sy;" +
+    "if(drag.mode==='move'){setTranslate(drag.el,drag.t.x+dx,drag.t.y+dy);}" +
+    "else{var dir=drag.dir,w=drag.w,h=drag.h,tx=drag.t.x,ty=drag.t.y;" +
+    "if(dir.indexOf('e')>=0)w=Math.max(24,drag.w+dx);" +
+    "if(dir.indexOf('s')>=0)h=Math.max(24,drag.h+dy);" +
+    "if(dir.indexOf('w')>=0){w=Math.max(24,drag.w-dx);tx=drag.t.x+(drag.w-w);}" +
+    "if(dir.indexOf('n')>=0){h=Math.max(24,drag.h-dy);ty=drag.t.y+(drag.h-h);}" +
+    "var tag=drag.el.tagName.toUpperCase();" +
+    "if((tag==='IMG'||tag==='SVG')&&dir.length===2){var ratio=drag.w/Math.max(1,drag.h);h=w/ratio;}" +
+    "drag.el.style.width=Math.round(w)+'px';drag.el.style.height=Math.round(h)+'px';" +
+    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty);}" +
+    "placeHandles();},true);" +
+    "function endDrag(save){if(!drag)return;var d=drag;drag=null;" +
+    "if(!save){d.el.style.transform=d.orig.transform;d.el.style.width=d.orig.width;" +
+    "d.el.style.height=d.orig.height;placeHandles();return;}" +
+    "post(d.el);placeHandles();}" +
+    "document.addEventListener('pointerup',function(e){if(!drag)return;" +
+    "e.preventDefault();e.stopPropagation();endDrag(true);},true);" +
+    "document.addEventListener('click',function(e){" +
+    "if(selected&&(e.target===selected||selected.contains(e.target)||" +
+    "(e.target.classList&&e.target.classList.contains('ps-drag-handle'))))" +
+    "{e.preventDefault();e.stopPropagation();}},true);" +
+    "document.addEventListener('keydown',function(e){" +
+    "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
+    "else if(selected){select(null);}}},true);" +
+    "window.addEventListener('resize',placeHandles);" +
+    "setInterval(function(){if(selected&&!drag)placeHandles();},800);" +
+    "})();<\/script>";
+  PS.scratchEditBridgeHtml = function () { return DRAG_STYLE + DRAG_BRIDGE + EDIT_STYLE + EDIT_BRIDGE; };
 
   function decodeEntities(t) {
     return String(t || "")
@@ -445,6 +555,7 @@
         continue;
       }
       var node = { tag: name, attrs: tagText, children: [],
+        tagStart: m.index, tagEnd: m.index + tagText.length,
         innerStart: m.index + tagText.length, innerEnd: m.index + tagText.length };
       stack[stack.length - 1].children.push(node);
       var selfClose = /\/>$/.test(tagText) || VOID[name];
@@ -515,6 +626,62 @@
       src.slice(target.innerEnd);
   };
 
+  /* Apply a drag/resize of a non-text element to the saved HTML:
+     merge translate + explicit size into that element's inline
+     style only. Everything else stays byte-identical. */
+  PS.applyScratchElementTransform = function (html, edit) {
+    if (!html || !edit) return null;
+    var src = String(html);
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    var slide = slides[edit.slideIndex];
+    if (!slide) return null;
+    var target = slide;
+    var path = Array.isArray(edit.path) ? edit.path : [];
+    for (var i = 0; i < path.length; i++) {
+      target = target && target.children[path[i]];
+      if (!target) break;
+    }
+    var tag = String(edit.tag || "").toLowerCase();
+    if (!target || target === slide || target.tag !== tag) {
+      var candidates = collectByTag(slide, tag, []);
+      target = candidates[edit.occurrence || 0] || null;
+      if (!target) return null;
+    }
+    var opening = src.slice(target.tagStart, target.tagEnd);
+    var styleMatch = opening.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+    var style = styleMatch ? styleMatch[2] : "";
+    function setProp(css, prop, value) {
+      var re = new RegExp("(^|;)\\s*" + prop + "\\s*:[^;]*", "i");
+      css = css.replace(re, "$1");
+      if (value) css = css.replace(/;?\s*$/, ";") + prop + ":" + value + ";";
+      return css.replace(/^;/, "");
+    }
+    var dx = Math.round(parseFloat(edit.dx) || 0);
+    var dy = Math.round(parseFloat(edit.dy) || 0);
+    var existing = (style.match(/transform\s*:\s*([^;]*)/i) || [])[1] || "";
+    var rest = existing.replace(/translate\([^)]*\)/i, "").trim();
+    var transform = "translate(" + dx + "px," + dy + "px)" +
+      (rest ? " " + rest : "");
+    style = setProp(style, "transform", transform);
+    if (edit.width) {
+      style = setProp(style, "width", edit.width);
+      style = setProp(style, "max-width", "none");
+    }
+    if (edit.height) style = setProp(style, "height", edit.height);
+    var newOpening;
+    if (styleMatch) {
+      newOpening = opening.replace(/\sstyle\s*=\s*(["'])[\s\S]*?\1/i,
+        ' style="' + style.replace(/"/g, "&quot;") + '"');
+    } else {
+      newOpening = opening.replace(/\s*\/?>$/,
+        ' style="' + style.replace(/"/g, "&quot;") + '"' +
+        (opening.endsWith("/>") ? "/>" : ">"));
+    }
+    return src.slice(0, target.tagStart) + newOpening +
+      src.slice(target.tagEnd);
+  };
+
   /* HTML for display in the editor/presenter iframe, starting at a
      given slide without rebuilding the deck. */
   PS.scratchDisplayHtml = function (deck, startIndex, opts) {
@@ -527,9 +694,10 @@
     /* Editor only: direct text editing bridge. Never in presenter,
        thumbnails or export. */
     if (opts && opts.editable && html.indexOf("data-ps-edit-bridge") < 0) {
+      var bridges = DRAG_STYLE + DRAG_BRIDGE + EDIT_STYLE + EDIT_BRIDGE;
       html = /<\/body\s*>/i.test(html)
-        ? html.replace(/<\/body\s*>/i, EDIT_STYLE + EDIT_BRIDGE + "</body>")
-        : html + EDIT_STYLE + EDIT_BRIDGE;
+        ? html.replace(/<\/body\s*>/i, bridges + "</body>")
+        : html + bridges;
     }
     return html;
   };
@@ -918,6 +1086,174 @@
         var retry = Object.assign({}, opts, { planner: "api",
           _scratchFellBack: true });
         return PS.buildScratchDeck(retry);
+      }
+      throw err;
+    });
+  };
+
+  /* ---------- AI editing of an existing from-scratch deck ----------
+     The user writes what to change; the model (local Codex first,
+     Gemini/OpenAI fallback) applies it to the existing HTML.
+     It must not rebuild from scratch, must keep the exact slide
+     count, and must leave design/content it was not asked to
+     change untouched. The studio validates count + safety before
+     accepting, and a cancelled edit never replaces the deck. */
+  PS.buildScratchEditPrompt = function (deck, instruction, slideIndex) {
+    var count = PS.countScratchSlides(deck.html);
+    var headings = PS.scratchSlideInfo(deck.html).map(function (s, i) {
+      return (i + 1) + ". " + (s.heading || "(בלי כותרת)");
+    }).join("\n");
+    return [
+      "אתה עורך מצגת HTML קיימת שנבנתה מאפס. זו עריכה, לא בנייה מחדש.",
+      "בקשת השינוי של המשתמש: \"" + String(instruction || "").trim() + "\"",
+      typeof slideIndex === "number"
+        ? "המשתמש נמצא כרגע בשקופית " + (slideIndex + 1) +
+          ". אם הבקשה מתייחסת ל\"שקף הזה\", הכוונה לשקופית הזו."
+        : "",
+      "המצגת: \"" + (deck.title || "") + "\", בדיוק " + count + " שקופיות:",
+      headings,
+      "",
+      "כללים מחייבים:",
+      "- יישם רק את השינוי שהתבקש. כל שקף, עיצוב, טקסט, אנימציה ותמונה שלא התבקש לשנות נשארים בדיוק כפי שהם, מילה במילה ופיקסל בפיקסל ככל האפשר.",
+      "- בדיוק " + count + " שקופיות section.slide בסוף, לא יותר ולא פחות, אלא אם הבקשה עצמה מבקשת במפורש להוסיף או למחוק שקופיות, ואז שנה בדיוק כפי שהתבקש.",
+      "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות וקומפוזיציות. אל תהפוך את המצגת לתבנית ואל תאחד את כל השקפים למבנה אחד.",
+      "- שמור על החוזה הטכני: section.slide עם data-slide, שלבי class=\"step\" data-step, הערות aside.notes, window.__PS_GOTO__, postMessage ps-slide, בלי קבצים חיצוניים חוץ מ־Google Fonts, בלי fetch/iframe/טפסים/onclick.",
+      "- תמונות קיימות עם src של data:image נשארות כמו שהן. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
+      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף.",
+      (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
+      "",
+      "לפני החזרה בדוק: השינוי באמת יושם, מספר השקופיות נכון, ושום דבר אחר לא השתנה בלי סיבה.",
+      "החזר אך ורק את מסמך ה־HTML המלא המעודכן, בלי הסברים ובלי גדרות Markdown.",
+      "",
+      "המסמך הקיים:",
+      deck.html
+    ].filter(function (l) { return l !== ""; }).join("\n");
+  };
+
+  PS.aiEditScratchDeck = function (opts) {
+    opts = opts || {};
+    var deck = opts.deck;
+    var instruction = String(opts.instruction || "").trim();
+    var onStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
+    if (!PS.isHtmlDeck(deck))
+      return Promise.reject(new Error("עריכת AI זמינה למצגת מאפס פתוחה."));
+    if (!instruction)
+      return Promise.reject(new Error("כתבו מה לשנות במצגת."));
+    var originalCount = PS.countScratchSlides(deck.html);
+    var plannerLabel = "";
+    var companionAvailable = false;
+    function cancelled() {
+      return typeof opts.isCancelled === "function" && opts.isCancelled();
+    }
+    function cancelError() {
+      var e = new Error("העריכה בוטלה. המצגת נשארה כמו שהייתה.");
+      e.cancelled = true;
+      return e;
+    }
+    function apiCall(prompt) {
+      if (!String(opts.apiKey || "").trim())
+        return Promise.reject(new Error(
+          "אין Codex זמין ואין מפתח API לגיבוי. הפעילו את השרת המקומי " +
+          "(companion/start-companion.bat) או הוסיפו מפתח Gemini במחולל."));
+      if (!PS.callAiText)
+        return Promise.reject(new Error("מודל ה־API אינו זמין לעריכת AI."));
+      return PS.callAiText(opts.provider || "gemini", opts.apiKey, opts.model,
+        prompt, onStatus, { retryDelays: opts.retryDelays,
+          timeoutMs: opts.requestTimeoutMs || 300000 });
+    }
+    var providerCall = null;
+    function chooseProvider() {
+      var planner = opts.planner === "api" ? "api" : "codex";
+      function useApi() {
+        plannerLabel = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
+          ? PS.AI_PROVIDERS[opts.provider || "gemini"].name : "מודל API");
+        providerCall = apiCall;
+        return false;
+      }
+      if (planner !== "codex" || !PS.checkCompanion || !PS.buildHtmlWithCodex) {
+        useApi();
+        return Promise.resolve(false);
+      }
+      return PS.checkCompanion({ companionUrl: opts.companionUrl })
+        .then(function (health) {
+          companionAvailable = !!health;
+          if (health && PS.companionScratchReady && PS.companionScratchReady(health)) {
+            plannerLabel = "Codex מקומי";
+            providerCall = function (prompt) {
+              return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl });
+            };
+            return true;
+          }
+          onStatus(!health
+            ? "השרת המקומי לא פועל, לכן עריכת ה־AI עוברת למודל ה־API."
+            : "השרת המקומי ישן, לכן עריכת ה־AI עוברת למודל ה־API.");
+          return useApi();
+        });
+    }
+    function generate(prompt, label) {
+      if (cancelled()) return Promise.reject(cancelError());
+      onStatus(label);
+      return providerCall(prompt).then(function (text) {
+        if (cancelled()) throw cancelError();
+        var html = PS.extractHtmlDocument(text);
+        if (!html) throw new Error("המודל לא החזיר מסמך HTML תקין, המצגת לא שונתה.");
+        return PS.sanitizeScratchHtml(html).html;
+      });
+    }
+    return chooseProvider().then(function () {
+      var prompt = PS.buildScratchEditPrompt(deck, instruction, opts.slideIndex);
+      return generate(prompt, plannerLabel === "Codex מקומי"
+        ? "Codex מקומי מיישם את השינוי על המצגת הקיימת…"
+        : plannerLabel + " מיישם את השינוי על המצגת הקיימת…");
+    }).then(function (html) {
+      var count = PS.countScratchSlides(html);
+      var wantsCountChange = /הוסף|הוסיפ|מחק|הסר|שקופית נוספת|עוד שקף|פחות שקף/.test(instruction);
+      if (count === originalCount || wantsCountChange) return html;
+      /* One repair chance: restore exact count without undoing
+         the requested change. Otherwise reject, keep original. */
+      var fixPrompt = [
+        "ערכת מצגת HTML אבל שינית את מספר השקופיות ל־" + count +
+          " במקום " + originalCount + ". הבקשה הייתה: \"" + instruction + "\"",
+        "תקן ל־" + originalCount + " שקופיות בדיוק, שמור על השינוי שהתבקש ועל כל העיצוב הקיים,",
+        "והחזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
+      ].join("\n");
+      return generate(fixPrompt, "המודל שינה את מספר השקופיות, מתקן ל־" +
+        originalCount + " בדיוק…").then(function (fixed) {
+        if (PS.countScratchSlides(fixed) !== originalCount)
+          throw new Error("המודל שינה את מספר השקופיות ל־" +
+            PS.countScratchSlides(fixed) + " במקום " + originalCount +
+            ", לכן העריכה לא התקבלה והמצגת נשארה כמו שהייתה.");
+        return fixed;
+      });
+    }).then(function (html) {
+      if (cancelled()) throw cancelError();
+      var fillOpts = Object.assign({}, opts, {
+        companionAvailable: companionAvailable });
+      return fillIllustrations(html, fillOpts, onStatus);
+    }).then(function (filled) {
+      if (cancelled()) throw cancelError();
+      var finalHtml = PS.finalizeScratchHtml(filled.html);
+      var edited = PS.scratchDeckFromHtml(finalHtml, {
+        planner: deck.planner || plannerLabel,
+        slideCount: PS.countScratchSlides(finalHtml),
+        themeKey: deck.theme,
+        reviewSummary: deck.reviewSummary,
+        visualSummary: filled.summary || deck.visualSummary });
+      edited.id = deck.id;
+      edited.title = deck.title;
+      edited.updatedAt = Date.now();
+      onStatus("השינוי יושם על ידי " + plannerLabel + ": " +
+        edited.slides.length + " שקופיות, העיצוב שלא התבקש לשנות נשמר.");
+      return edited;
+    }).catch(function (err) {
+      if (err && err.cancelled) throw err;
+      if (plannerLabel === "Codex מקומי" && String(opts.apiKey || "").trim() &&
+          !opts._editFellBack && !cancelled()) {
+        onStatus("עריכה ב־Codex נכשלה (" +
+          (err && err.message ? err.message : "שגיאה") +
+          "), עוברים למודל ה־API לאותו שינוי…");
+        return PS.aiEditScratchDeck(Object.assign({}, opts,
+          { planner: "api", _editFellBack: true }));
       }
       throw err;
     });

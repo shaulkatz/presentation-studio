@@ -370,3 +370,10 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 .thumb-scratch-frame{pointer-events:none}
 #scratchCode{width:100%;margin:10px 0;font-family:ui-monospace,monospace;
   font-size:11px;line-height:1.45}
+
+/* AI edit box + recent decks library */
+.ai-edit-box{margin:10px 0;padding:10px;border:1px solid var(--border,#d8d2c4);border-radius:10px}
+.ai-edit-box textarea{width:100%;box-sizing:border-box;margin:8px 0;font:inherit}
+.recent-row{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border,#e3ddd0)}
+.recent-meta{flex:1;display:flex;flex-direction:column;gap:2px}
+.recent-meta span{opacity:.75;font-size:.85em}

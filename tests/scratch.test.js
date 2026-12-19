@@ -408,5 +408,153 @@ function geminiText(text) {
     console.log("✓ עורך מאפס: שקף אמיתי, מיניאטורות אמיתיות, עריכת טקסט בלחיצה");
   }
 
+
+  /* 11. AI edit: Codex applies change to existing HTML, count and
+        untouched design preserved; cancel and count-change guard. */
+  {
+    const deck = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(8)), { slideCount: 8 });
+    let promptSeen = "";
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        promptSeen = JSON.parse(options.body).prompt;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: scratchHtml(8).replace("שקופית 1 על מזגן", "כותרת שהוחלפה בעריכת AI") }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const edited = await PS.aiEditScratchDeck({
+      deck, instruction: "החלף את כותרת השקף הראשון", slideIndex: 0,
+      planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "none", onStatus: () => {} });
+    assert.ok(promptSeen.includes("עריכה, לא בנייה מחדש"), "edit prompt");
+    assert.ok(promptSeen.includes("החלף את כותרת"), "instruction in prompt");
+    assert.ok(promptSeen.includes(deck.html.slice(0, 80)), "existing html sent");
+    assert.strictEqual(edited.slides.length, 8, "count preserved");
+    assert.strictEqual(edited.id, deck.id, "same deck identity");
+    assert.ok(edited.html.includes("כותרת שהוחלפה בעריכת AI"), "change applied");
+    assert.ok(edited.html.includes("background:#f4ead8"), "design preserved");
+
+    let failure = null;
+    try {
+      await PS.aiEditScratchDeck({
+        deck, instruction: "שנה משהו", planner: "codex",
+        provider: "gemini", apiKey: "", visualMode: "none",
+        isCancelled: () => true, onStatus: () => {} });
+    } catch (err) { failure = err; }
+    assert.ok(failure && failure.cancelled, "cancelled edit rejects");
+
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html"))
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html: scratchHtml(6) }) };
+      throw new Error("unexpected fetch " + u);
+    };
+    failure = null;
+    try {
+      await PS.aiEditScratchDeck({
+        deck, instruction: "הגדל את התרשים", planner: "codex",
+        provider: "gemini", apiKey: "", visualMode: "none",
+        onStatus: () => {} });
+    } catch (err) { failure = err; }
+    assert.ok(failure && failure.message.includes("לא התקבלה"),
+      "count-changing edit rejected, original kept");
+    console.log("✓ עריכת AI: שינוי על HTML קיים, מספר ועיצוב נשמרים, ביטול עובד");
+  }
+
+  /* 12. Persistence: newest deck wins, recent library, legacy
+        migration. (Node has no IndexedDB: localStorage fallback
+        path is exercised; browser uses IndexedDB primary.) */
+  {
+    storage.clear();
+    const older = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(4)), { slideCount: 4 });
+    older.title = "מצגת ישנה";
+    await PS.saveDeckNow(older);
+    await new Promise((r) => setTimeout(r, 5));
+    const newer = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(8)), { slideCount: 8 });
+    newer.title = "המצגת הטובה האחרונה";
+    await PS.saveDeckNow(newer);
+    const list = await PS.listRecentDecks();
+    assert.strictEqual(list[0].title, "המצגת הטובה האחרונה", "newest first");
+    assert.strictEqual(list[0].slideCount, 8);
+    assert.ok(list[0].updatedAt >= list[1].updatedAt, "dates recorded");
+    const latest = await PS.loadLatestDeck();
+    assert.strictEqual(latest.title, "המצגת הטובה האחרונה",
+      "latest deck loads, not the old one");
+    assert.strictEqual(latest.slides.length, 8);
+    const reopened = await PS.loadDeckById(older.id);
+    assert.strictEqual(reopened.title, "מצגת ישנה", "library reopens older");
+    /* legacy single-key deck migrates into the library */
+    storage.clear();
+    const legacy = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(4)), { slideCount: 4 });
+    legacy.title = "מצגת מהשמירה הישנה";
+    storage.set("presentation-studio-deck-v1", JSON.stringify(legacy));
+    const migrated = await PS.loadLatestDeck();
+    assert.strictEqual(migrated.title, "מצגת מהשמירה הישנה");
+    const after = await PS.listRecentDecks();
+    assert.ok(after.some((d) => d.title === "מצגת מהשמירה הישנה"),
+      "legacy migrated to library");
+    console.log("✓ שמירה: האחרונה נטענת, ספריית אחרונות, מיגרציה מהשמירה הישנה");
+  }
+
+  /* 13. Drag/resize non-text elements: bridge + HTML merge. */
+  {
+    const withImg = scratchHtml(4).replace("</section>",
+      '<img src="data:image/png;base64,AAAA" alt="מזגן" ' +
+      'style="width:400px;transform:rotate(2deg)"></section>');
+    const deck = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(withImg), { slideCount: 4 });
+    const editHtml = PS.scratchDisplayHtml(deck, 0, { editable: true });
+    assert.ok(editHtml.includes("data-ps-drag-bridge"), "drag bridge injected");
+    assert.ok(editHtml.indexOf("data-ps-drag-bridge") <
+      editHtml.indexOf("data-ps-edit-bridge"), "drag wins pointerdown");
+    assert.ok(editHtml.includes("ps-drag-handle"), "resize handles");
+    assert.ok(editHtml.includes("ps-element-transform"), "geometry posted");
+    assert.ok(!PS.scratchDisplayHtml(deck, 0).includes("data-ps-drag-bridge"),
+      "no drag bridge in presenter");
+    /* img is child index 5 of slide 1 (h1,p,step,step,notes? order:
+       h1=0,p=1,step=2,step=3,aside=4,img appended before </section>=5) */
+    const moved = PS.applyScratchElementTransform(deck.html, {
+      slideIndex: 0, path: [5], tag: "IMG", occurrence: 0,
+      dx: 120, dy: -40, width: "560px", height: "320px" });
+    assert.ok(moved, "transform applied");
+    assert.ok(moved.includes("translate(120px,-40px)"), "moved");
+    assert.ok(moved.includes("rotate(2deg)"), "existing transform kept");
+    assert.ok(moved.includes("width:560px"), "resized width");
+    assert.ok(moved.includes("height:320px"), "resized height");
+    assert.ok(moved.includes("max-width:none"), "size not capped");
+    assert.strictEqual(PS.countScratchSlides(moved), 4, "count preserved");
+    assert.ok(moved.includes("שקופית 2 על מזגן"), "other slides untouched");
+    /* path drift fallback by occurrence */
+    const drifted = PS.applyScratchElementTransform(deck.html, {
+      slideIndex: 0, path: [99], tag: "IMG", occurrence: 0,
+      dx: 10, dy: 10, width: "", height: "" });
+    assert.ok(drifted && drifted.includes("translate(10px,10px)"),
+      "occurrence fallback");
+    assert.strictEqual(PS.applyScratchElementTransform(deck.html, {
+      slideIndex: 0, path: [99], tag: "VIDEO", occurrence: 0,
+      dx: 1, dy: 1 }), null, "unknown element refused");
+    /* sanitize strips drag artifacts if they ever leak */
+    const clean = PS.sanitizeScratchHtml(editHtml).html;
+    assert.ok(!clean.includes("data-ps-drag-bridge"), "drag bridge stripped");
+    assert.ok(!clean.includes("data-ps-edit-bridge"), "edit bridge stripped");
+    const editorSrc2 = fs.readFileSync(path.join(root, "js/editor.js"), "utf8");
+    assert.ok(editorSrc2.includes("ps-element-transform") &&
+      editorSrc2.includes("applyScratchElementTransform"),
+      "editor saves drag geometry with undo");
+    assert.ok(editorSrc2.includes("aiEditRequest") &&
+      editorSrc2.includes("aiEditScratchDeck"),
+      "AI edit box wired in editor");
+    console.log("✓ גרירה ושינוי גודל: בחירה, ידיות, שמירה ל־HTML, ביטול");
+  }
+
   console.log("All scratch mock tests passed.");
 })().catch((err) => { console.error(err); process.exit(1); });

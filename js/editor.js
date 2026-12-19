@@ -434,8 +434,16 @@
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
       body.innerHTML = '<div class="props-empty">' +
         "<b>מצגת מאפס</b><br>המצגת כולה HTML אחד שהמודל כתב, בלי תבניות של המערכת. " +
-        "לחצו על כל טקסט בשקף כדי לערוך אותו במקום, Enter או לחיצה בחוץ שומרים, Esc מבטל. " +
-        "אין גרירת אובייקטים במצב הזה: לשינוי מבנה עורכים את הקוד או בונים מחדש.<br><br>" +
+        "לחצו על טקסט כדי לערוך אותו במקום. לחצו על תמונה, תרשים או בלוק כדי לבחור, " +
+        "גררו להזזה והשתמשו בידיות לשינוי גודל, Esc מבטל גרירה, Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
+        "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
+        "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
+        '<div class="ai-edit-box"><b>עריכה עם AI</b>' +
+        '<textarea id="aiEditRequest" rows="3" dir="auto" ' +
+        'placeholder="למשל: בשקף הזה הגדל את התרשים, החלף את הכותרת, והוסף דוגמה מהחיים"></textarea>' +
+        '<button type="button" id="aiEditBtn" class="btn btn-primary">יישם שינוי עם AI</button> ' +
+        '<button type="button" id="aiEditCancel" class="btn btn-ghost hidden">בטל עריכה</button>' +
+        '<p class="modal-hint hidden" id="aiEditStatus" role="status" aria-live="polite"></p></div>' +
         '<button type="button" id="scratchCodeBtn" class="btn btn-ghost">עריכת קוד HTML</button>' +
         '<div id="scratchCodeWrap" class="hidden">' +
         '<textarea id="scratchCode" dir="ltr" rows="18" spellcheck="false"></textarea>' +
@@ -467,6 +475,65 @@
         PS.state.slideIndex = Math.min(PS.state.slideIndex, deck.slides.length - 1);
         PS.renderAll(); PS.autosave();
         PS.toast("הקוד נשמר: " + deck.slides.length + " שקופיות");
+      });
+      var aiBtn = $("aiEditBtn"), aiCancel = $("aiEditCancel"),
+        aiStatus = $("aiEditStatus"), aiText = $("aiEditRequest");
+      if (aiBtn) aiBtn.addEventListener("click", function () {
+        var instruction = aiText.value.trim();
+        if (!instruction) { PS.toast("כתבו מה לשנות במצגת"); aiText.focus(); return; }
+        var cancelled = false, started = Date.now(), lastStatus = "";
+        aiBtn.disabled = true;
+        aiCancel.classList.remove("hidden");
+        aiStatus.classList.remove("hidden");
+        function showStatus(text) {
+          lastStatus = text;
+          aiStatus.textContent = text;
+        }
+        var heartbeat = setInterval(function () {
+          var secs = Math.round((Date.now() - started) / 1000);
+          aiStatus.textContent = lastStatus + " (" + secs + " שניות)";
+        }, 1000);
+        aiCancel.onclick = function () {
+          cancelled = true;
+          showStatus("מבטל את העריכה… המצגת לא תשתנה.");
+          aiCancel.classList.add("hidden");
+        };
+        var providerEl = $("aiProvider");
+        var provider = providerEl ? providerEl.value : "gemini";
+        var planner = "codex";
+        try {
+          planner = localStorage.getItem("presentation-studio-planner") === "api"
+            ? "api" : "codex";
+        } catch (e) {}
+        showStatus("מתחיל עריכת AI…");
+        PS.aiEditScratchDeck({
+          deck: PS.state.deck,
+          instruction: instruction,
+          slideIndex: PS.state.slideIndex,
+          planner: planner,
+          provider: provider,
+          apiKey: PS.aiLoadKey ? PS.aiLoadKey(provider) : "",
+          model: PS.aiLoadModel ? PS.aiLoadModel(provider) : "",
+          visualMode: "free-ai",
+          isCancelled: function () { return cancelled; },
+          onStatus: showStatus
+        }).then(function (edited) {
+          if (cancelled) throw Object.assign(new Error("בוטל"), { cancelled: true });
+          PS.pushHistory();
+          PS.state.deck = edited;
+          PS.state.slideIndex = Math.min(PS.state.slideIndex, edited.slides.length - 1);
+          PS.renderAll();
+          return PS.flushAutosave().then(function () {
+            PS.toast("השינוי יושם ונשמר: " + edited.slides.length + " שקופיות");
+          });
+        }).catch(function (err) {
+          showStatus(err && err.message ? err.message : "העריכה נכשלה, המצגת לא שונתה.");
+          if (!(err && err.cancelled)) PS.toast("עריכת ה־AI נכשלה, המצגת נשארה כמו שהייתה");
+        }).then(function () {
+          clearInterval(heartbeat);
+          aiBtn.disabled = false;
+          aiCancel.classList.add("hidden");
+        });
       });
       return;
     }
@@ -921,6 +988,22 @@
   function onScratchMessage(e) {
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
     var d = e.data || {};
+    if (d.type === "ps-element-transform" && isHtml()) {
+      var moved = PS.applyScratchElementTransform
+        ? PS.applyScratchElementTransform(PS.state.deck.html, d) : null;
+      if (!moved || PS.countScratchSlides(moved) !==
+          PS.state.deck.slides.length) {
+        PS.toast("ההזזה לא נשמרה: האלמנט לא נמצא בקוד המצגת");
+        return;
+      }
+      PS.pushHistory();
+      PS.state.deck.html = moved;
+      stageFrameHtml = moved;
+      PS.renderThumbs();
+      PS.flushAutosave();
+      PS.toast("המיקום והגודל נשמרו במצגת. Ctrl+Z לביטול");
+      return;
+    }
     if (d.type !== "ps-text-edit" || !isHtml()) return;
     var updated = PS.applyScratchTextEdit
       ? PS.applyScratchTextEdit(PS.state.deck.html, d) : null;
