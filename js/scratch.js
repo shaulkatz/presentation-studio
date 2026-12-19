@@ -2034,24 +2034,93 @@
     "function rectArea(r){return Math.max(0,r.width)*Math.max(0,r.height);}" +
     "function rectHasPoint(r,x,y){return x>=r.left&&x<=r.right&&" +
     "y>=r.top&&y<=r.bottom;}" +
+    "function classNameOf(el){return String(el.className&&" +
+    "el.className.baseVal!==undefined?el.className.baseVal:(el.className||''));}" +
+    "function elementName(el){var name='';try{name=normText(el.getAttribute&&" +
+    "(el.getAttribute('data-name')||el.getAttribute('aria-label')||" +
+    "el.getAttribute('alt')||el.getAttribute('title'))||'');}catch(err){}" +
+    "if(name)return name;if(el.id)return String(el.id);" +
+    "var tokens=classNameOf(el).split(/\\s+/).filter(function(c){return c&&" +
+    "!/^(ps-|step$|reveal$|fragment$|active$|current$|visible$|on$)/.test(c);});" +
+    "return tokens.length?tokens[0]:'';}" +
+    "/* A named component: data-name/scene-* anywhere, and inside" +
+    "   an SVG any class/id on a group (g.rays, g.retina). Such a" +
+    "   group is one selectable layer, frame around itself only. */" +
+    "function hasComponentName(el){try{if(el.getAttribute&&" +
+    "(el.getAttribute('data-name')||el.getAttribute('aria-label')))" +
+    "return true;}catch(err){}" +
+    "if(/(^|\\s)scene-/.test(classNameOf(el)))return true;" +
+    "var tag=el.tagName.toUpperCase();" +
+    "return tag==='G'&&!!elementName(el);}" +
+    "function isSvgShape(el){return /^(PATH|LINE|POLYLINE|POLYGON|CIRCLE|" +
+    "ELLIPSE|RECT|USE|IMAGE)$/.test(el.tagName.toUpperCase());}" +
     "/* Exact element at the point inside a large container: the" +
-    "   smallest text/media/block descendant under the cursor," +
-    "   never the container itself. */" +
+    "   smallest text/media/SVG-part/block descendant under the" +
+    "   cursor, never the container itself. A named SVG group" +
+    "   (the light rays) whose own box contains the point wins" +
+    "   over a huge shape elsewhere in the same scene (the" +
+    "   retina arc), whose bounding box merely covers the point" +
+    "   although nothing of it is painted there. */" +
     "function descendantAt(el,x,y){if(x==null||y==null||!el.querySelectorAll)" +
     "return null;var er=el.getBoundingClientRect(),ea=rectArea(er);" +
     "if(!(ea>0))return null;var best=null,bestScore=null;" +
+    "var bestNamed=null,bestNamedArea=null;" +
+    "var slide=slideOf(el),sr=slide?slide.getBoundingClientRect():er;" +
+    "var slideArea=Math.max(1,rectArea(sr));" +
     "var nodes=el.querySelectorAll('*');" +
     "for(var i=0;i<nodes.length;i++){var n=nodes[i];" +
     "if(n.closest&&n.closest('aside.notes'))continue;" +
     "var tag=n.tagName.toUpperCase();" +
-    "if(/^(SCRIPT|STYLE|LINK|META|BR|WBR|ASIDE)$/.test(tag))continue;" +
+    "if(/^(SCRIPT|STYLE|LINK|META|BR|WBR|ASIDE|DEFS|TITLE|DESC)$/.test(tag))continue;" +
     "var r=n.getBoundingClientRect(),a=rectArea(r);" +
-    "if(a<4||a>ea*0.65||!rectHasPoint(r,x,y))continue;" +
-    "var exact=isTextLeaf(n)||/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag);" +
+    "if(a<4||!rectHasPoint(r,x,y))continue;" +
+    "if(hasComponentName(n)&&a<=ea*0.98&&" +
+    "!(r.width>=sr.width*0.95&&r.height>=sr.height*0.95)){" +
+    "if(bestNamedArea==null||a<bestNamedArea){bestNamed=n;bestNamedArea=a;}" +
+    "continue;}" +
+    "var shape=isSvgShape(n)||tag==='TEXT';" +
+    "if(shape){var owner=n.closest?n.closest('svg'):null;" +
+    "/* Parts of a small diagram/icon select as the whole SVG;" +
+    "   only a large scene SVG is picked apart into layers. */" +
+    "if(owner&&rectArea(owner.getBoundingClientRect())<=slideArea*0.35)" +
+    "continue;}" +
+    "var exact=isTextLeaf(n)||shape||" +
+    "/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag);" +
+    "if(a>ea*(exact?0.98:0.65))continue;" +
     "if(!exact&&n.children.length)continue;" +
     "var score=a*(exact?0.5:1);" +
     "if(bestScore==null||score<bestScore){best=n;bestScore=score;}}" +
-    "return best;}" +
+    "return bestNamed||best;}" +
+    "/* Plain click on an SVG drawing part. A small SVG is one" +
+    "   diagram and selects whole. A large scene SVG is layers:" +
+    "   the exact part at the point selects, climbing only to a" +
+    "   named/meaningful group around it (the rays as one layer)," +
+    "   never to the whole slide-sized SVG, whose frame covered" +
+    "   the slide and made the rays unselectable. Clicking the" +
+    "   empty box of a slide-sized SVG selects the exact part" +
+    "   under the point, or nothing, so the hit stack continues" +
+    "   to whatever is beneath. */" +
+    "function svgPartFor(t,slide,x,y){var svg=t.closest?t.closest('svg'):null;" +
+    "if(!svg||slideOf(svg)!==slide)return null;" +
+    "var sr=slide.getBoundingClientRect(),slideArea=Math.max(1,rectArea(sr));" +
+    "var svgRect=svg.getBoundingClientRect(),svgArea=rectArea(svgRect);" +
+    "if(t===svg){if(svgArea>=slideArea*0.6||" +
+    "(svgRect.width>=sr.width*0.9&&svgRect.height>=sr.height*0.9))" +
+    "return x!=null?descendantAt(svg,x,y):null;return svg;}" +
+    "var tag=t.tagName.toUpperCase();" +
+    "if(tag==='TEXT'||tag==='TSPAN')return t;" +
+    "var part=t;" +
+    "while(part.parentElement&&part.parentElement!==svg&&" +
+    "part.parentElement.tagName.toUpperCase()==='G'){" +
+    "var group=part.parentElement,gr=group.getBoundingClientRect();" +
+    "var ga=rectArea(gr);" +
+    "if(gr.width>=sr.width*0.95&&gr.height>=sr.height*0.95)break;" +
+    "if(hasComponentName(group)||(svgArea>slideArea*0.35&&" +
+    "ga<=slideArea*0.85&&!normText(group.textContent)))" +
+    "part=group;else break;}" +
+    "if(hasComponentName(part))return part;" +
+    "if(svgArea<=slideArea*0.35)return svg;" +
+    "return part;}" +
     "function slideOf(el){return el&&el.closest?" +
     "el.closest('section.slide,[data-slide]'):null;}" +
     "function isOverlay(el,slide){var r=el.getBoundingClientRect();" +
@@ -2080,15 +2149,22 @@
     "var cell=t.closest?t.closest('td,th,figcaption'):null;" +
     "if(cell&&slideOf(cell)===slide&&isTextLeaf(cell))return cell;" +
     "var tag0=t.tagName.toUpperCase();" +
-    "var media=t.closest?t.closest('img,svg,figure,canvas,video,table'):null;" +
+    "/* Inside an SVG, the exact part/group at the point (see" +
+    "   svgPartFor): collapsing every part to its slide-sized" +
+    "   SVG selected the retina layer, frame over the whole" +
+    "   slide, when the user clicked the light rays. */" +
+    "if(t.closest&&t.closest('svg'))return svgPartFor(t,slide,x,y);" +
+    "/* The exact media element itself, never its figure: a" +
+    "   slide-sized figure around an image framed the whole" +
+    "   slide instead of the image. A label, caption or badge" +
+    "   inside a figure/table is likewise its own element. */" +
+    "if(/^(IMG|CANVAS|VIDEO)$/.test(tag0))return t;" +
+    "var media=t.closest?t.closest('figure,table'):null;" +
     "if(media&&slideOf(media)!==slide)media=null;" +
-    "/* Media itself, or an SVG drawing part, selects the media." +
-    "   A label, caption or badge inside a figure/table is its" +
-    "   own element: returning the figure for every descendant" +
-    "   made labels inside a figure unselectable. */" +
-    "if(media&&(/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag0)||" +
-    "(media.tagName.toUpperCase()==='SVG'&&!/^(TEXT|TSPAN)$/.test(tag0))))" +
-    "return media;" +
+    "if(media&&t===media){var mr=media.getBoundingClientRect();" +
+    "var msr=slide.getBoundingClientRect();" +
+    "if(mr.width>=msr.width*0.95&&mr.height>=msr.height*0.95)" +
+    "return x!=null?descendantAt(media,x,y):null;return media;}" +
     "/* Exact text element, not the outermost text ancestor:" +
     "   walking up and keeping the last leaf turned a span" +
     "   label inside a full-slide labels layer into the layer" +
@@ -2122,7 +2198,7 @@
     "if(el===t&&x!=null&&rectArea(r)>=rectArea(sr)*0.5){" +
     "var exactEl=descendantAt(el,x,y);if(exactEl)return exactEl;}" +
     "return el;}" +
-    "el=el.parentElement;}return media||null;}" +
+    "el=el.parentElement;}return null;}" +
     "function pointInText(el,x,y){try{" +
     "if(!document.createRange||x==null||y==null)return true;" +
     "var range=document.createRange();range.selectNodeContents(el);" +
@@ -2146,6 +2222,8 @@
     "var r=c.getBoundingClientRect();" +
     "entries.push({el:c,area:Math.max(0,r.width)*Math.max(0,r.height)," +
     "text:isTextLeaf(c)," +
+    "svgPart:!!(c.closest&&c.closest('svg')&&" +
+    "c.tagName.toUpperCase()!=='SVG')," +
     "media:/^(IMG|SVG|CANVAS|VIDEO|FIGURE|TABLE)$/" +
     ".test(c.tagName.toUpperCase())});}" +
     "if(!entries.length)" +
@@ -2172,6 +2250,20 @@
     "   such a blocker, that element is what the user sees" +
     "   through the transparency and means to select." +
     "   Alt+click still gets the blocker itself. */" +
+    "/* An exact SVG part painted at the point is the selection," +
+    "   full stop: it is what the user clicked (one light ray)," +
+    "   not a transparent layer to look through. A huge part" +
+    "   whose bounding box merely covers the point (a retina" +
+    "   arc spanning the slide) yields to a clearly more" +
+    "   specific SVG part painted beneath it at this point. */" +
+    "if(first.svgPart&&first.area<slideArea*0.5)return first.el;" +
+    "if(first.area>=slideArea*0.5){var bestPart=null;" +
+    "for(var pi=1;pi<entries.length;pi++){var pe=entries[pi];" +
+    "if(!pe.svgPart||!(pe.area>0)||pe.area>=first.area*0.8)continue;" +
+    "if(pe.el.contains&&pe.el.contains(first.el))continue;" +
+    "if(first.el.contains&&first.el.contains(pe.el))continue;" +
+    "if(!bestPart||pe.area<bestPart.area)bestPart=pe;}" +
+    "if(bestPart)return bestPart.el;}" +
     "var strong=first.media||first.text||first.area>=slideArea*0.4;" +
     "if(!strong&&!isTransparent(first.el))return first.el;" +
     "/* A slide-sized layer (labels over the eye) blocks every" +
@@ -2328,19 +2420,94 @@
     "if(nudgeEl)unfreeze(nudgeChain,nudgeFreeze);" +
     "nudgeEl=null;nudgeChain=[];nudgeFreeze=[];nudgeRect=null;" +
     "if(was)postNudgeActive(false);}" +
+    "function descriptorOf(el){return {tag:el.tagName,id:el.id||''," +
+    "className:classNameOf(el).replace(/ps-drag-selected|ps-drag-hover|ps-revealed/g,'').trim()," +
+    "alt:(el.getAttribute&&el.getAttribute('alt'))||''," +
+    "label:(el.getAttribute&&el.getAttribute('aria-label'))||''," +
+    "name:elementName(el)," +
+    "text:normText(el.textContent).slice(0,80)};}" +
     "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
     "try{var addr=el?address(el):null;" +
     "parent.postMessage({type:'ps-selection',selected:!!el,address:addr," +
-    "descriptor:el?{tag:el.tagName,id:el.id||''," +
-    "className:String(el.className&&el.className.baseVal!==undefined?" +
-    "el.className.baseVal:(el.className||'')).replace(/ps-drag-selected|ps-revealed/g,'').trim()," +
-    "alt:(el.getAttribute&&el.getAttribute('alt'))||''," +
-    "label:(el.getAttribute&&el.getAttribute('aria-label'))||''," +
-    "text:(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,80)}:null},'*');}catch(e){}" +
+    "descriptor:el?descriptorOf(el):null},'*');}catch(e){}" +
     "if(selected)selected.classList.remove('ps-drag-selected');" +
     "selected=el;try{window.__PS_EDIT_SELECTED__=!!el;}catch(e){}" +
     "if(selected){selected.classList.add('ps-drag-selected');placeHandles();}" +
     "else{clearHandles();hideGuides();}}" +
+    "/* Layers panel: the slide's layers listed beside the stage" +
+    "   in the parent editor. The parent cannot read this" +
+    "   sandboxed DOM, so the bridge enumerates the meaningful" +
+    "   layers of a slide (text, images, named scene components," +
+    "   and inside a large scene SVG its groups and shapes, the" +
+    "   rays and the retina as separate layers), posts them, and" +
+    "   selects/highlights the exact element when a row is" +
+    "   clicked/hovered in the panel. Topmost layer first. */" +
+    "var layerHover=null;" +
+    "function layerKind(el){var tag=el.tagName.toUpperCase();" +
+    "if(isTextLeaf(el)||tag==='TEXT')return 'טקסט';" +
+    "if(tag==='IMG'||tag==='IMAGE')return 'תמונה';" +
+    "if(tag==='SVG')return 'תרשים';" +
+    "if(isSvgShape(el)||tag==='G')return 'חלק תרשים';" +
+    "if(tag==='TABLE')return 'טבלה';" +
+    "if(tag==='CANVAS'||tag==='VIDEO')return 'מדיה';" +
+    "return 'בלוק';}" +
+    "function collectLayers(slideIndex){var slide=slides()[slideIndex];" +
+    "if(!slide)return[];var sr=slide.getBoundingClientRect();" +
+    "var slideArea=Math.max(1,rectArea(sr));var layers=[];" +
+    "function push(el,depth){if(layers.length>=200)return;" +
+    "var addr=address(el);if(!addr)return;" +
+    "var r=el.getBoundingClientRect();" +
+    "layers.push({address:addr,descriptor:descriptorOf(el)," +
+    "kind:layerKind(el),depth:depth," +
+    "width:Math.round(r.width),height:Math.round(r.height)});}" +
+    "function walkSvg(el,depth){for(var i=0;i<el.children.length;i++){" +
+    "var child=el.children[i],tag=child.tagName.toUpperCase();" +
+    "if(/^(DEFS|TITLE|DESC|SCRIPT|STYLE)$/.test(tag))continue;" +
+    "var r=child.getBoundingClientRect();" +
+    "if(tag==='G'){var namedSub=false;" +
+    "for(var j=0;j<child.children.length;j++)" +
+    "if(hasComponentName(child.children[j]))namedSub=true;" +
+    "if(hasComponentName(child)&&!namedSub&&" +
+    "!(r.width>=sr.width*0.95&&r.height>=sr.height*0.95))" +
+    "push(child,depth);else walkSvg(child,depth+1);continue;}" +
+    "if(isSvgShape(child)||tag==='TEXT')push(child,depth);" +
+    "else if(child.children.length)walkSvg(child,depth+1);}}" +
+    "function visit(el,depth){if(layers.length>=200)return;" +
+    "var tag=el.tagName.toUpperCase();" +
+    "if(/^(SCRIPT|STYLE|LINK|META|BR|WBR|ASIDE)$/.test(tag))return;" +
+    "if(el.classList&&(el.classList.contains('ps-drag-handle')||" +
+    "el.classList.contains('ps-drag-guide')))return;" +
+    "var r=el.getBoundingClientRect();" +
+    "if(isTextLeaf(el)){push(el,depth);return;}" +
+    "if(/^(IMG|CANVAS|VIDEO|TABLE)$/.test(tag)){push(el,depth);return;}" +
+    "if(tag==='SVG'){if(rectArea(r)<=slideArea*0.35)push(el,depth);" +
+    "else walkSvg(el,depth);return;}" +
+    "if(hasComponentName(el)&&" +
+    "!(r.width>=sr.width*0.95&&r.height>=sr.height*0.95))" +
+    "{push(el,depth);return;}" +
+    "var before=layers.length;" +
+    "for(var i=0;i<el.children.length;i++)visit(el.children[i],depth+1);" +
+    "if(layers.length===before&&r.width>=2&&r.height>=2&&" +
+    "!(r.width>=sr.width*0.95&&r.height>=sr.height*0.95))" +
+    "push(el,depth);}" +
+    "for(var k=0;k<slide.children.length;k++)visit(slide.children[k],0);" +
+    "return layers.reverse();}" +
+    "function postLayers(slideIndex){try{parent.postMessage(" +
+    "{type:'ps-layers',slideIndex:slideIndex," +
+    "layers:collectLayers(slideIndex)},'*');}catch(e){}}" +
+    "function locateAddress(addr){if(!addr)return null;" +
+    "var sec=slides()[addr.slideIndex];if(!sec)return null;" +
+    "var el=sec,path=addr.path||[];" +
+    "for(var i=0;i<path.length;i++){el=el&&el.children[path[i]];" +
+    "if(!el)break;}" +
+    "var tag=String(addr.tag||'').toUpperCase();" +
+    "if(!el||el===sec||el.tagName.toUpperCase()!==tag)" +
+    "el=sec.querySelectorAll(tag)[addr.occurrence||0]||null;" +
+    "return el;}" +
+    "function highlightLayer(el){if(layerHover&&layerHover!==selected)" +
+    "layerHover.classList.remove('ps-drag-hover');layerHover=el;" +
+    "if(layerHover&&layerHover!==selected)" +
+    "layerHover.classList.add('ps-drag-hover');}" +
     "/* Smart-guide targets, frozen at drag start: slide edges and" +
     "   center, plus edges/centers of the other visible elements on" +
     "   the slide (media, text boxes, leaf blocks), so two boxes can" +
@@ -2612,7 +2779,16 @@
     "window.addEventListener('message',function(e){var d=e.data||{};" +
     "if(d.type==='ps-nudge')startNudgeHold(d.key,!!d.shift,!!d.repeat);" +
     "else if(d.type==='ps-nudge-end')endNudgeHold(d.key||null);" +
-    "else if(d.type==='ps-goto'){flushNudge();select(null);}});" +
+    "else if(d.type==='ps-layers-request')postLayers(d.slideIndex||0);" +
+    "else if(d.type==='ps-select-layer'){var layerEl=locateAddress(d.address);" +
+    "if(layerEl){flushNudge();highlightLayer(null);select(layerEl);}}" +
+    "else if(d.type==='ps-highlight-layer')" +
+    "highlightLayer(d.address?locateAddress(d.address):null);" +
+    "else if(d.type==='ps-goto'){flushNudge();select(null);" +
+    "highlightLayer(null);var gotoIndex=d.index||0;" +
+    "setTimeout(function(){postLayers(gotoIndex);},60);}});" +
+    "setTimeout(function(){postLayers(" +
+    "typeof window.__PS_START__==='number'?window.__PS_START__:0);},0);" +
     "window.addEventListener('blur',function(){endNudgeHold(null);});" +
     "window.addEventListener('keydown',function(e){" +
     "/* Focus lives inside this iframe after clicking an element," +

@@ -381,3 +381,14 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 .recent-row{display:flex;align-items:center;gap:8px;padding:10px 0;border-bottom:1px solid var(--border,#e3ddd0)}
 .recent-meta{flex:1;display:flex;flex-direction:column;gap:2px}
 .recent-meta span{opacity:.75;font-size:.85em}
+
+/* Layers panel (scratch editor): slide layers beside the stage */
+.layers-panel{margin:10px 0;padding:10px;border:1px solid var(--border,#d8d2c4);border-radius:10px}
+.layers-list{display:flex;flex-direction:column;gap:2px;max-height:320px;overflow-y:auto}
+.layer-row{display:flex;align-items:baseline;gap:8px;width:100%;box-sizing:border-box;
+  background:transparent;border:1px solid transparent;border-radius:7px;
+  padding:5px 8px;color:inherit;font:inherit;font-size:12.5px;text-align:start;cursor:pointer}
+.layer-row:hover{background:rgba(127,127,127,.14)}
+.layer-row.layer-selected{background:rgba(46,160,140,.22);border-color:#2ea08c;font-weight:700}
+.layer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.layer-meta{opacity:.65;font-size:11px;white-space:nowrap}

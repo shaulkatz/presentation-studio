@@ -1756,6 +1756,138 @@ function geminiText(text) {
         !labelLayer.classList.contains("ps-drag-selected"),
         "eye beneath the full-slide labels layer is selectable");
       fireD("pointerup", { target: labelLayer, clientX: 800, clientY: 500 });
+
+      /* Regression, eye scene SVG: clicking the light rays
+         selected the retina layer with a frame over the whole
+         slide, and the rays could not be selected at all. A
+         large scene SVG is layers: the exact part/group at the
+         point selects, frame around that element only, on any
+         slide, not just this one. */
+      const sceneSvg = slide.appendChild(new DEl("svg", "scene", {}, "",
+        { left: 0, top: 0, width: 1280, height: 720 }));
+      const raysGroup = sceneSvg.appendChild(new DEl("g", "rays", {}, "",
+        { left: 80, top: 180, width: 520, height: 360 }));
+      const rayLine = raysGroup.appendChild(new DEl("line", "", {}, "",
+        { left: 80, top: 290, width: 520, height: 4 }));
+      raysGroup.appendChild(new DEl("line", "", {}, "",
+        { left: 80, top: 360, width: 520, height: 4 }));
+      const retinaGroup = sceneSvg.appendChild(new DEl("g", "retina", {}, "",
+        { left: 760, top: 80, width: 420, height: 560 }));
+      const retinaPath = retinaGroup.appendChild(new DEl("path", "", {}, "",
+        { left: 760, top: 80, width: 420, height: 560 }));
+      docD.elementsFromPoint = () =>
+        [rayLine, raysGroup, sceneSvg, slide, body];
+      fireD("pointerdown", { target: rayLine, clientX: 300, clientY: 292,
+        pointerId: 17 });
+      assert.ok(raysGroup.classList.contains("ps-drag-selected") &&
+        !sceneSvg.classList.contains("ps-drag-selected") &&
+        !retinaGroup.classList.contains("ps-drag-selected"),
+        "clicking a light ray selects the rays layer exactly");
+      const rayHandles = body.descendants()
+        .filter((el) => el.classList.contains("ps-drag-handle"));
+      assert.strictEqual(rayHandles[0].style.transform,
+        "translate3d(73px,173px,0)",
+        "frame starts at the rays, not the slide corner");
+      assert.strictEqual(rayHandles[4].style.transform,
+        "translate3d(593px,533px,0)",
+        "frame ends at the rays, not the slide edge");
+      const rayPost = postedD.filter((d) => d.type === "ps-selection").pop();
+      assert.ok(rayPost.descriptor.name === "rays" &&
+        rayPost.address.tag === "G",
+        "AI edit selection is the rays layer");
+      fireD("pointerup", { target: rayLine, clientX: 300, clientY: 292 });
+      /* A slide-sized retina SVG layer on top of the rays: its
+         empty box over the click point must not win. */
+      const retinaSvg = slide.appendChild(new DEl("svg", "retina-layer",
+        {}, "", { left: 0, top: 0, width: 1280, height: 720 }));
+      retinaSvg.appendChild(new DEl("path", "", {}, "",
+        { left: 760, top: 80, width: 420, height: 560 }));
+      docD.elementsFromPoint = () =>
+        [retinaSvg, rayLine, raysGroup, sceneSvg, slide, body];
+      fireD("pointerdown", { target: retinaSvg, clientX: 300, clientY: 292,
+        pointerId: 18 });
+      assert.ok(raysGroup.classList.contains("ps-drag-selected") &&
+        !retinaSvg.classList.contains("ps-drag-selected"),
+        "rays beneath a slide-sized retina layer are selectable");
+      fireD("pointerup", { target: retinaSvg, clientX: 300, clientY: 292 });
+      /* And the retina itself selects exactly, frame around it. */
+      docD.elementsFromPoint = () =>
+        [retinaPath, retinaGroup, sceneSvg, slide, body];
+      fireD("pointerdown", { target: retinaPath, clientX: 950, clientY: 300,
+        pointerId: 19 });
+      assert.ok(retinaGroup.classList.contains("ps-drag-selected") &&
+        !sceneSvg.classList.contains("ps-drag-selected"),
+        "clicking the retina selects the retina layer exactly");
+      const retinaHandles = body.descendants()
+        .filter((el) => el.classList.contains("ps-drag-handle"));
+      assert.strictEqual(retinaHandles[0].style.transform,
+        "translate3d(753px,73px,0)",
+        "retina frame is around the retina only");
+      fireD("pointerup", { target: retinaPath, clientX: 950, clientY: 300 });
+      /* Generic: an image inside a slide-sized figure frames
+         the image only, never the whole slide. */
+      const fullFig = slide.appendChild(new DEl("figure", "fig", {}, "",
+        { left: 0, top: 0, width: 1280, height: 720 }));
+      const figImg = fullFig.appendChild(new DEl("img", "", {}, "",
+        { left: 200, top: 150, width: 400, height: 300 }));
+      docD.elementsFromPoint = () => [figImg, fullFig, slide, body];
+      fireD("pointerdown", { target: figImg, clientX: 400, clientY: 300,
+        pointerId: 20 });
+      assert.ok(figImg.classList.contains("ps-drag-selected") &&
+        !fullFig.classList.contains("ps-drag-selected"),
+        "image in a slide-sized figure selects exactly");
+      fireD("pointerup", { target: figImg, clientX: 400, clientY: 300 });
+
+      /* Layers panel: bridge enumerates the slide layers, the
+         rays and retina as separate layers; clicking a row
+         (ps-select-layer) selects that exact element and shows
+         what is selected; hover highlights without selecting. */
+      fireD("message", { data: { type: "ps-layers-request",
+        slideIndex: 0 } });
+      const layersPost = postedD.filter((d) => d.type === "ps-layers").pop();
+      assert.ok(layersPost && layersPost.slideIndex === 0 &&
+        Array.isArray(layersPost.layers) && layersPost.layers.length,
+        "bridge posts the slide layers");
+      const raysLayer = layersPost.layers.find(
+        (l) => l.descriptor && l.descriptor.name === "rays");
+      const retinaLayer = layersPost.layers.find(
+        (l) => l.descriptor && l.descriptor.name === "retina");
+      assert.ok(raysLayer && retinaLayer &&
+        raysLayer.kind === "חלק תרשים" &&
+        raysLayer.width === 520 && raysLayer.height === 360,
+        "rays and retina listed as separate layers with sizes");
+      fireD("message", { data: { type: "ps-highlight-layer",
+        address: retinaLayer.address } });
+      assert.ok(retinaGroup.classList.contains("ps-drag-hover") &&
+        !retinaGroup.classList.contains("ps-drag-selected"),
+        "hovering a layer row highlights it without selecting");
+      fireD("message", { data: { type: "ps-highlight-layer",
+        address: null } });
+      assert.ok(!retinaGroup.classList.contains("ps-drag-hover"),
+        "layer highlight clears");
+      fireD("message", { data: { type: "ps-select-layer",
+        address: raysLayer.address } });
+      assert.ok(raysGroup.classList.contains("ps-drag-selected") &&
+        !figImg.classList.contains("ps-drag-selected"),
+        "clicking a layer row selects that exact element");
+      const layerSelPost = postedD
+        .filter((d) => d.type === "ps-selection").pop();
+      assert.ok(layerSelPost.selected &&
+        layerSelPost.descriptor.name === "rays",
+        "layer selection shows what is selected and scopes AI edit");
+      const editorSrcL = fs.readFileSync(
+        path.join(root, "js/editor.js"), "utf8");
+      const cssSrcL = fs.readFileSync(
+        path.join(root, "css/app.css"), "utf8");
+      assert.ok(editorSrcL.includes("שכבות השקף") &&
+        editorSrcL.includes("scratchLayers") &&
+        editorSrcL.includes("ps-select-layer") &&
+        editorSrcL.includes("ps-layers-request") &&
+        editorSrcL.includes("layer-selected"),
+        "editor layers panel lists layers and selects on click");
+      assert.ok(cssSrcL.includes(".layers-panel") &&
+        cssSrcL.includes(".layer-row.layer-selected"),
+        "layers panel styled with a selected-row highlight");
       delete docD.elementsFromPoint;
     }
     /* Undo/redo end to end, the reported bug: move an element on

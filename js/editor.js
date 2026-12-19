@@ -15,7 +15,7 @@
   function aiEditScopeText() {
     if (scratchAiSelection && scratchAiSelection.descriptor) {
       var d = scratchAiSelection.descriptor;
-      var name = d.alt || d.label || d.id ||
+      var name = d.name || d.alt || d.label || d.id ||
         (d.className ? d.className.split(/\s+/)[0] : "") ||
         (d.text ? d.text.slice(0, 32) : "");
       return "העריכה תתמקד באלמנט הנבחר בלבד: " +
@@ -30,6 +30,94 @@
   function updateAiEditScopeHint() {
     var el = $("aiEditScope");
     if (el) el.textContent = aiEditScopeText();
+  }
+  /* Layers panel: the bridge enumerates the current slide's
+     layers (the parent cannot read the sandboxed iframe DOM);
+     clicking a row selects that exact element in the stage,
+     frame and handles around it only, and the selected row is
+     highlighted so it is always clear what is selected. */
+  var scratchLayers = null; /* {slideIndex, html, layers} */
+  function layerRowName(layer) {
+    var d = layer.descriptor || {};
+    return d.name || d.alt || d.label || d.id ||
+      (d.text ? d.text.slice(0, 40) : "") ||
+      (d.className ? d.className.split(/\s+/)[0] : "") ||
+      String(d.tag || "element").toLowerCase();
+  }
+  function sameAddress(a, b) {
+    return !!a && !!b && a.slideIndex === b.slideIndex &&
+      JSON.stringify(a.path || []) === JSON.stringify(b.path || []);
+  }
+  function postToStage(msg) {
+    if (stageFrame && stageFrame.contentWindow)
+      stageFrame.contentWindow.postMessage(msg, "*");
+  }
+  function requestScratchLayers() {
+    if (!isHtml()) return;
+    postToStage({ type: "ps-layers-request",
+      slideIndex: PS.state.slideIndex });
+  }
+  function renderScratchLayers() {
+    var wrap = $("scratchLayers");
+    if (!wrap) return;
+    wrap.innerHTML = "";
+    var current = scratchLayers &&
+      scratchLayers.slideIndex === PS.state.slideIndex &&
+      PS.state.deck && scratchLayers.html === PS.state.deck.html
+      ? scratchLayers.layers : null;
+    if (!current) {
+      var loading = document.createElement("p");
+      loading.className = "modal-hint";
+      loading.textContent = "טוען שכבות…";
+      wrap.appendChild(loading);
+      requestScratchLayers();
+      return;
+    }
+    if (!current.length) {
+      var empty = document.createElement("p");
+      empty.className = "modal-hint";
+      empty.textContent = "אין שכבות בשקף הזה.";
+      wrap.appendChild(empty);
+      return;
+    }
+    current.forEach(function (layer) {
+      var row = document.createElement("button");
+      row.type = "button";
+      row.className = "layer-row" +
+        (sameAddress(layer.address, scratchAiSelection)
+          ? " layer-selected" : "");
+      row.style.paddingInlineStart =
+        (8 + Math.min(4, layer.depth || 0) * 14) + "px";
+      row.title = layerRowName(layer);
+      var name = document.createElement("span");
+      name.className = "layer-name";
+      name.textContent = layerRowName(layer);
+      var meta = document.createElement("span");
+      meta.className = "layer-meta";
+      meta.textContent = (layer.kind || "") + " · " +
+        String((layer.descriptor || {}).tag || "").toLowerCase() +
+        (layer.width ? " · " + layer.width + "×" + layer.height : "");
+      row.appendChild(name);
+      row.appendChild(meta);
+      row.addEventListener("click", function () {
+        /* Optimistic highlight; the bridge's ps-selection reply
+           confirms the exact element and scopes AI edit to it. */
+        Array.prototype.forEach.call(wrap.children, function (r) {
+          if (r.classList) r.classList.remove("layer-selected");
+        });
+        row.classList.add("layer-selected");
+        postToStage({ type: "ps-select-layer",
+          address: layer.address });
+      });
+      row.addEventListener("mouseenter", function () {
+        postToStage({ type: "ps-highlight-layer",
+          address: layer.address });
+      });
+      row.addEventListener("mouseleave", function () {
+        postToStage({ type: "ps-highlight-layer", address: null });
+      });
+      wrap.appendChild(row);
+    });
   }
   /* AI edit state lives outside the properties panel: renderProps
      rebuilds that panel on every slide change, so a status kept
@@ -741,6 +829,11 @@
         "Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
         "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
+        '<div class="layers-panel"><b>שכבות השקף</b>' +
+        '<p class="modal-hint">לחיצה על שכבה בוחרת אותה על השקף, ' +
+        'עם מסגרת סביבה בלבד. השכבה הנבחרת מסומנת כאן וממקדת ' +
+        'את עריכת ה־AI.</p>' +
+        '<div id="scratchLayers" class="layers-list"></div></div>' +
         '<div class="ai-edit-box"><b>עריכה עם AI</b>' +
         '<p class="modal-hint" id="aiEditScope"></p>' +
         '<textarea id="aiEditRequest" rows="3" dir="auto" ' +
@@ -783,6 +876,7 @@
       var aiBtn = $("aiEditBtn"), aiCancel = $("aiEditCancel"),
         aiText = $("aiEditRequest");
       updateAiEditScopeHint();
+      renderScratchLayers();
       if (aiText) aiText.addEventListener("input", function () {
         aiEditDraft = aiText.value;
         aiEditDraftDeckId = PS.state.deck.id;
@@ -1375,6 +1469,13 @@
       return;
     }
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
+    if (d.type === "ps-layers") {
+      scratchLayers = { slideIndex: d.slideIndex || 0,
+        html: PS.state.deck ? PS.state.deck.html : null,
+        layers: Array.isArray(d.layers) ? d.layers : [] };
+      renderScratchLayers();
+      return;
+    }
     if (d.type === "ps-selection") {
       /* drag selection also arms arrow nudging; a text selection
          only scopes AI edit, arrows stay with the caret/slides */
@@ -1383,6 +1484,7 @@
         ? Object.assign({}, d.address, { descriptor: d.descriptor || null })
         : null;
       updateAiEditScopeHint();
+      renderScratchLayers();
       return;
     }
     if (d.type === "ps-nudge-active") {
@@ -1414,6 +1516,7 @@
       PS.pushHistory();
       PS.state.deck.html = moved;
       stageFrameHtml = moved;
+      if (scratchLayers) scratchLayers.html = moved;
       /* Preview moves in place (transform-only postMessage);
          the rail and panel are never re-rendered for a nudge.
          One debounced save for the whole hold/burst instead of
@@ -1435,6 +1538,7 @@
     }
     PS.pushHistory();
     PS.state.deck.html = updated;
+    if (scratchLayers) scratchLayers.html = updated;
     /* the stage already shows the edit; keep its iframe alive */
     stageFrameHtml = updated;
     var infos = PS.scratchSlideInfo ? PS.scratchSlideInfo(updated) : [];
