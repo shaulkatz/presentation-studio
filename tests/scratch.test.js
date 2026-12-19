@@ -1781,7 +1781,7 @@ function geminiText(text) {
     let failureS = null;
     try {
       await PS.aiEditScratchDeck({
-        deck: deckS, instruction: "תחליף את הלב בשקף פתיחה",
+        deck: deckS, instruction: "שנה את צבע הלב בשקף פתיחה לאדום",
         slideIndex: 0, planner: "codex", provider: "gemini", apiKey: "",
         visualMode: "none", onStatus: () => {} });
     } catch (err) { failureS = err; }
@@ -1856,7 +1856,10 @@ function geminiText(text) {
     assert.strictEqual(illustrateBody.timeoutMs, 90000,
       "illustration request carries the 90s fast-path ceiling");
     /* old companion instance (no fragmentEdit) + API key:
-       scoped edit routes to the fast API model, not slow Codex */
+       Codex local is still first when it answers; Gemini is
+       reached only if the Codex attempt itself fails, with the
+       failure as the stated reason. Silently diverting to
+       Gemini while the local server sits open was the bug. */
     let apiPrompt = null, codexBuildCalled = false;
     context.fetch = async (url, options) => {
       const u = String(url);
@@ -1867,7 +1870,13 @@ function geminiText(text) {
             cloudflareProxy: true },
           codex: { found: true, loggedIn: true, ready: true,
             planningReady: true, message: "מוכן" } }) };
-      if (u.endsWith("/build-html")) { codexBuildCalled = true; }
+      if (u.endsWith("/build-html")) {
+        codexBuildCalled = true;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: '<svg class="scene-heart" aria-label="red heart">' +
+            '<path d="M9 9" fill="red"/></svg>' }) };
+      }
       if (u.includes("generativelanguage")) {
         apiPrompt = JSON.parse(options.body)
           .contents[0].parts[0].text;
@@ -1880,20 +1889,20 @@ function geminiText(text) {
     };
     const statusesOld = [];
     const editedOld = await PS.aiEditScratchDeck({
-      deck: deckH, instruction: "בשקף פתיחה תחליף את הלב בלב אחר",
+      deck: deckH, instruction: "בשקף פתיחה שנה את צבע הלב לאדום",
       slideIndex: 0,
       planner: "codex", provider: "gemini", apiKey: "key",
       visualMode: "none", onStatus: (t) => statusesOld.push(t) });
-    assert.strictEqual(codexBuildCalled, false,
-      "old companion never receives the scoped edit");
-    assert.ok(apiPrompt && apiPrompt.includes("scene-heart") &&
-      !apiPrompt.includes("שקופית 8"),
-      "fast API model got only the element");
-    assert.ok(editedOld.html.includes("anatomical"),
-      "edit applied via API route");
+    assert.strictEqual(codexBuildCalled, true,
+      "Codex local first even when the companion is old");
+    assert.strictEqual(apiPrompt, null,
+      "Gemini text is not touched while Codex answers");
+    assert.ok(editedOld.html.includes("red heart"),
+      "edit applied via Codex route");
     assert.ok(statusesOld.some((t) =>
-      t.includes("מופע ישן בלי מצב פרגמנט")),
-      "status names the stale companion instance");
+      t.includes("מופע שרת ישן") && t.includes("start-companion.bat")),
+      "status names the stale companion instance and the fix: " +
+      statusesOld.join(" | "));
     /* cancel: clock stops immediately, final state is clear */
     const editorSrc = fs.readFileSync(
       path.join(root, "js/editor.js"), "utf8");
@@ -1907,7 +1916,119 @@ function geminiText(text) {
     assert.ok(!/<script src="js\/[^"?]+"><\/script>/.test(indexSrc) &&
       !/<link rel="stylesheet" href="css\/[^"?]+">/.test(indexSrc),
       "every studio css/js carries a ?v= cache-buster");
-    console.log("✓ לב בשקף פתיחה: אלמנט תמיד, היקף וגודל בסטטוס, שרת ישן מנותב, ביטול עוצר שעון");
+    console.log("✓ לב בשקף פתיחה: אלמנט תמיד, היקף וגודל בסטטוס, Codex קודם גם בשרת ישן, ביטול עוצר שעון");
+  }
+
+  /* 13f. Routing by element type: an image element replaced by
+        an image in ANY material/style (plasticine heart, not
+        only realistic) goes to the Codex illustration chain,
+        never to Gemini text; a text element / font change goes
+        to a fast model and does not need Codex at all. */
+  {
+    const restP = Array.from({ length: 7 }, (_, i) =>
+      '<section class="slide" data-slide><h1>שקופית ' + (i + 2) +
+      "</h1><p>טקסט</p></section>").join("");
+    const deckP = PS.scratchDeckFromHtml(
+      "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><title>אוטם</title>" +
+      "<style>.slide{width:1280px;height:720px}</style></head><body>" +
+      '<section class="slide" data-slide><h1>אוטם</h1>' +
+      '<svg class="scene-heart" viewBox="0 0 100 100">' +
+      '<path d="M0 0"/></svg></section>' + restP + "</body></html>",
+      { slideCount: 8 });
+    /* detector: every material/style, not only realistic */
+    for (const [instr, needle] of [
+      ["תחליף את הלב ללב מפלסטלינה", "plasticine"],
+      ["הפוך את הלב ללב בצבעי מים", "watercolor"],
+      ["שנה את סגנון הלב ללגו", "Lego"],
+      ["תחליף את הלב באיור חדש", "illustration"],
+      ["תחליף את הלב בלב אחר", "anatomical human heart"]
+    ]) {
+      const ill = PS.illustrationReplacementEdit(instr,
+        { tag: "SVG", className: "scene-heart" });
+      assert.ok(ill && ill.prompt.includes(needle),
+        instr + " -> illustration chain: " + (ill && ill.prompt));
+    }
+    assert.strictEqual(PS.illustrationReplacementEdit(
+      "שנה את צבע הלב לזהב", { tag: "SVG", className: "scene-heart" }),
+      null, "colour-only change stays a code edit");
+    assert.strictEqual(PS.illustrationReplacementEdit(
+      "שנה את הפונט של הכותרת", { tag: "H1" }), null,
+      "font change is not an illustration edit");
+    assert.strictEqual(PS.scratchEditRoute(
+      "שנה את הפונט של הכותרת לפונט עגול",
+      { kind: "element", descriptor: { tag: "H1" } }).kind,
+      "text-fast", "text element routes to a fast model");
+    assert.strictEqual(PS.scratchEditRoute(
+      "תחליף את הלב ללב מפלסטלינה",
+      { kind: "element",
+        descriptor: { tag: "SVG", className: "scene-heart" } }).kind,
+      "illustration", "image element routes to the illustration chain");
+
+    /* plasticine heart end to end: /illustrate only */
+    let plasticinePrompt = null;
+    const statusesP = [];
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/illustrate")) {
+        plasticinePrompt = JSON.parse(options.body).prompt;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, mime: "image/png", image: "QUJD".repeat(400) }) };
+      }
+      if (u.endsWith("/build-html") || u.includes("generativelanguage"))
+        throw new Error("plasticine edit must not call a text model");
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedP = await PS.aiEditScratchDeck({
+      deck: deckP,
+      instruction: "תחליף את הלב בשקף פתיחה ללב מפלסטלינה",
+      slideIndex: 0, planner: "codex", provider: "gemini",
+      apiKey: "key", visualMode: "free-ai",
+      onStatus: (t) => statusesP.push(t) });
+    assert.ok(plasticinePrompt &&
+      plasticinePrompt.includes("plasticine") &&
+      plasticinePrompt.includes("anatomical human heart"),
+      "Codex image gen got the plasticine heart brief: " +
+      plasticinePrompt);
+    assert.ok(editedP.html.includes('alt="לב אנטומי מפלסטלינה"'),
+      "heart replaced by a plasticine illustration");
+    assert.ok(statusesP.some((t) =>
+      t.includes("פלסטלינה") && t.includes("בלי מודל טקסט")),
+      "status proves illustration routing: " + statusesP.join(" | "));
+
+    /* font change on a heading: fast model, Codex untouched */
+    let geminiUrl = null, codexTouched = false;
+    const statusesT = [];
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health") || u.endsWith("/build-html") ||
+          u.endsWith("/illustrate")) {
+        codexTouched = true;
+        throw new Error("text edit must not need Codex");
+      }
+      if (u.includes("generativelanguage")) {
+        geminiUrl = u;
+        return { ok: true, status: 200, json: async () => ({
+          candidates: [{ content: { parts: [{ text:
+            '<h1 style="font-family:Assistant,sans-serif">אוטם</h1>' }] } }] }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedT = await PS.aiEditScratchDeck({
+      deck: deckP,
+      instruction: "שנה את הפונט של הכותרת לפונט עגול יותר",
+      slideIndex: 0, planner: "codex", provider: "gemini",
+      apiKey: "key", visualMode: "none",
+      onStatus: (t) => statusesT.push(t) });
+    assert.strictEqual(codexTouched, false,
+      "font change never probes or calls Codex");
+    assert.ok(geminiUrl && geminiUrl.includes("gemini-3.8-flash"),
+      "font change went to the fast model: " + geminiUrl);
+    assert.ok(editedT.html.includes("font-family:Assistant"),
+      "font change applied");
+    assert.ok(statusesT.some((t) =>
+      t.includes("לא צריך Codex") && t.includes("מודל מהיר")),
+      "status explains text routing: " + statusesT.join(" | "));
+    console.log("✓ ניתוב לפי סוג אלמנט: פלסטלינה לשרשרת האיורים של Codex, פונט למודל מהיר בלי Codex");
   }
 
   /* 14. Presenter anchoring: fixed 1280x720 iframe scaled inside a

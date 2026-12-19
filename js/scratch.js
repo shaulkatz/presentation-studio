@@ -3027,6 +3027,7 @@
     var settings = opts.freeIllustration ||
       (PS.loadFreeIllustrationSettings ? PS.loadFreeIllustrationSettings() : {});
     var used = { codex: 0, cloudflare: 0, wikimedia: 0, failed: 0 };
+    var codexSkipNoted = false;
     var chain = Promise.resolve();
     var todo = matches.slice(0, 16);
     todo.forEach(function (tag, i) {
@@ -3075,6 +3076,13 @@
             .catch(wikimedia);
         }
         if (visualMode === "free") return wikimedia();
+        if (!opts.companionAvailable && !codexSkipNoted &&
+            visualMode !== "ai" && visualMode !== "free") {
+          codexSkipNoted = true;
+          onStatus("Codex מקומי לא זמין ליצירת האיור (השרת המקומי " +
+            "לא ענה או לא נבדק), עוברים לגיבוי חינמי. להפעלת Codex " +
+            "הריצו companion/start-companion.bat והשאירו אותו פתוח.");
+        }
         var codexTry = (opts.companionAvailable && PS.generateCodexIllustration)
           ? PS.generateCodexIllustration(prompt, {
                 companionUrl: opts.companionUrl, signal: opts.signal,
@@ -3773,7 +3781,7 @@
       "כללים מחייבים:",
       "- החזר אך ורק את האלמנט החלופי אחד, באותו מקום ובאותו גודל ומיקום כלליים, כך שייכנס בדיוק במקום האלמנט הקיים בלי לשבור את הפריסה. אפשר להקדים <style> אחד ממוקד לאלמנט. בלי section.slide, בלי מסמך HTML, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על ה־class, ה־id, ה־style, ה־data-step והממדים הקיימים של האלמנט, אלא אם השינוי עצמו מחייב לשנות אותם. המערכת ממזגת אותם בחזרה אם שכחת, אבל אל תסמוך על זה.",
-      "- אם הבקשה היא החלפה לאיור ריאליסטי או צילומי (למשל לב אנטומי ריאליסטי), אסור להחזיר SVG ואסור לצייר את האובייקט בקוד, גם לא SVG קצר: החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור ותשבץ אותו. זה מהיר וריאליסטי יותר מציור ידני בקוד.",
+      "- אם הבקשה היא החלפה לאיור בכל חומר או סגנון (ריאליסטי, פלסטלינה, צבעי מים, לגו וכל סגנון אחר), אסור להחזיר SVG ואסור לצייר את האובייקט בקוד, גם לא SVG קצר: החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית כולל החומר והסגנון, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור בשרשרת האיורים ותשבץ אותו.",
     ].concat(SCOPED_EDIT_RULES).concat([
       "",
       "CSS קיים שרלוונטי לאלמנט הזה בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
@@ -3843,22 +3851,258 @@
     ].filter(function (l) { return l !== ""; }).join("\n");
   };
 
-  /* Edit-size routing: a small focused change (color, wording,
-     size, position) does not need the strong overloaded model.
-     It goes to local Codex when available, else to a fast API
-     model (Gemini Flash / GPT-4o mini), so a simple color change
-     never queues behind Hydrogen and dies on 429. Only a large
-     or structural request uses the strong selected model. */
+  /* ---- AI edit routing by element type (user rule) ----
+     An image element replaced by an image goes through Codex
+     image generation in the illustration chain, in ANY material
+     or style (plasticine, watercolor, Lego, realistic...), never
+     through a text model: a 7KB scoped text prompt still took
+     187s hand-drawing an SVG, and a plasticine heart that was
+     not "realistic" fell to Gemini text for 93s. A text element
+     replaced by text (wording, font) does not need Codex at
+     all: a fast model is enough. Everything else is Codex
+     local first whenever it is available, with the fallback
+     reason named in the status. */
+  var ILLUSTRATION_STYLES = [
+    [/פלסטלינה|plasticine|claymation|\bclay\b/i,
+      "hand-sculpted plasticine clay model, visible fingerprints, " +
+      "soft matte clay texture, stop-motion claymation look, " +
+      "miniature handmade sculpture", "מפלסטלינה", "פלסטלינה"],
+    [/חימר|קרמיקה|ceramic|pottery/i,
+      "handmade ceramic clay sculpture, glazed pottery texture",
+      "מחימר", "חימר"],
+    [/לגו|lego/i,
+      "built from Lego bricks, visible studs, plastic brick " +
+      "construction, toy photography look", "מלגו", "לגו"],
+    [/צבעי מים|אקוורל|watercolou?r/i,
+      "delicate watercolor painting, translucent washes, visible " +
+      "paper grain, soft bleeding edges", "בצבעי מים", "צבעי מים"],
+    [/ציור שמן|שמן על בד|oil painting/i,
+      "classical oil painting, visible brushstrokes, rich impasto",
+      "בציור שמן", "ציור שמן"],
+    [/פסטל|pastel/i, "soft pastel drawing, chalky matte pigment",
+      "בפסטל", "פסטל"],
+    [/גואש|gouache/i, "gouache painting, flat matte opaque colour",
+      "בגואש", "גואש"],
+    [/אקריליק|acrylic/i, "acrylic painting, bold flat colour areas",
+      "באקריליק", "אקריליק"],
+    [/עיפרון|רישום|pencil|sketch/i,
+      "detailed pencil sketch, graphite shading, hand-drawn lines",
+      "ברישום עיפרון", "רישום עיפרון"],
+    [/פחם|charcoal/i, "charcoal drawing, deep blacks, smudged shading",
+      "בפחם", "פחם"],
+    [/דיו|ink drawing/i, "ink drawing, fine cross-hatching",
+      "בדיו", "דיו"],
+    [/אוריגמי|origami/i,
+      "origami paper sculpture, crisp folded paper facets",
+      "מאוריגמי", "אוריגמי"],
+    [/נייר|קרטון|paper.?craft|papercraft|cardboard/i,
+      "layered paper-craft sculpture, cut paper edges, handmade depth",
+      "מנייר", "נייר"],
+    [/עץ|wooden|wood carving/i,
+      "carved wooden sculpture, visible wood grain, warm timber tones",
+      "מעץ", "עץ"],
+    [/שיש|marble/i, "polished marble sculpture, subtle stone veining",
+      "משיש", "שיש"],
+    [/אבן|stone sculpture/i, "carved stone sculpture, rough rock texture",
+      "מאבן", "אבן"],
+    [/זכוכית|glass sculpture/i,
+      "blown glass sculpture, translucent, light refracting through it",
+      "מזכוכית", "זכוכית"],
+    [/קריסטל|crystal/i, "crystal sculpture, faceted, sparkling refractions",
+      "מקריסטל", "קריסטל"],
+    [/זהב|golden|gold sculpture/i,
+      "solid gold sculpture, polished metallic shine", "מזהב", "זהב"],
+    [/כסף|silver sculpture/i,
+      "polished silver metal sculpture, reflective chrome-like surface",
+      "מכסף", "כסף"],
+    [/מתכת|metal sculpture|bronze|ברונזה/i,
+      "cast metal sculpture, brushed metal surface, sculptural weight",
+      "ממתכת", "מתכת"],
+    [/לבד|felt/i, "soft felt craft, fuzzy wool felt texture, stitched seams",
+      "מלבד", "לבד"],
+    [/צמר|wool|knitted|סרוג/i,
+      "knitted wool craft, soft yarn texture, handmade stitches",
+      "מצמר", "צמר"],
+    [/בד|fabric|textile/i, "sewn fabric craft, visible stitching and cloth texture",
+      "מבד", "בד"],
+    [/פלסטיק|plastic toy/i, "glossy plastic toy model, smooth molded surface",
+      "מפלסטיק", "פלסטיק"],
+    [/גומי|rubber/i, "matte rubber model, soft flexible material look",
+      "מגומי", "גומי"],
+    [/שוקולד|chocolate/i, "sculpted chocolate, glossy cocoa surface",
+      "משוקולד", "שוקולד"],
+    [/קרח|ice sculpture/i, "carved ice sculpture, translucent frozen surface",
+      "מקרח", "קרח"],
+    [/ניאון|neon/i, "glowing neon tube sculpture, bright neon light",
+      "מניאון", "ניאון"],
+    [/הולוגרמה|hologram/i, "translucent hologram, glowing cyan wireframe light",
+      "כהולוגרמה", "הולוגרמה"],
+    [/פיקסל|pixel art/i, "retro pixel art, crisp visible pixels",
+      "בפיקסל ארט", "פיקסל ארט"],
+    [/קומיקס|comic/i, "comic book illustration, bold ink outlines, halftone shading",
+      "בסגנון קומיקס", "קומיקס"],
+    [/אנימה|מנגה|anime|manga/i,
+      "anime illustration, clean cel shading, expressive linework",
+      "בסגנון אנימה", "אנימה"],
+    [/מצויר|קרטון מצויר|cartoon/i,
+      "cartoon illustration, bold shapes, clean outlines, flat colour",
+      "בסגנון מצויר", "מצויר"],
+    [/תלת.?ממד|3d render|3-d/i,
+      "polished 3D render, soft studio lighting, smooth shaded surfaces",
+      "בתלת־ממד", "תלת־ממד"],
+    [/וינטג|vintage|רטרו|retro/i,
+      "vintage retro illustration, aged print texture, muted palette",
+      "בסגנון וינטג׳", "וינטג׳"],
+    [/מינימליסטי|minimalist/i,
+      "minimalist illustration, few shapes, generous negative space",
+      "בסגנון מינימליסטי", "מינימליסטי"],
+    [/ריאליסטי|מציאותי|צילומי|תמונה אמיתית|realistic|photorealistic|photo(?:graph)?\b/i,
+      "realistic detailed rendering, anatomically and physically " +
+      "accurate where relevant", "ריאליסטי", "ריאליסטי"]
+  ];
+  var ILLUSTRATION_NOUN =
+    /איור|תמונה|ציור|דמות|illustration|image|picture|drawing|painting|render|artwork/i;
+  var REPLACE_VERB =
+    /החלף|תחליף|להחליף|החלפה|הפוך|תהפוך|להפוך|שנה|תשנה|לשנות|שים|תשים|צור|תיצור|צייר|תצייר|עשה|תעשה|במקום|replace|swap|turn into|convert|redraw|recreate|change|make/i;
+  var TEXT_TAG = /^(H[1-6]|P|SPAN|LI|A|BUTTON|TD|TH|FIGCAPTION|LABEL|STRONG|EM|SMALL|BLOCKQUOTE)$/;
+  var TEXT_REQUEST =
+    /פונט|גופן|font|טקסט|כותרת|ניסוח|מילה|מילים|אותיות|תווית|הדגש|נטוי|קו תחתון|יישור|מרווח שורות|line-height|bold|italic|wording|headline/i;
+
+  /* Any element replacement by an illustration, in any material
+     or style, is an illustration-chain edit. Returns the image
+     brief, or null when this is not that kind of edit (text,
+     colour, size, animation, labelled diagram...). */
+  PS.illustrationReplacementEdit = function (instruction, descriptor) {
+    var t = String(instruction || "").trim();
+    if (!t) return null;
+    var d = descriptor || {};
+    var style = null;
+    for (var i = 0; i < ILLUSTRATION_STYLES.length; i++) {
+      if (ILLUSTRATION_STYLES[i][0].test(t)) {
+        style = ILLUSTRATION_STYLES[i]; break;
+      }
+    }
+    var hasNoun = ILLUSTRATION_NOUN.test(t);
+    var replace = REPLACE_VERB.test(t);
+    var styleChange = /(סגנון|חומר|מראה|סטייל|style|material|look)/i.test(t) &&
+      /(שנה|תשנה|החלף|תחליף|הפוך|תהפוך|change|make|turn)/i.test(t);
+    var madeOf = /(^|\s)(מ|עשוי מ|עשויה מ|בסגנון|made of|in the style)/i.test(t);
+    /* Text/font/colour-only edits stay text edits, even when a
+       material word rides along ("שנה את צבע הלב לזהב"). */
+    var textOnly = TEXT_REQUEST.test(t) && !hasNoun && !madeOf;
+    var colorOnly = /(צבע|color|colour)/i.test(t) && !hasNoun && !madeOf;
+    var diagramOnly = /(תרשים|דיאגרמה|גרף|diagram|chart)/i.test(t) &&
+      !hasNoun && !style;
+    if (textOnly || colorOnly || diagramOnly) return null;
+    var trigger = (style && (replace || styleChange || madeOf)) ||
+      (hasNoun && replace);
+    if (!trigger) {
+      /* Generic replacement of a visual element by another
+         visual ("תחליף את הלב בלב אחר", "replace the car with
+         a bus"): still an image, still the illustration chain.
+         Text elements are excluded: text is replaced by text. */
+      var visualTag = /^(IMG|SVG|FIGURE|CANVAS|VIDEO|DIV)$/
+        .test(String(d.tag || "").toUpperCase());
+      var genericReplace = /(החלף|תחליף|להחליף|במקום|replace|swap)/i.test(t) &&
+        /(^|\s)(ב(?!שקף|שקופית|פתיחה|סיום|התחלה|צבע|גודל)\S+|ל\S+|with|by)/i.test(t) &&
+        !TEXT_REQUEST.test(t) &&
+        !/(צבע|גודל|מיקום|אנימצי|color|size|position)/i.test(t);
+      if (!(visualTag && genericReplace)) return null;
+    }
+    if (TEXT_TAG.test(String(d.tag || "").toUpperCase()) &&
+        !hasNoun && !style)
+      return null;
+    var known = [
+      [/לב|heart/i, "anatomical human heart, front view, coronary arteries clearly visible", "לב אנטומי"],
+      [/מוח|brain/i, "anatomical human brain, side view", "מוח אנטומי"],
+      [/ריאה|ריאות|lung/i, "anatomical human lungs, front view", "ריאות אנטומיות"],
+      [/כבד|liver/i, "anatomical human liver", "כבד אנטומי"],
+      [/כליה|כליות|kidney/i, "anatomical human kidney", "כליה אנטומית"],
+      [/עין|eye/i, "anatomical human eye, detailed iris", "עין אנטומית"],
+      [/מנוע|engine/i, "car engine, detailed mechanical parts", "מנוע"],
+      [/רכב|מכונית|car/i, "car, three-quarter front view", "רכב"],
+      [/מזגן|air.?condition/i, "wall air conditioner unit", "מזגן"],
+      [/ירח|moon/i, "the moon", "ירח"],
+      [/שמש|sun/i, "the sun", "שמש"]
+    ];
+    var hay = t + " " + (d.alt || "") + " " + (d.label || "") + " " +
+      (d.id || "") + " " + (d.className || "");
+    var subject = "", altBase = "";
+    for (var k = 0; k < known.length; k++) {
+      if (known[k][0].test(hay)) {
+        subject = known[k][1]; altBase = known[k][2]; break;
+      }
+    }
+    if (!subject) {
+      var english = [d.alt, d.label, d.id, d.className].join(" ")
+        .replace(/scene[-_]/gi, " ").replace(/[-_]/g, " ")
+        .replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim();
+      subject = english ||
+        ("the subject described in this Hebrew request: \"" + t + "\"");
+      altBase = (d.alt || d.label || t).slice(0, 60);
+    }
+    var styleEn = style ? style[1]
+      : "clean detailed illustration, same subject and composition " +
+        "as the element it replaces";
+    var alt = altBase + (style ? " " + style[2] : " חדש");
+    if (alt.length > 80) alt = alt.slice(0, 80);
+    return {
+      prompt: "Single illustration of " + subject +
+        ". Material and style: " + styleEn +
+        ". Centered, isolated subject, no text, no labels, no watermark",
+      alt: alt,
+      styleLabel: style ? style[3] : "איור חדש"
+    };
+  };
+  /* Back-compat name: realistic is just one style among many. */
+  PS.realisticIllustrationEdit = PS.illustrationReplacementEdit;
+
+  /* Routing by element type, decided before any provider check:
+     illustration (image element -> Codex image gen), text-fast
+     (text element -> fast model, no Codex needed), or
+     codex-first (everything else). */
+  PS.scratchEditRoute = function (instruction, scope) {
+    scope = scope || {};
+    var t = String(instruction || "").trim();
+    if (scope.kind === "element") {
+      var ill = PS.illustrationReplacementEdit(t, scope.descriptor);
+      if (ill)
+        return { kind: "illustration", illustration: ill,
+          reason: "אלמנט תמונה מוחלף בתמונה (" + ill.styleLabel +
+            ") דרך Codex בשרשרת האיורים" };
+    }
+    var d = scope.descriptor || {};
+    var textTag = TEXT_TAG.test(String(d.tag || "").toUpperCase());
+    var textClass = /(label|title|caption|heading|text)/i
+      .test(d.className || "");
+    if ((scope.kind === "element" && (textTag || textClass ||
+          TEXT_REQUEST.test(t))) ||
+        (scope.kind === "slide" && TEXT_REQUEST.test(t) &&
+          !/(אנימצי|מבנה|קומפוזיצי|animation|layout)/i.test(t)))
+      return { kind: "text-fast",
+        reason: "אלמנט טקסט מוחלף בטקסט: שינוי טקסט או פונט " +
+          "לא צריך Codex, מודל מהיר מספיק" };
+    return { kind: "codex-first",
+      reason: "Codex מקומי ראשון כשהוא זמין" };
+  };
+
+  /* Edit-size routing: a small focused change does not need the
+     strong overloaded model. Illustration replacement and text
+     edits are small by definition; only a large or structural
+     request uses the strong selected model when it falls back
+     to the API chain. */
   PS.classifyScratchEdit = function (instruction) {
     var t = String(instruction || "").trim();
+    if (PS.illustrationReplacementEdit(t, null))
+      return { size: "small", reason: "החלפת אלמנט באיור בשרשרת האיורים" };
+    if (TEXT_REQUEST.test(t) &&
+        !/(כל המצגת|בכל השקופיות|every slide|whole deck)/i.test(t))
+      return { size: "small", reason: "שינוי טקסט או פונט ממוקד" };
     /* Hard-structural requests are large no matter what. But a
        scope phrase alone ("בכל המצגת") must not promote a simple
        attribute change to the strong model: "שהמכונית לאורך כל
        המצגת תהיה אדומה" is a color change, and classifying it
        large sent it to overloaded Hydrogen and a 429. */
-    if (/ריאליסטי|מציאותי|צילומי|תמונה אמיתית|realistic|photorealistic/i.test(t) &&
-        /החלף|תחליף|שנה|הפוך|replace|swap|change|make/i.test(t))
-      return { size: "small", reason: "החלפה ריאליסטית במשבצת איור" };
     var hard = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|add a slide|new diagram/i.test(t);
     if (hard)
       return { size: "large", reason: "בקשה מבנית או מורכבת" };
@@ -3873,50 +4117,6 @@
     return { size: "small", reason: "שינוי קטן וממוקד" };
   };
   var FAST_EDIT_MODELS = { gemini: "gemini-3.8-flash", openai: "gpt-4o-mini" };
-
-  /* Realistic replacement of one element must never go through a
-     text model at all. Even a 7KB scoped prompt took 187s because
-     Codex ignored the placeholder instruction and hand-drew a
-     detailed anatomical SVG. The studio therefore builds the
-     <img data-illustration> slot itself and fills it through the
-     free illustration chain (local Codex image generation, then
-     Cloudflare, then Wikimedia): no text model, no SVG drawing,
-     tens of seconds instead of minutes. */
-  PS.realisticIllustrationEdit = function (instruction, descriptor) {
-    var t = String(instruction || "").trim();
-    if (!/ריאליסטי|מציאותי|צילומי|תמונה אמיתית|realistic|photorealistic|photo(?:graph)?\b/i.test(t))
-      return null;
-    if (!/החלף|תחליף|שנה|הפוך|שים|replace|swap|change|make|turn/i.test(t))
-      return null;
-    var d = descriptor || {};
-    var known = [
-      [/לב|heart/i, "anatomical human heart, front view, coronary arteries clearly visible, medical textbook quality", "לב אנטומי ריאליסטי"],
-      [/מוח|brain/i, "anatomical human brain, side view, medical textbook quality", "מוח אנטומי ריאליסטי"],
-      [/ריאה|ריאות|lung/i, "anatomical human lungs, front view, medical textbook quality", "ריאות אנטומיות ריאליסטיות"],
-      [/כבד|liver/i, "anatomical human liver, medical textbook quality", "כבד אנטומי ריאליסטי"],
-      [/כליה|כליות|kidney/i, "anatomical human kidney, medical textbook quality", "כליה אנטומית ריאליסטית"],
-      [/עין|eye/i, "anatomical human eye, detailed iris and retina context, medical textbook quality", "עין אנטומית ריאליסטית"],
-      [/מנוע|engine/i, "realistic car engine, detailed mechanical parts", "מנוע ריאליסטי"],
-      [/רכב|מכונית|car/i, "realistic car, three-quarter front view", "רכב ריאליסטי"],
-      [/מזגן|air.?condition/i, "realistic wall air conditioner unit", "מזגן ריאליסטי"]
-    ];
-    var hay = t + " " + (d.alt || "") + " " + (d.label || "") + " " +
-      (d.id || "") + " " + (d.className || "");
-    for (var i = 0; i < known.length; i++) {
-      if (known[i][0].test(hay))
-        return { prompt: "Realistic detailed " + known[i][1] +
-            ", centered, isolated subject, no text, no labels, no watermark",
-          alt: known[i][2] };
-    }
-    var english = [d.alt, d.label, d.id, d.className].join(" ")
-      .replace(/scene[-_]/gi, " ").replace(/[-_]/g, " ")
-      .replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim();
-    var subject = english || t;
-    return { prompt: "Realistic detailed illustration of " + subject +
-        ", anatomically and physically accurate where relevant, centered, " +
-        "isolated subject, no text, no labels, no watermark",
-      alt: (d.alt || d.label || t).slice(0, 80) };
-  };
 
   PS.aiEditScratchDeck = function (opts) {
     opts = opts || {};
@@ -3943,8 +4143,9 @@
     /* Scope first: element > slide > deck. A focused edit never
        sends or returns the whole deck, however it is routed. */
     var scope = PS.resolveScratchEditScope(deck, instruction, opts);
-    var realisticEdit = scope.kind === "element"
-      ? PS.realisticIllustrationEdit(instruction, scope.descriptor) : null;
+    var route = PS.scratchEditRoute(instruction, scope);
+    var illustrationEdit = route.kind === "illustration"
+      ? route.illustration : null;
     /* Say the scope and the size BEFORE any provider check, so
        the first thing on screen proves whether this edit is
        element / slide / whole deck. A user who watched a
@@ -3953,7 +4154,11 @@
     onStatus(scope.kind === "element"
       ? "עריכה ממוקדת באלמנט אחד בלבד (" +
         descriptorLabel(scope.descriptor) + ", שקופית " +
-        (scope.slideIndex + 1) + "): רק הוא יישלח למודל, לא כל " +
+        (scope.slideIndex + 1) + "): " +
+        (illustrationEdit
+          ? "רק הוא יוחלף באיור חדש (" + illustrationEdit.styleLabel +
+            ") משרשרת האיורים, בלי מודל טקסט, לא כל "
+          : "רק הוא יישלח למודל, לא כל ") +
         "המצגת (" + Math.max(1, Math.round(deck.html.length / 1024)) +
         "KB). בודק מי יבצע…"
       : scope.kind === "slide"
@@ -3966,7 +4171,8 @@
           "KB), כי הבקשה נוגעת לכל המצגת או למספר השקופיות. " +
           "בודק מי יבצע…");
     var apiProvider = opts.provider || "gemini";
-    var apiModel = editSize.size === "small"
+    var apiModel = (editSize.size === "small" ||
+        route.kind === "text-fast")
       ? (FAST_EDIT_MODELS[apiProvider] || opts.model) : opts.model;
     function apiLabel() {
       var name = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[apiProvider]
@@ -4037,6 +4243,22 @@
         providerCall = apiCall;
         return Promise.resolve(false);
       }
+      /* Text element, text change: a fast model is enough and
+         Codex is not needed at all, so it goes straight there
+         without even probing the companion. Only when the fast
+         chain already failed (_editTriedApi) or there is no API
+         key does this fall through to Codex local. */
+      if (route.kind === "text-fast" && !opts._editTriedApi &&
+          String(opts.apiKey || "").trim()) {
+        plannerLabel = apiLabel();
+        providerCall = apiCall;
+        onStatus(route.reason + ". העריכה עוברת ל־" + plannerLabel +
+          " (מודל מהיר), בלי Codex.");
+        return Promise.resolve(false);
+      }
+      if (route.kind === "text-fast" && !opts._editTriedApi)
+        onStatus(route.reason + ", אבל אין מפתח API למודל מהיר, " +
+          "אז בודקים את Codex המקומי במקום.");
       if (!PS.checkCompanion || !PS.buildHtmlWithCodex)
         return Promise.resolve(useApi("גשר ה־Codex לא נטען בעמוד"));
       onStatus("בודק את שרת ה־Codex המקומי לפני עריכת ה־AI…");
@@ -4051,24 +4273,14 @@
             : (health && PS.companionScratchReady &&
                PS.companionScratchReady(health) ? null : "השרת המקומי לא מוכן");
           if (!blocker) {
-            /* A scoped edit against a companion without fragment
-               mode is the slow path in disguise: the old server
-               ignores mode/effort, wraps the prompt as a whole
-               document build, and Codex re-emits for minutes.
-               That happens when an old companion window still
-               holds the port and the new one failed to start.
-               With an API key, the fast model does the scoped
-               edit instead; without one, Codex still runs but
-               the status names the real cause and the fix. */
-            if (scope.kind !== "deck" && !companionFragmentEdit &&
-                String(opts.apiKey || "").trim()) {
-              return useApi("השרת המקומי שעונה הוא מופע ישן בלי מצב " +
-                "פרגמנט (גרסה " + (health.version || "ישנה") + "), " +
-                "כנראה חלון שרת ישן עדיין פתוח ותופס את הפורט. " +
-                "סגרו את כל חלונות השרת והריצו start-companion.bat " +
-                "מהתיקייה החדשה. בינתיים העריכה הממוקדת עוברת " +
-                "למודל מהיר כדי לא לחכות דקות");
-            }
+            /* Codex local first whenever it is available, even
+               when the answering companion is an old instance
+               without fragment mode: silently diverting to
+               Gemini while the local server sits open is exactly
+               what the user reported. The status warns that the
+               old instance may be slow and names the fix; Gemini
+               is reached only if the Codex attempt itself fails,
+               with that failure as the stated reason. */
             plannerLabel = "Codex מקומי";
             providerCall = codexCall;
             onStatus("Codex מקומי זמין ועובד על העריכה" +
@@ -4079,12 +4291,17 @@
                   ? ", מצב פרגמנט פעיל: רק ה" +
                     (scope.kind === "element" ? "אלמנט" : "שקופית") +
                     " נשלח וחוזר"
-                  : ", בלי מצב פרגמנט: סגרו חלונות שרת ישנים " +
-                    "והריצו את השרת החדש, אחרת העריכה אטית"
+                  : ", בלי מצב פרגמנט: מופע שרת ישן עונה, " +
+                    "העריכה ב־Codex עלולה להיות אטית. סגרו את כל " +
+                    "חלונות השרת הישנים והריצו start-companion.bat " +
+                    "מהתיקייה החדשה"
                 : "") + ")…");
             return true;
           }
           return useApi(blocker);
+        }).catch(function (err) {
+          return useApi("בדיקת שרת ה־Codex המקומי נכשלה (" +
+            (err && err.message ? err.message : "שגיאה לא ידועה") + ")");
         });
     }
     function generate(prompt, label) {
@@ -4137,12 +4354,14 @@
         fragment = nodeOuter(src, slide);
         scopeLabel = "שקופית " + (scope.slideIndex + 1) + " בלבד";
       }
-      if (realisticEdit) {
+      if (illustrationEdit) {
         if (cancelled()) return Promise.reject(cancelError());
-        onStatus("החלפה ריאליסטית ב" + scopeLabel +
+        onStatus("החלפת אלמנט באיור (" +
+          illustrationEdit.styleLabel + ") ב" + scopeLabel +
           ": בלי מודל טקסט ובלי ציור SVG בקוד. Codex מקומי יוצר " +
           "את התמונה ב־image gen בנתיב המהיר (תור נפרד, מאמץ " +
-          "מינימלי, תמונה אחת 1024x576)…");
+          "מינימלי, תמונה אחת 1024x576), ורק אם הוא נכשל עוברים " +
+          "לגיבוי חינמי עם הסיבה בסטטוס…");
         /* Inherit the replaced element's background nature: had
            a background -> matching background; had none -> no
            background at all, isolated subject over the slide. */
@@ -4156,12 +4375,13 @@
           : "לאלמנט המקורי לא היה רקע, האיור החדש יהיה בלי רקע, " +
             "מבודד מעל השקף בלי מלבן זר.");
         var slot = '<img data-illustration="' +
-          realisticEdit.prompt.replace(/"/g, "&quot;") +
-          '" alt="' + realisticEdit.alt.replace(/"/g, "&quot;") +
+          illustrationEdit.prompt.replace(/"/g, "&quot;") +
+          '" alt="' + illustrationEdit.alt.replace(/"/g, "&quot;") +
           '" style="object-fit:contain' +
           (elementBg.mode === "match" && bgColor
             ? ";background:" + bgColor : "") + '">';
         var fillOptsFast = Object.assign({}, opts, {
+          visualMode: "free-ai",
           companionAvailable: true,
           backgroundColor: bgColor, backgroundMode: elementBg.mode });
         return fillIllustrations(slot, fillOptsFast, onStatus)
@@ -4171,7 +4391,7 @@
               src, scope.address, filled.html);
             if (!mergedFast ||
                 PS.countScratchSlides(mergedFast) !== originalCount)
-              throw new Error("החלפת האלמנט באיור ריאליסטי נכשלה, " +
+              throw new Error("החלפת האלמנט באיור נכשלה, " +
                 "המצגת לא שונתה.");
             return { html: mergedFast, summary: filled.summary,
               scoped: true };
@@ -4284,7 +4504,7 @@
           summary: filled.summary, scoped: false };
       });
     }
-    var ready = realisticEdit
+    var ready = illustrationEdit
       ? (plannerLabel = "שרשרת האיורים החינמית",
          companionAvailable = true, Promise.resolve())
       : chooseProvider();
