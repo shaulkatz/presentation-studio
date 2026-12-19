@@ -9,7 +9,7 @@
 (function () {
   PS.BUILD_MODES = [
     { value: "scratch", label: "מאפס (ברירת מחדל)",
-      description: "המודל בונה את המצגת כולה מאפס כ־HTML אחד: עיצוב, פריסה, אנימציות וחשיפה הדרגתית, בלי תבניות של המערכת. כל מצגת נראית אחרת לגמרי. העריכה הויזואלית מוגבלת: אפשר לערוך את קוד ה־HTML, לא לגרור אובייקטים." },
+      description: "המודל בונה את המצגת כולה מאפס כ־HTML אחד: עיצוב, פריסה, אנימציות וחשיפה הדרגתית, בלי תבניות של המערכת. כל מצגת נראית אחרת לגמרי. אפשר לערוך טקסט בלחיצה ישירות על השקף, וגם את קוד ה־HTML. גרירת אובייקטים אינה זמינה במצב הזה." },
     { value: "template", label: "תבניות המערכת (גיבוי)",
       description: "המצב הישן: המודל מתכנן תוכן וסגנון, והמערכת מרנדרת בתבניות הפריסה שלה. כל האובייקטים ניתנים לעריכה ויזואלית מלאה, אבל המצגות דומות זו לזו במבנה." }
   ];
@@ -110,6 +110,10 @@
       if (out !== before) removed.push(label);
     }
     strip(/<script[^>]*\ssrc\s*=[^>]*>[\s\S]*?<\/script\s*>/gi, "סקריפט חיצוני");
+    /* editor-only artifacts must never be saved into the deck */
+    strip(/<script[^>]*data-ps-edit-bridge[^>]*>[\s\S]*?<\/script\s*>/gi, "גשר עריכה");
+    strip(/<style[^>]*data-ps-edit-style[^>]*>[\s\S]*?<\/style\s*>/gi, "סגנון עריכה");
+    out = out.replace(/\scontenteditable\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "");
     strip(/<(iframe|object|embed|form|base|frame|frameset)[\s\S]*?(?:<\/\1\s*>|\/>|>)/gi,
       "אלמנט חיצוני");
     strip(/<meta[^>]*http-equiv\s*=\s*["']?refresh[^>]*>/gi, "הפניה אוטומטית");
@@ -315,15 +319,219 @@
     return out;
   };
 
+
+  /* ---------- direct text editing in the editor ----------
+     The deck iframe stays sandboxed (allow-scripts only), so the
+     parent cannot touch its DOM and deck code cannot reach the
+     studio (API keys live in localStorage). Instead a trusted
+     bridge we inject makes text elements contentEditable on click
+     and posts the edited text plus the element's address (slide
+     index + child-index path + old text) to the parent, which
+     applies it to the saved HTML. No sandbox relaxation. */
+  var EDIT_STYLE = "<style data-ps-edit-style>" +
+    ".ps-edit-hover{outline:2px dashed rgba(212,169,78,.9)!important;" +
+    "outline-offset:3px;cursor:text!important}" +
+    ".ps-editing{outline:2px solid #d4a94e!important;outline-offset:3px;" +
+    "cursor:text!important}</style>";
+  var EDIT_BRIDGE = "<script data-ps-edit-bridge>(function(){" +
+    "var INLINE={B:1,STRONG:1,EM:1,I:1,SPAN:1,BR:1,SUP:1,SUB:1,SMALL:1,MARK:1,U:1,S:1,TSPAN:1};" +
+    "var editing=null,hover=null;" +
+    "function norm(t){return String(t||'').replace(/\\s+/g,' ').trim();}" +
+    "function isCandidate(el){if(!el||el.nodeType!==1)return false;" +
+    "var tag=el.tagName.toUpperCase();" +
+    "if(/^(SCRIPT|STYLE|IMG|SVG|CANVAS|VIDEO|AUDIO|INPUT|TEXTAREA|SELECT|ASIDE|SECTION|BODY|HTML)$/.test(tag))return false;" +
+    "if(el.closest&&el.closest('aside.notes'))return false;" +
+    "if(!norm(el.textContent))return false;" +
+    "for(var i=0;i<el.children.length;i++)" +
+    "if(!INLINE[el.children[i].tagName.toUpperCase()])return false;" +
+    "return true;}" +
+    "function findCandidate(t){var el=t;" +
+    "while(el&&el!==document.body){if(isCandidate(el))return el;el=el.parentElement;}" +
+    "return null;}" +
+    "function slides(){return [].slice.call(" +
+    "document.querySelectorAll('section.slide,[data-slide]'));}" +
+    "function address(el){var sec=el.closest('section.slide,[data-slide]');" +
+    "if(!sec)return null;var path=[],n=el;" +
+    "while(n!==sec){var p=n.parentElement;if(!p)return null;" +
+    "path.unshift([].indexOf.call(p.children,n));n=p;}" +
+    "var same=[].slice.call(sec.querySelectorAll(el.tagName)).filter(function(c){" +
+    "return isCandidate(c)&&norm(c.textContent)===norm(el.textContent);});" +
+    "return {slideIndex:slides().indexOf(sec),path:path," +
+    "tag:el.tagName.toUpperCase(),occurrence:same.indexOf(el)};}" +
+    "function clearHover(){if(hover){hover.classList.remove('ps-edit-hover');hover=null;}}" +
+    "function finish(save){if(!editing)return;var ed=editing;editing=null;" +
+    "ed.el.removeAttribute('contenteditable');ed.el.classList.remove('ps-editing');" +
+    "var text=(ed.el.innerText||ed.el.textContent||'').replace(/\\n{3,}/g,'\\n\\n').trim();" +
+    "if(!save){ed.el.textContent=ed.oldText;return;}" +
+    "if(norm(text)===norm(ed.oldText)){ed.el.textContent=ed.oldText;return;}" +
+    "try{parent.postMessage({type:'ps-text-edit',slideIndex:ed.addr.slideIndex," +
+    "path:ed.addr.path,tag:ed.addr.tag,occurrence:ed.addr.occurrence," +
+    "oldText:ed.oldText,newText:text},'*');}catch(e){}}" +
+    "function startEdit(el){if(editing&&editing.el===el)return;" +
+    "finish(true);var addr=address(el);if(!addr)return;clearHover();" +
+    "editing={el:el,oldText:norm(el.textContent),addr:addr};" +
+    "try{el.contentEditable='plaintext-only';}catch(e){el.contentEditable='true';}" +
+    "if(el.contentEditable!=='plaintext-only'&&el.contentEditable!=='true')" +
+    "el.contentEditable='true';" +
+    "el.classList.add('ps-editing');el.focus();}" +
+    "document.addEventListener('mouseover',function(e){" +
+    "if(editing)return;var c=findCandidate(e.target);" +
+    "if(c!==hover){clearHover();hover=c;" +
+    "if(hover)hover.classList.add('ps-edit-hover');}},true);" +
+    "document.addEventListener('pointerdown',function(e){" +
+    "if(editing&&editing.el.contains(e.target))return;" +
+    "if(findCandidate(e.target))e.stopPropagation();},true);" +
+    "document.addEventListener('click',function(e){" +
+    "if(editing&&editing.el.contains(e.target)){e.stopPropagation();return;}" +
+    "e.preventDefault();e.stopPropagation();" +
+    "var c=findCandidate(e.target);if(c)startEdit(c);else finish(true);},true);" +
+    "document.addEventListener('keydown',function(e){" +
+    "if(!editing)return;e.stopPropagation();" +
+    "if(e.key==='Escape'){e.preventDefault();finish(false);}" +
+    "else if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish(true);}},true);" +
+    "document.addEventListener('paste',function(e){" +
+    "if(!editing)return;e.preventDefault();" +
+    "var t=(e.clipboardData||window.clipboardData).getData('text');" +
+    "document.execCommand('insertText',false,t);},true);" +
+    "document.addEventListener('focusout',function(e){" +
+    "if(editing&&e.target===editing.el)setTimeout(function(){finish(true);},0);},true);" +
+    "})();<\/script>";
+  PS.scratchEditBridgeHtml = function () { return EDIT_STYLE + EDIT_BRIDGE; };
+
+  function decodeEntities(t) {
+    return String(t || "")
+      .replace(/&nbsp;/gi, " ").replace(/&lt;/gi, "<").replace(/&gt;/gi, ">")
+      .replace(/&quot;/gi, '"').replace(/&#39;|&apos;/gi, "'")
+      .replace(/&#(\d+);/g, function (m, n) { return String.fromCharCode(+n); })
+      .replace(/&amp;/gi, "&");
+  }
+  function escapeHtml(t) {
+    return String(t || "").replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  }
+  function normText(t) {
+    return decodeEntities(String(t || "").replace(/<[^>]*>/g, " "))
+      .replace(/\s+/g, " ").trim();
+  }
+
+  /* Minimal tag tree with inner-content offsets, enough to locate
+     one element by child-index path and replace only its text,
+     leaving every other byte of the model's design untouched. */
+  function parseTagTree(html) {
+    var VOID = { area:1, base:1, br:1, col:1, embed:1, hr:1, img:1,
+      input:1, link:1, meta:1, param:1, source:1, track:1, wbr:1,
+      path:1, circle:1, rect:1, line:1, polyline:1, polygon:1,
+      ellipse:1, use:1, stop:1 };
+    var root = { tag: "#root", attrs: "", children: [],
+      innerStart: 0, innerEnd: html.length };
+    var stack = [root];
+    var re = /<!--[\s\S]*?-->|<![^>]*>|<\/?[a-zA-Z][\w:-]*(?:\s+(?:[^>"']|"[^"]*"|'[^']*')*?)?\/?>/g;
+    var m;
+    while ((m = re.exec(html)) !== null) {
+      var tagText = m[0];
+      if (tagText.charAt(1) === "!") continue;
+      var nameMatch = tagText.match(/^<\/?([a-zA-Z][\w:-]*)/);
+      if (!nameMatch) continue;
+      var name = nameMatch[1].toLowerCase();
+      var isClose = tagText.charAt(1) === "/";
+      if (isClose) {
+        for (var i = stack.length - 1; i > 0; i--) {
+          if (stack[i].tag === name) {
+            stack[i].innerEnd = m.index;
+            stack.length = i;
+            break;
+          }
+        }
+        continue;
+      }
+      var node = { tag: name, attrs: tagText, children: [],
+        innerStart: m.index + tagText.length, innerEnd: m.index + tagText.length };
+      stack[stack.length - 1].children.push(node);
+      var selfClose = /\/>$/.test(tagText) || VOID[name];
+      if (selfClose) continue;
+      if (name === "script" || name === "style" ||
+          name === "textarea" || name === "title") {
+        var closeAt = html.toLowerCase().indexOf("</" + name, re.lastIndex);
+        if (closeAt < 0) { node.innerEnd = html.length; break; }
+        node.innerEnd = closeAt;
+        var gt = html.indexOf(">", closeAt);
+        re.lastIndex = gt >= 0 ? gt + 1 : html.length;
+        continue;
+      }
+      stack.push(node);
+    }
+    return root;
+  }
+  function collectSlides(node, out) {
+    node.children.forEach(function (child) {
+      if (child.tag === "section") {
+        var cls = child.attrs.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+        if (/\bdata-slide\b/i.test(child.attrs) ||
+            (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
+          out.push(child);
+      }
+      collectSlides(child, out);
+    });
+    return out;
+  }
+  function collectByTag(node, tag, out) {
+    node.children.forEach(function (child) {
+      if (child.tag === tag) out.push(child);
+      collectByTag(child, tag, out);
+    });
+    return out;
+  }
+
+  /* Apply one direct text edit to the saved deck HTML. The address
+     is verified against the old text; if the deck's own JS moved
+     nodes around, fall back to the nth identical candidate. */
+  PS.applyScratchTextEdit = function (html, edit) {
+    if (!html || !edit || typeof edit.newText !== "string") return null;
+    var src = String(html);
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    var slide = slides[edit.slideIndex];
+    if (!slide) return null;
+    var target = slide;
+    var path = Array.isArray(edit.path) ? edit.path : [];
+    for (var i = 0; i < path.length; i++) {
+      target = target && target.children[path[i]];
+      if (!target) break;
+    }
+    function nodeText(node) {
+      return normText(src.slice(node.innerStart, node.innerEnd));
+    }
+    var oldNorm = normText(edit.oldText || "");
+    if (!target || target === slide || nodeText(target) !== oldNorm) {
+      var tag = String(edit.tag || "").toLowerCase();
+      var candidates = collectByTag(slide, tag, []).filter(function (n) {
+        return nodeText(n) === oldNorm;
+      });
+      target = candidates[edit.occurrence || 0] || candidates[0] || null;
+      if (!target) return null;
+    }
+    var replacement = escapeHtml(edit.newText.trim()).replace(/\n/g, "<br>");
+    return src.slice(0, target.innerStart) + replacement +
+      src.slice(target.innerEnd);
+  };
+
   /* HTML for display in the editor/presenter iframe, starting at a
      given slide without rebuilding the deck. */
-  PS.scratchDisplayHtml = function (deck, startIndex) {
+  PS.scratchDisplayHtml = function (deck, startIndex, opts) {
     var html = PS.finalizeScratchHtml(deck.html);
     var start = "<script>window.__PS_START__=" +
       Math.max(0, parseInt(startIndex, 10) || 0) + ";<\/script>";
     if (/<body[^>]*>/i.test(html))
-      return html.replace(/<body[^>]*>/i, function (m) { return m + start; });
-    return start + html;
+      html = html.replace(/<body[^>]*>/i, function (m) { return m + start; });
+    else html = start + html;
+    /* Editor only: direct text editing bridge. Never in presenter,
+       thumbnails or export. */
+    if (opts && opts.editable && html.indexOf("data-ps-edit-bridge") < 0) {
+      html = /<\/body\s*>/i.test(html)
+        ? html.replace(/<\/body\s*>/i, EDIT_STYLE + EDIT_BRIDGE + "</body>")
+        : html + EDIT_STYLE + EDIT_BRIDGE;
+    }
+    return html;
   };
 
   function trimExtraSlides(html, expected) {

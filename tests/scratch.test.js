@@ -354,5 +354,59 @@ function geminiText(text) {
     console.log("✓ ספירה אמינה: אזכורים בקוד לא נספרים כשקופיות");
   }
 
+  /* 10. Editor: real slide display, real thumbnails, direct text
+        editing through an injected bridge, sandbox untouched. */
+  {
+    const deck = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(8)), { slideCount: 8 });
+    const editHtml = PS.scratchDisplayHtml(deck, 2, { editable: true });
+    assert.ok(editHtml.includes("data-ps-edit-bridge"), "edit bridge injected");
+    assert.ok(editHtml.includes("ps-text-edit"), "edit posts to parent");
+    assert.ok(editHtml.includes("contentEditable"), "click edits in place");
+    assert.ok(editHtml.includes("__PS_START__=2"), "starts at current slide");
+    const plain = PS.scratchDisplayHtml(deck, 2);
+    assert.ok(!plain.includes("data-ps-edit-bridge"),
+      "presenter/thumbnail html has no edit bridge");
+
+    /* apply by child-index path: h1 is child 0 of slide 3 */
+    const edited = PS.applyScratchTextEdit(deck.html, {
+      slideIndex: 2, path: [0], tag: "H1", occurrence: 0,
+      oldText: "שקופית 3 על מזגן", newText: "כותרת חדשה לגמרי" });
+    assert.ok(edited && edited.includes("כותרת חדשה לגמרי"), "text replaced");
+    assert.ok(!edited.includes("שקופית 3 על מזגן"), "old text gone");
+    assert.ok(edited.includes("שקופית 4 על מזגן"), "other slides untouched");
+    assert.strictEqual(PS.countScratchSlides(edited), 8, "count preserved");
+    assert.ok(edited.includes("background:#f4ead8"), "design preserved");
+
+    /* path drift (deck JS moved nodes): occurrence fallback */
+    const drifted = PS.applyScratchTextEdit(deck.html, {
+      slideIndex: 0, path: [9, 9], tag: "P", occurrence: 0,
+      oldText: "הסבר קונקרטי עם דוגמה מהחיים, שלב 1.",
+      newText: "הסבר מעודכן\nשורה שנייה" });
+    assert.ok(drifted && drifted.includes("הסבר מעודכן<br>שורה שנייה"),
+      "fallback finds the text, newline becomes br");
+    assert.strictEqual(PS.applyScratchTextEdit(deck.html, {
+      slideIndex: 0, path: [0], tag: "H1", occurrence: 0,
+      oldText: "טקסט שלא קיים", newText: "x" }), null,
+      "unknown old text is refused, never guessed");
+
+    /* editor wiring: scaled real previews + anchored iframe +
+       message handler, sandbox stays allow-scripts only */
+    const editorSrc = fs.readFileSync(path.join(root, "js/editor.js"), "utf8");
+    assert.ok(editorSrc.includes("thumb-scratch-frame"),
+      "thumbnails are real slide previews");
+    assert.ok(editorSrc.includes("editable: true"),
+      "stage uses the editable display html");
+    assert.ok(editorSrc.includes("ps-text-edit") &&
+      editorSrc.includes("applyScratchTextEdit"),
+      "parent applies edits and saves");
+    assert.ok(!editorSrc.includes("allow-same-origin"),
+      "sandbox is never relaxed for editing");
+    const css = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
+    assert.ok(/\.scratch-frame\{position:absolute;left:0;top:0/.test(css),
+      "iframe anchored left:0 in RTL (black canvas fix)");
+    console.log("✓ עורך מאפס: שקף אמיתי, מיניאטורות אמיתיות, עריכת טקסט בלחיצה");
+  }
+
   console.log("All scratch mock tests passed.");
 })().catch((err) => { console.error(err); process.exit(1); });

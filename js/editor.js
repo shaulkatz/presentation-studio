@@ -3,6 +3,19 @@
 (function () {
   var stageScale = 1;
   var $ = function (id) { return document.getElementById(id); };
+  /* From-scratch stage iframe is reused across renders (goto via
+     postMessage) so text editing and step state are not reset by
+     every renderAll; thumbnails are reused the same way. */
+  var stageFrame = null, stageFrameHtml = null;
+  var thumbKey = null;
+  function htmlKey(html) {
+    var h = 5381, str = String(html || "");
+    for (var i = 0; i < str.length; i++) h = ((h << 5) + h + str.charCodeAt(i)) | 0;
+    return str.length + ":" + h;
+  }
+  function isHtml() {
+    return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
+  }
 
   /* ---------- rendering ---------- */
   PS.renderAll = function () {
@@ -20,6 +33,22 @@
 
   PS.renderThumbs = function () {
     var wrap = $("thumbs");
+    if (isHtml()) {
+      var key = htmlKey(PS.state.deck.html) + ":" + PS.state.deck.slides.length;
+      if (thumbKey === key && wrap.children.length === PS.state.deck.slides.length) {
+        /* same deck: only move the active ring and rescale previews,
+           never reload the thumbnail iframes */
+        Array.prototype.forEach.call(wrap.children, function (thumb, i) {
+          thumb.classList.toggle("active", i === PS.state.slideIndex);
+          var fr = thumb.querySelector(".thumb-scratch-frame");
+          var frameEl = thumb.querySelector(".thumb-frame");
+          if (fr && frameEl && frameEl.clientWidth)
+            fr.style.transform = "scale(" + (frameEl.clientWidth / PS.W) + ")";
+        });
+        return;
+      }
+      thumbKey = key;
+    } else thumbKey = null;
     wrap.innerHTML = "";
     PS.state.deck.slides.forEach(function (slide, i) {
       var thumb = document.createElement("div");
@@ -30,10 +59,20 @@
       var frame = document.createElement("div");
       frame.className = "thumb-frame";
       var node;
-      if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-        node = document.createElement("div");
-        node.className = "thumb-html";
-        node.textContent = slide.heading || ("שקופית " + (i + 1));
+      if (isHtml()) {
+        /* real preview: the actual slide, scaled into the frame.
+           Absolute left:0 is essential in the RTL rail, otherwise
+           the 1280px iframe is pushed out of the frame (black). */
+        node = document.createElement("iframe");
+        node.className = "scratch-frame thumb-scratch-frame";
+        node.setAttribute("sandbox", "allow-scripts");
+        node.setAttribute("loading", "lazy");
+        node.setAttribute("tabindex", "-1");
+        node.setAttribute("aria-hidden", "true");
+        node.setAttribute("title", slide.heading || ("שקופית " + (i + 1)));
+        node.srcdoc = PS.scratchDisplayHtml(PS.state.deck, i);
+        node.style.width = PS.W + "px";
+        node.style.height = PS.H + "px";
         frame.appendChild(node);
       } else {
         node = PS.renderSlide(slide, PS.state.deck, {});
@@ -83,7 +122,6 @@
 
       wrap.appendChild(thumb);
       requestAnimationFrame(function () {
-        if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) return;
         var w = frame.clientWidth || 168;
         node.style.transform = "scale(" + (w / PS.W) + ")";
       });
@@ -149,23 +187,36 @@
     scaler.style.height = PS.H * stageScale + "px";
 
     var slide = PS.currentSlide();
-    stage.innerHTML = "";
-    if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
-      var frame = document.createElement("iframe");
-      frame.className = "scratch-frame";
-      frame.setAttribute("sandbox", "allow-scripts");
-      frame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
-      frame.srcdoc = PS.scratchDisplayHtml(PS.state.deck, PS.state.slideIndex);
-      frame.style.width = PS.W + "px";
-      frame.style.height = PS.H + "px";
-      frame.style.transform = "scale(" + stageScale + ")";
-      frame.style.transformOrigin = "top left";
-      stage.appendChild(frame);
+    if (isHtml()) {
+      /* The iframe is 1280x720 and scaled to the frame, anchored
+         absolute left:0/top:0 (see .scratch-frame): in this RTL
+         layout a static 1280px iframe inside the smaller stage is
+         pushed left out of view, which was the black canvas. */
+      if (!stageFrame || stageFrameHtml !== PS.state.deck.html ||
+          stageFrame.parentNode !== stage) {
+        stage.innerHTML = "";
+        stageFrame = document.createElement("iframe");
+        stageFrame.className = "scratch-frame";
+        stageFrame.setAttribute("sandbox", "allow-scripts");
+        stageFrame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
+        stageFrame.srcdoc = PS.scratchDisplayHtml(
+          PS.state.deck, PS.state.slideIndex, { editable: true });
+        stageFrame.style.width = PS.W + "px";
+        stageFrame.style.height = PS.H + "px";
+        stage.appendChild(stageFrame);
+        stageFrameHtml = PS.state.deck.html;
+      } else if (stageFrame.contentWindow) {
+        stageFrame.contentWindow.postMessage(
+          { type: "ps-goto", index: PS.state.slideIndex }, "*");
+      }
+      stageFrame.style.transform = "scale(" + stageScale + ")";
       stage.style.width = PS.W * stageScale + "px";
       stage.style.height = PS.H * stageScale + "px";
       $("selectionLayer").innerHTML = "";
       return;
     }
+    stageFrame = null; stageFrameHtml = null;
+    stage.innerHTML = "";
     var node = PS.renderSlide(slide, PS.state.deck, {
       animate: !!animate,
       index: PS.state.slideIndex,
@@ -383,7 +434,8 @@
     if (PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck)) {
       body.innerHTML = '<div class="props-empty">' +
         "<b>מצגת מאפס</b><br>המצגת כולה HTML אחד שהמודל כתב, בלי תבניות של המערכת. " +
-        "לכן אין גרירת אובייקטים: עורכים את הקוד, או בונים מחדש עם בקשה מדויקת יותר.<br><br>" +
+        "לחצו על כל טקסט בשקף כדי לערוך אותו במקום, Enter או לחיצה בחוץ שומרים, Esc מבטל. " +
+        "אין גרירת אובייקטים במצב הזה: לשינוי מבנה עורכים את הקוד או בונים מחדש.<br><br>" +
         '<button type="button" id="scratchCodeBtn" class="btn btn-ghost">עריכת קוד HTML</button>' +
         '<div id="scratchCodeWrap" class="hidden">' +
         '<textarea id="scratchCode" dir="ltr" rows="18" spellcheck="false"></textarea>' +
@@ -866,7 +918,32 @@
     PS.renderAll();
   };
 
+  function onScratchMessage(e) {
+    if (!stageFrame || e.source !== stageFrame.contentWindow) return;
+    var d = e.data || {};
+    if (d.type !== "ps-text-edit" || !isHtml()) return;
+    var updated = PS.applyScratchTextEdit
+      ? PS.applyScratchTextEdit(PS.state.deck.html, d) : null;
+    if (!updated || PS.countScratchSlides(updated) !==
+        PS.state.deck.slides.length) {
+      PS.toast("העריכה לא נשמרה: לא נמצא הטקסט המקורי בקוד המצגת");
+      return;
+    }
+    PS.pushHistory();
+    PS.state.deck.html = updated;
+    /* the stage already shows the edit; keep its iframe alive */
+    stageFrameHtml = updated;
+    var infos = PS.scratchSlideInfo ? PS.scratchSlideInfo(updated) : [];
+    infos.forEach(function (info, i) {
+      if (PS.state.deck.slides[i]) PS.state.deck.slides[i].heading = info.heading;
+    });
+    PS.renderThumbs();
+    PS.autosave();
+    PS.toast("הטקסט נשמר במצגת");
+  }
+
   PS.initEditor = function () {
+    window.addEventListener("message", onScratchMessage);
     var stage = $("stage");
     stage.addEventListener("pointerdown", onPointerDown);
     $("selectionLayer").addEventListener("pointerdown", onPointerDown);
