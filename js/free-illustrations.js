@@ -319,6 +319,153 @@
       });
   };
 
+  /* ---- background blending ----
+     A generated subject on a white rectangle pasted over a green
+     slide looks glued on. Two defences: (1) the prompt asks for
+     the slide's exact solid background colour (or transparency),
+     (2) a uniform border-connected background is keyed out to
+     transparency after generation, so no foreign rectangle can
+     survive whatever the provider returned. A real scene photo
+     (non-uniform border) is left untouched. */
+  /* mode "match": the replaced element HAD a background, so the
+     new image keeps a background in exactly that colour.
+     mode "none" (default): the element had NO background, so the
+     subject is isolated with no rectangle at all; generation on
+     the exact slide colour is only a fallback that gets keyed
+     out to transparency afterwards. */
+  PS.illustrationBackgroundLine = function (bg, mode) {
+    bg = String(bg || "").trim();
+    if (mode === "match" && bg)
+      return "Background: the ENTIRE background must be one flat " +
+        "solid colour, exactly " + bg + ", edge to edge, matching " +
+        "the background of the element being replaced. No white or " +
+        "foreign rectangle, no gradient, vignette, texture, floor " +
+        "line, horizon or shadow box.";
+    if (bg)
+      return "Background: NO background rectangle. Isolated subject " +
+        "on a fully transparent background if supported; otherwise " +
+        "on one flat solid colour, exactly " + bg + " (the slide " +
+        "colour behind it), edge to edge, with no gradient, " +
+        "vignette, texture, floor line, horizon, backdrop or shadow " +
+        "box, so it blends into the slide with no visible rectangle.";
+    return "Background: NO background rectangle. Isolated subject on " +
+      "a fully transparent background if supported, otherwise one " +
+      "flat solid colour with no gradient, vignette, texture, floor " +
+      "line or shadow box, so the subject blends into the slide " +
+      "with no visible rectangle.";
+  };
+  function withBackground(prompt, opts) {
+    return String(prompt || "") + "\n" +
+      PS.illustrationBackgroundLine(opts && opts.backgroundColor,
+        opts && opts.backgroundMode);
+  }
+  /* Pure pixel keying (testable without canvas): if the border is
+     one near-uniform colour, flood from the edges through similar
+     pixels and make them transparent, feathering the rim. Mutates
+     data only when it decides to key. */
+  PS.keyOutUniformBackground = function (data, width, height) {
+    var total = width * height;
+    if (!data || data.length < total * 4 || total < 16)
+      return { changed: false, fraction: 0 };
+    function px(i) { return [data[i * 4], data[i * 4 + 1], data[i * 4 + 2]]; }
+    var border = [];
+    for (var x = 0; x < width; x++) { border.push(x); border.push((height - 1) * width + x); }
+    for (var y = 1; y < height - 1; y++) { border.push(y * width); border.push(y * width + width - 1); }
+    var channels = [[], [], []];
+    border.forEach(function (i) {
+      if (data[i * 4 + 3] < 250) return;
+      var c = px(i);
+      channels[0].push(c[0]); channels[1].push(c[1]); channels[2].push(c[2]);
+    });
+    if (channels[0].length < border.length * 0.6)
+      return { changed: false, fraction: 0 }; /* already transparent */
+    var bg = channels.map(function (list) {
+      list.sort(function (a, b) { return a - b; });
+      return list[Math.floor(list.length / 2)];
+    });
+    function dist(i) {
+      var dr = data[i * 4] - bg[0], dg = data[i * 4 + 1] - bg[1],
+          db = data[i * 4 + 2] - bg[2];
+      return Math.sqrt(dr * dr + dg * dg + db * db);
+    }
+    var uniform = 0;
+    border.forEach(function (i) { if (dist(i) <= 42) uniform++; });
+    if (uniform < border.length * 0.7)
+      return { changed: false, fraction: 0 }; /* a real scene, keep it */
+    var seen = new Uint8Array(total), stack = [];
+    border.forEach(function (i) {
+      if (!seen[i] && dist(i) <= 52) { seen[i] = 1; stack.push(i); }
+    });
+    var keyed = 0;
+    while (stack.length) {
+      var i = stack.pop(); keyed++;
+      var cx = i % width, cy = (i / width) | 0;
+      var nb = [cx > 0 ? i - 1 : -1, cx < width - 1 ? i + 1 : -1,
+                cy > 0 ? i - width : -1, cy < height - 1 ? i + width : -1];
+      for (var k = 0; k < 4; k++) {
+        var j = nb[k];
+        if (j >= 0 && !seen[j] && data[j * 4 + 3] >= 250 && dist(j) <= 52) {
+          seen[j] = 1; stack.push(j);
+        }
+      }
+    }
+    var fraction = keyed / total;
+    if (fraction < 0.02 || fraction > 0.94)
+      return { changed: false, fraction: fraction };
+    for (var n = 0; n < total; n++) {
+      if (seen[n]) { data[n * 4 + 3] = 0; continue; }
+      /* feather: rim pixels close to the background colour fade */
+      var d = dist(n);
+      if (d <= 96) {
+        var cx2 = n % width, cy2 = (n / width) | 0;
+        var nearKeyed = (cx2 > 0 && seen[n - 1]) ||
+          (cx2 < width - 1 && seen[n + 1]) ||
+          (cy2 > 0 && seen[n - width]) ||
+          (cy2 < height - 1 && seen[n + width]);
+        if (nearKeyed)
+          data[n * 4 + 3] = Math.round(255 * Math.max(0, (d - 52) / 44));
+      }
+    }
+    return { changed: true, fraction: fraction,
+      background: "rgb(" + bg.join(",") + ")" };
+  };
+  /* Canvas wrapper: data URI in, transparent PNG data URI out when
+     a uniform background was keyed; original src otherwise (and
+     whenever canvas/Image are unavailable, e.g. tests). */
+  PS.blendIllustrationBackground = function (src, opts) {
+    src = String(src || "");
+    /* element had a background: keep the matching background,
+       never key it away */
+    if (opts && opts.backgroundMode === "match")
+      return Promise.resolve(src);
+    if (!/^data:image\//i.test(src) ||
+        typeof document === "undefined" || !document.createElement ||
+        typeof Image === "undefined")
+      return Promise.resolve(src);
+    return new Promise(function (resolve) {
+      var img = new Image();
+      img.onload = function () {
+        try {
+          var scale = Math.min(1, 1024 / Math.max(img.width, img.height, 1));
+          var w = Math.max(1, Math.round(img.width * scale));
+          var h = Math.max(1, Math.round(img.height * scale));
+          var canvas = document.createElement("canvas");
+          canvas.width = w; canvas.height = h;
+          var ctx = canvas.getContext("2d");
+          if (!ctx) return resolve(src);
+          ctx.drawImage(img, 0, 0, w, h);
+          var imageData = ctx.getImageData(0, 0, w, h);
+          var result = PS.keyOutUniformBackground(imageData.data, w, h);
+          if (!result.changed) return resolve(src);
+          ctx.putImageData(imageData, 0, 0);
+          resolve(canvas.toDataURL("image/png"));
+        } catch (e) { resolve(src); }
+      };
+      img.onerror = function () { resolve(src); };
+      img.src = src;
+    });
+  };
+
   /* Codex is the image creator. One image is a ~20s job on the
      fast path (own queue, minimal effort, 1024x576); 90s is the
      ceiling, sent to the companion too so the server kills a
@@ -332,12 +479,16 @@
     return fetchWithTimeout(base + "/illustrate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: prompt, timeoutMs: timeoutMs }),
+      body: JSON.stringify({ prompt: withBackground(prompt, opts),
+        timeoutMs: timeoutMs }),
       signal: opts.signal
     }, timeoutMs + 5000,
       "יצירת האיור ב־Codex לקחה יותר מ־" +
         Math.round(timeoutMs / 1000) + " שניות ועצרה.")
       .then(function (res) { return readJsonResponse(res, "Codex מקומי"); })
+      .then(function (src) {
+        return PS.blendIllustrationBackground(src, opts);
+      })
       .catch(function (err) {
         if (err instanceof TypeError)
           throw providerError(
@@ -354,19 +505,19 @@
     };
   }
 
-  function generateViaWorker(prompt, settings) {
+  function generateViaWorker(prompt, settings, opts) {
     var url = String(settings.cloudflareWorkerUrl || "").trim().replace(/\/$/, "");
     return fetchWithTimeout(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(cloudflarePayload(prompt, settings))
+      body: JSON.stringify(cloudflarePayload(withBackground(prompt, opts), settings))
     }, 120000, "יצירת האיור ב־Cloudflare לקחה יותר מדי זמן ועצרה.")
       .then(function (res) { return readJsonResponse(res, "Cloudflare"); });
   }
 
   function generateViaCompanionProxy(prompt, settings, opts) {
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
-    var payload = cloudflarePayload(prompt, settings);
+    var payload = cloudflarePayload(withBackground(prompt, opts), settings);
     payload.accountId = String(settings.cloudflareAccountId || "").trim();
     payload.token = String(settings.cloudflareToken || "").trim();
     return fetchWithTimeout(base + "/cloudflare", {
@@ -377,7 +528,7 @@
       .then(function (res) { return readJsonResponse(res, "Cloudflare"); });
   }
 
-  function generateDirect(prompt, settings) {
+  function generateDirect(prompt, settings, opts) {
     var accountId = String(settings.cloudflareAccountId || "").trim();
     var token = String(settings.cloudflareToken || "").trim();
     var model = settings.cloudflareModel || PS.DEFAULT_CLOUDFLARE_MODEL;
@@ -386,7 +537,7 @@
     var options;
     if (model.indexOf("flux-2-") >= 0 && typeof FormData !== "undefined") {
       var form = new FormData();
-      form.append("prompt", String(prompt || "").slice(0, 2048));
+      form.append("prompt", withBackground(prompt, opts).slice(0, 2048));
       form.append("width", "1024");
       form.append("height", "1024");
       options = {
@@ -395,7 +546,7 @@
         body: form
       };
     } else {
-      var payload = { prompt: String(prompt || "").slice(0, 2048) };
+      var payload = { prompt: withBackground(prompt, opts).slice(0, 2048) };
       if (/flux-1-schnell$/.test(model)) payload.steps = 4;
       options = {
         method: "POST",
@@ -456,10 +607,13 @@
         "Cloudflare לא מוגדר. הוסיפו Account ID וטוקן Workers AI בהגדרות הבנייה החכמה.",
         "CLOUDFLARE_NOT_CONFIGURED"));
     }
-    if (String(settings.cloudflareWorkerUrl || "").trim())
-      return generateViaWorker(prompt, settings);
-    if (opts.companionAvailable)
-      return generateViaCompanionProxy(prompt, settings, opts);
-    return generateDirect(prompt, settings);
+    var job = String(settings.cloudflareWorkerUrl || "").trim()
+      ? generateViaWorker(prompt, settings, opts)
+      : opts.companionAvailable
+        ? generateViaCompanionProxy(prompt, settings, opts)
+        : generateDirect(prompt, settings, opts);
+    return job.then(function (src) {
+      return PS.blendIllustrationBackground(src, opts);
+    });
   };
 })();

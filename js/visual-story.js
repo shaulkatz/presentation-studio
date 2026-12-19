@@ -296,6 +296,13 @@
         lines.push("Palette: background tones that sit well with accent " + th.accent +
           " and secondary " + th.accent2 + ". Muted, tasteful, not neon, no purple-indigo gradient.");
       lines.push("Fixed camera: same viewpoint, same framing, same background, same subject position and scale in every layer. Only the named change differs.");
+      var slideBg = (brief && brief.palette && brief.palette.background) ||
+        (th && th.bgBase) || "";
+      if (PS.illustrationBackgroundLine)
+        lines.push(PS.illustrationBackgroundLine(slideBg, "none"));
+      else if (slideBg)
+        lines.push("Background: one flat solid colour, exactly " + slideBg +
+          ", no white rectangle, gradient or vignette.");
       if (plan.type === "layered-build") {
         var present = plan.steps.slice(0, i).map(function (s) { return s.title; })
           .filter(Boolean);

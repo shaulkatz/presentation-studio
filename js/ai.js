@@ -854,7 +854,8 @@
             if (cloudflareBroken) return Promise.resolve(null);
             return PS.generateCloudflareIllustration(prompt, settings, {
               companionAvailable: companionAvailable,
-              companionUrl: opts.companionUrl
+              companionUrl: opts.companionUrl,
+              backgroundColor: th && th.bgBase, backgroundMode: "none"
             }).then(function (src) {
               counts.cloudflare++;
               return src;
@@ -867,7 +868,8 @@
           }
           if (codexBroken) return tryCloudflare();
           return PS.generateCodexIllustration(prompt, {
-            companionUrl: opts.companionUrl, signal: opts.signal
+            companionUrl: opts.companionUrl, signal: opts.signal,
+            backgroundColor: th && th.bgBase, backgroundMode: "none"
           }).then(function (src) {
             counts.codex++;
             return src;

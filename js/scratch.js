@@ -1467,6 +1467,76 @@
     return colourOfValue(css.vars["--bg"] ||
       css.vars["--background"]) || "#14161f";
   };
+  function resolveColourValue(css, v) {
+    v = String(v || "").trim();
+    if (!v || /transparent|none|inherit/i.test(v) &&
+        !/#[0-9a-f]{3,8}\b|rgba?\(/i.test(v)) return "";
+    var varM = v.match(/var\(\s*(--[\w-]+)(?:\s*,\s*([^)]*))?\)/);
+    if (varM) v = css.vars[varM[1]] || varM[2] || "";
+    var hex = v.match(/#[0-9a-f]{3,8}\b/i);
+    if (hex) return hex[0];
+    var rgb = v.match(/rgba?\([^)]*\)/i);
+    if (rgb) return rgb[0];
+    var named = v.toLowerCase().match(
+      new RegExp("\\b(" + Object.keys(NAMED_COLORS).join("|") + ")\\b"));
+    return named ? NAMED_COLORS[named[1]] : "";
+  }
+  function openingTagInfo(tag) {
+    var m = String(tag || "").match(/^<([a-zA-Z][\w-]*)([^>]*)>/);
+    if (!m) return null;
+    var attrs = parseAttrs(m[2]);
+    return { tag: m[1].toLowerCase(), id: attrs.id || "",
+      classes: String(attrs.class || "").split(/\s+/).filter(Boolean),
+      style: attrs.style || "", attrs: attrs };
+  }
+  function declsBackground(css, el) {
+    if (!el) return "";
+    var decls = effectiveDecls(el, css);
+    if (backdropAlpha(decls) < 0.45) return "";
+    return resolveColourValue(css,
+      decls["background-color"] || decls.background);
+  }
+  /* Exact background colour of one slide: its inline style, then
+     CSS rules matching its classes, then the deck background. */
+  PS.scratchSlideBackground = function (html, slideIndex) {
+    var src = String(html || "");
+    var spans = slideSpansOf(src);
+    var span = spans[slideIndex || 0];
+    if (span) {
+      var open = src.slice(span.start, src.indexOf(">", span.start) + 1);
+      var colour = declsBackground(cssRulesOf(src), openingTagInfo(open));
+      if (colour) return colour;
+    }
+    return PS.scratchDeckBackground(src);
+  };
+  /* Did the replaced element itself carry a background? User rule:
+     if it had one, the new illustration keeps a matching
+     background; if it had none (a bare SVG/div on the slide), the
+     new illustration has none either, no pasted rectangle. */
+  PS.scratchElementBackground = function (html, fragment) {
+    var src = String(html || ""), frag = String(fragment || "");
+    var el = openingTagInfo(frag);
+    if (!el) return { hasBackground: false, color: "", mode: "none" };
+    var colour = declsBackground(cssRulesOf(src), el);
+    if (colour)
+      return { hasBackground: true, color: colour, mode: "match" };
+    if (el.tag === "svg") {
+      /* a full-canvas rect/circle painted first is its background */
+      var rect = frag.match(/<(rect|circle)\b[^>]*>/i);
+      if (rect && (/width\s*=\s*["']100%/.test(rect[0]) ||
+          /class\s*=\s*["'][^"']*\b(bg|background|backdrop)\b/i.test(rect[0]))) {
+        var fill = rect[0].match(/fill\s*=\s*["']([^"']+)["']/i) ||
+          rect[0].match(/fill\s*:\s*([^;"]+)/i);
+        var c = fill && resolveColourValue(cssRulesOf(src), fill[1]);
+        if (c) return { hasBackground: true, color: c, mode: "match" };
+      }
+      return { hasBackground: false, color: "", mode: "none" };
+    }
+    if (el.tag === "img" || el.tag === "canvas" || el.tag === "video" ||
+        el.tag === "picture")
+      return { hasBackground: true, color: "", mode: "match" };
+    return { hasBackground: false, color: "", mode: "none" };
+  };
   function guardCss(html) {
     return "<style data-ps-guard>html,body{background:" +
       PS.scratchDeckBackground(html) + "}" +
@@ -2918,10 +2988,32 @@
         kept++;
         return markFilled(tag, imgAttr(tag, "data-ps-filled") || "kept");
       });
-    var matches = [];
+    var matches = [], matchAt = [];
     var re = /<img\b[^>]*data-illustration\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
     var m;
-    while ((m = re.exec(out)) !== null) matches.push(m[0]);
+    while ((m = re.exec(out)) !== null) {
+      matches.push(m[0]); matchAt.push(m.index);
+    }
+    /* Background contract per placeholder: an explicit override
+       (realistic replacement) wins; a placeholder that itself
+       carries a background keeps a matching one; otherwise the
+       subject is isolated on the exact slide colour and keyed
+       to transparency, never a foreign rectangle. */
+    var spans = slideSpansOf(out);
+    function backgroundFor(tag, i) {
+      if (opts.backgroundColor || opts.backgroundMode)
+        return { color: opts.backgroundColor || "",
+          mode: opts.backgroundMode || "none" };
+      var own = PS.scratchElementBackground(out, tag);
+      if (own.hasBackground && own.color)
+        return { color: own.color, mode: "match" };
+      var slideIndex = 0;
+      spans.forEach(function (span, k) {
+        if (matchAt[i] >= span.start) slideIndex = k;
+      });
+      return { color: PS.scratchSlideBackground(out, slideIndex),
+        mode: "none" };
+    }
     if (!matches.length)
       return Promise.resolve({ html: out,
         summary: kept ? kept + " איורים קיימים נשמרו כמו שהם" : "" });
@@ -2945,14 +3037,21 @@
           opts.onProgress(i + 1, todo.length);
         onStatus("יוצר איור " + (i + 1) + " מתוך " + todo.length +
           " ב־Codex מקומי (image gen, נתיב מהיר)…");
+        var bg = backgroundFor(tag, i);
         function place(src, provider) {
-          used[provider]++;
-          var filled = markFilled(tag, provider);
-          filled = /\ssrc\s*=/.test(filled)
-            ? filled.replace(/\ssrc\s*=\s*(["'])[\s\S]*?\1/i,
-                ' src="' + src + '"')
-            : filled.replace(/<img\b/i, '<img src="' + src + '"');
-          out = out.replace(tag, filled);
+          var blend = PS.blendIllustrationBackground
+            ? PS.blendIllustrationBackground(src,
+                { backgroundMode: bg.mode })
+            : Promise.resolve(src);
+          return blend.then(function (blended) {
+            used[provider]++;
+            var filled = markFilled(tag, provider);
+            filled = /\ssrc\s*=/.test(filled)
+              ? filled.replace(/\ssrc\s*=\s*(["'])[\s\S]*?\1/i,
+                  ' src="' + blended + '"')
+              : filled.replace(/<img\b/i, '<img src="' + blended + '"');
+            out = out.replace(tag, filled);
+          });
         }
         function fail() {
           used.failed++;
@@ -2964,7 +3063,7 @@
           return PS.findFreeImage(query).then(function (img) {
             if (img && img.url)
               return embedRemoteImage(img.url).then(function (src) {
-                place(src, "wikimedia");
+                return place(src, "wikimedia");
               });
             fail();
           }).catch(fail);
@@ -2972,14 +3071,17 @@
         if (visualMode === "ai" && PS.aiGenerateImage) {
           return PS.aiGenerateImage({ apiKey: opts.imageApiKey || opts.apiKey,
             model: opts.imageModel, prompt: prompt })
-            .then(function (src) { place(src, "codex"); })
+            .then(function (src) { return place(src, "codex"); })
             .catch(wikimedia);
         }
         if (visualMode === "free") return wikimedia();
         var codexTry = (opts.companionAvailable && PS.generateCodexIllustration)
           ? PS.generateCodexIllustration(prompt, {
-                companionUrl: opts.companionUrl, signal: opts.signal })
-              .then(function (src) { place(src, "codex"); return true; })
+                companionUrl: opts.companionUrl, signal: opts.signal,
+                backgroundColor: bg.color, backgroundMode: bg.mode })
+              .then(function (src) {
+                return place(src, "codex").then(function () { return true; });
+              })
               .catch(function (err) {
                 if (err && err.code === "ABORTED") throw err;
                 onStatus("Codex לא הצליח ליצור את האיור (" +
@@ -2994,8 +3096,9 @@
               PS.cloudflareConfigured && PS.cloudflareConfigured(settings)) {
             return PS.generateCloudflareIllustration(prompt, settings,
               { companionAvailable: opts.companionAvailable,
-                companionUrl: opts.companionUrl })
-              .then(function (src) { place(src, "cloudflare"); })
+                companionUrl: opts.companionUrl,
+                backgroundColor: bg.color, backgroundMode: bg.mode })
+              .then(function (src) { return place(src, "cloudflare"); })
               .catch(wikimedia);
           }
           return wikimedia();
@@ -3802,7 +3905,7 @@
     for (var i = 0; i < known.length; i++) {
       if (known[i][0].test(hay))
         return { prompt: "Realistic detailed " + known[i][1] +
-            ", centered, clean soft background, no text, no labels, no watermark",
+            ", centered, isolated subject, no text, no labels, no watermark",
           alt: known[i][2] };
     }
     var english = [d.alt, d.label, d.id, d.className].join(" ")
@@ -3811,7 +3914,7 @@
     var subject = english || t;
     return { prompt: "Realistic detailed illustration of " + subject +
         ", anatomically and physically accurate where relevant, centered, " +
-        "clean soft background, no text, no labels, no watermark",
+        "isolated subject, no text, no labels, no watermark",
       alt: (d.alt || d.label || t).slice(0, 80) };
   };
 
@@ -4040,12 +4143,27 @@
           ": בלי מודל טקסט ובלי ציור SVG בקוד. Codex מקומי יוצר " +
           "את התמונה ב־image gen בנתיב המהיר (תור נפרד, מאמץ " +
           "מינימלי, תמונה אחת 1024x576)…");
+        /* Inherit the replaced element's background nature: had
+           a background -> matching background; had none -> no
+           background at all, isolated subject over the slide. */
+        var elementBg = PS.scratchElementBackground(src, fragment);
+        var slideBg = PS.scratchSlideBackground(src, scope.slideIndex);
+        var bgColor = elementBg.mode === "match"
+          ? (elementBg.color || slideBg) : slideBg;
+        onStatus(elementBg.mode === "match"
+          ? "לאלמנט המקורי היה רקע, האיור החדש ייווצר עם רקע תואם (" +
+            bgColor + ")."
+          : "לאלמנט המקורי לא היה רקע, האיור החדש יהיה בלי רקע, " +
+            "מבודד מעל השקף בלי מלבן זר.");
         var slot = '<img data-illustration="' +
           realisticEdit.prompt.replace(/"/g, "&quot;") +
           '" alt="' + realisticEdit.alt.replace(/"/g, "&quot;") +
-          '" style="object-fit:contain">';
+          '" style="object-fit:contain' +
+          (elementBg.mode === "match" && bgColor
+            ? ";background:" + bgColor : "") + '">';
         var fillOptsFast = Object.assign({}, opts, {
-          companionAvailable: true });
+          companionAvailable: true,
+          backgroundColor: bgColor, backgroundMode: elementBg.mode });
         return fillIllustrations(slot, fillOptsFast, onStatus)
           .then(function (filled) {
             if (cancelled()) throw cancelError();
@@ -4103,7 +4221,10 @@
         replacement = PS.restoreScratchAssets(replacement, compact.assets);
         replacement = PS.restoreFilledIllustrations(fragment, replacement);
         var fillOpts = Object.assign({}, opts, {
-          companionAvailable: companionAvailable });
+          companionAvailable: companionAvailable,
+          backgroundColor: PS.scratchSlideBackground(src,
+            scope.slideIndex),
+          backgroundMode: "none" });
         /* illustration fill runs inside the fragment only */
         return fillIllustrations(replacement, fillOpts, onStatus);
       }).then(function (filled) {
@@ -4151,7 +4272,9 @@
       }).then(function (html) {
         if (cancelled()) throw cancelError();
         var fillOpts = Object.assign({}, opts, {
-          companionAvailable: companionAvailable });
+          companionAvailable: companionAvailable,
+          backgroundColor: PS.scratchDeckBackground(deck.html),
+          backgroundMode: "none" });
         html = PS.restoreScratchAssets(html, compact.assets);
         html = PS.restoreFilledIllustrations(deck.html, html);
         return fillIllustrations(html, fillOpts, onStatus);

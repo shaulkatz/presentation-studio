@@ -2100,6 +2100,94 @@ function geminiText(text) {
   }
 
 
+  /* 15b. Background blending: replacement inherits the element's
+        background nature (had one -> matching, had none -> none),
+        generation asks for the exact slide colour, and a uniform
+        background is keyed to transparency so no white rectangle
+        is pasted over a coloured slide. */
+  {
+    const green = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><style>" +
+      "body{background:#0d3b2e}.slide{background:#14532d}" +
+      ".card{background:#f5f0e6}</style></head><body>" +
+      '<section class="slide"><h1>אוטם שריר הלב</h1>' +
+      '<svg class="heart" aria-label="heart"><path d="M0 0"/></svg>' +
+      '<div class="card heart-card" aria-label="heart card"></div>' +
+      "</section>" +
+      '<section class="slide" style="background:#10231c"><h1>2</h1></section>' +
+      "</body></html>";
+    assert.strictEqual(PS.scratchSlideBackground(green, 0), "#14532d",
+      "slide background from .slide rule");
+    assert.strictEqual(PS.scratchSlideBackground(green, 1), "#10231c",
+      "slide background from inline style wins");
+    const bare = PS.scratchElementBackground(green,
+      '<svg class="heart" aria-label="heart"><path d="M0 0"/></svg>');
+    assert.deepStrictEqual([bare.hasBackground, bare.mode], [false, "none"],
+      "bare SVG had no background -> replacement has none");
+    const card = PS.scratchElementBackground(green,
+      '<div class="card" style="width:300px"></div>');
+    assert.deepStrictEqual([card.hasBackground, card.color, card.mode],
+      [true, "#f5f0e6", "match"],
+      "card had a background -> matching background");
+    const svgBg = PS.scratchElementBackground(green,
+      '<svg class="heart"><rect width="100%" height="100%" fill="#223344"/></svg>');
+    assert.deepStrictEqual([svgBg.hasBackground, svgBg.color],
+      [true, "#223344"], "full-canvas SVG rect is a background");
+    assert.ok(PS.illustrationBackgroundLine("#14532d", "none")
+      .includes("NO background rectangle") &&
+      PS.illustrationBackgroundLine("#14532d", "none").includes("#14532d"),
+      "no-background brief names the exact slide colour as fallback");
+    assert.ok(PS.illustrationBackgroundLine("#f5f0e6", "match")
+      .includes("exactly #f5f0e6"),
+      "matching-background brief names the exact colour");
+    /* keying: white rectangle around a red subject -> transparent */
+    const W = 40, H = 30, data = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      const x = i % W, y = (i / W) | 0;
+      const subject = x > 12 && x < 28 && y > 8 && y < 22;
+      data[i * 4] = subject ? 180 : 250;
+      data[i * 4 + 1] = subject ? 40 : 250;
+      data[i * 4 + 2] = subject ? 40 : 248;
+      data[i * 4 + 3] = 255;
+    }
+    const keyed = PS.keyOutUniformBackground(data, W, H);
+    assert.ok(keyed.changed && keyed.fraction > 0.5,
+      "uniform white background keyed out");
+    assert.strictEqual(data[3], 0, "corner is transparent, no rectangle");
+    assert.strictEqual(data[(15 * W + 20) * 4 + 3], 255,
+      "subject stays opaque");
+    /* a real scene (varied border) is untouched */
+    const scene = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < W * H; i++) {
+      scene[i * 4] = (i * 37) % 256; scene[i * 4 + 1] = (i * 91) % 256;
+      scene[i * 4 + 2] = (i * 53) % 256; scene[i * 4 + 3] = 255;
+    }
+    assert.strictEqual(PS.keyOutUniformBackground(scene, W, H).changed,
+      false, "non-uniform scene border is never keyed");
+    /* end to end: bare heart on green slide -> no-background brief */
+    const deckG = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(green), { slideCount: 2 });
+    let promptG = null;
+    context.fetch = async (url, options) => {
+      if (String(url).endsWith("/illustrate")) {
+        promptG = JSON.parse(options.body).prompt;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, mime: "image/png", image: "QUJD".repeat(400) }) };
+      }
+      throw new Error("unexpected fetch " + url);
+    };
+    const statusesG = [];
+    await PS.aiEditScratchDeck({ deck: deckG,
+      instruction: "תחליף את הלב בשקף פתיחה ללב אנטומי ריאליסטי",
+      slideIndex: 0, planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "free-ai", onStatus: (t) => statusesG.push(t) });
+    assert.ok(promptG.includes("NO background rectangle") &&
+      promptG.includes("#14532d"),
+      "bare element: isolated subject, exact slide colour fallback");
+    assert.ok(statusesG.some((t) => t.includes("לא היה רקע")),
+      "status says the replacement has no background");
+    console.log("✓ רקע איור: יורש את אופי האלמנט, בלי מלבן זר על השקף");
+  }
+
   /* 16. Filled illustrations are saved in the deck and never
         regenerated: fill touches only empty placeholders, sanitize
         preserves filled/Wikimedia srcs, failures leave a labelled
