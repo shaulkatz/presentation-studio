@@ -240,9 +240,12 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
      Regression: uploading an article PDF hung the tab ("page
      unresponsive") because every stream, images included, was
      inflated in parallel and regex-scanned in one synchronous
-     pass. Extraction is now budgeted, sequential, yielding,
-     progress-reporting and cancellable, and stops once enough
-     text for a source has been collected. */
+     pass. Budgeted yielding extraction on the page thread still
+     froze on a real article, so extraction now runs in a Web
+     Worker: the page only posts the File and receives progress,
+     and cancel/timeout/a silence watchdog terminate the worker.
+     The in-process fallback stays budgeted, sequential and
+     yielding, and stops once enough text is collected. */
   const zlib = require("zlib");
   function pdfFile(name, objects) {
     const parts = [Buffer.from("%PDF-1.5\n", "latin1")];
@@ -366,6 +369,92 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     stream: () => docxBlob.stream(), slice: (a, b) => docxBlob.slice(a, b) });
   assert(docxSrc.text.includes("כותרת המאמר"), "docx text extracted");
   assert(docxSrc.text.includes("גוף המאמר"), "docx body extracted");
+
+  /* pathological PDF: a stream full of unmatched "(" used to
+     scan to the end of the stream per paren (quadratic freeze) */
+  const evilPdf = pdfFile("evil.pdf", [{ stream:
+    "(Valid article text about the heart and the vessels) Tj " +
+    "(".repeat(300000) }]);
+  const evilStart = Date.now();
+  const evilSrc = await PS.extractSourceText(evilPdf);
+  assert(evilSrc.text.includes("Valid article text"),
+    "text before pathological parens extracted");
+  assert(Date.now() - evilStart < 5000,
+    "pathological parens stay bounded, took " +
+    (Date.now() - evilStart) + "ms");
+
+  /* extraction in a Web Worker: the serialised worker code runs
+     standalone (no page globals), progress flows back, and the
+     worker is terminated when done */
+  const sourcesJs = fs.readFileSync(path.join(root, "js/sources.js"), "utf8");
+  assert(!/FileReader/.test(sourcesJs),
+    "no FileReader: media extraction works inside a worker");
+  assert(/new Worker\(/.test(sourcesJs) &&
+    /worker\.terminate\(\)/.test(sourcesJs) &&
+    /source-worker-stuck/.test(sourcesJs),
+    "worker with terminate + silence watchdog");
+  const workerCode = PS.sourceWorkerCode();
+  assert(/self\.onmessage/.test(workerCode),
+    "serialised worker code carries its own bootstrap");
+  let lastWorker = null;
+  context.URL = URL;
+  context.Worker = class {
+    constructor(url) {
+      this.url = url; this.terminated = false; lastWorker = this;
+      const self = { postMessage: (msg) => {
+        if (this.onmessage) this.onmessage({ data: msg }); } };
+      this.self = self;
+      const wctx = { console, setTimeout, clearTimeout, Promise, Blob,
+        TextDecoder, TextEncoder, DecompressionStream, self };
+      wctx.globalThis = wctx;
+      vm.createContext(wctx);
+      vm.runInContext(workerCode, wctx, { filename: "source-worker.js" });
+    }
+    postMessage(data) { this.self.onmessage({ data }); }
+    terminate() { this.terminated = true; }
+  };
+  const workerFile = new File(
+    ["הלב מזרים דם בכל פעימה ופעימה. ".repeat(40)],
+    "מאמר.txt", { type: "text/plain" });
+  assert(PS.sourceExtractionUsesWorker(workerFile),
+    "real File is extracted in the worker");
+  const wProgress = [];
+  const wSrc = await PS.extractSourceText(workerFile,
+    { onProgress: (p) => wProgress.push(p) });
+  assert(wSrc.text.includes("הלב מזרים"), "worker extracted text source");
+  assert(wProgress.length >= 2, "worker reported progress");
+  assert(lastWorker.terminated, "worker terminated after result");
+  const wPdf = await PS.extractSourceText(new File(
+    [await bigPdf.arrayBuffer()], "article.pdf",
+    { type: "application/pdf" }));
+  assert(wPdf.text.includes("Article finding number 0"),
+    "worker extracted the heavy article PDF");
+  assert(lastWorker.terminated, "pdf worker terminated after result");
+  /* media through the worker too (no FileReader there) */
+  const wVid = await PS.extractSourceText(new File(
+    [new Uint8Array([0, 1, 2, 3, 250, 251])], "clip.mp4",
+    { type: "video/mp4" }));
+  assert(wVid.kind === "video" &&
+    wVid.mediaDataUri.startsWith("data:video/mp4;base64,"),
+    "worker embedded media as data URI");
+
+  /* a worker that never answers cannot freeze the page: cancel
+     terminates it and rejects as AbortError */
+  context.Worker = class {
+    constructor() { this.terminated = false; lastWorker = this; }
+    postMessage() { /* stuck inside the file, never replies */ }
+    terminate() { this.terminated = true; }
+  };
+  const c2 = new AbortController();
+  const pendingExtract = PS.extractSourceText(workerFile,
+    { signal: c2.signal });
+  setTimeout(() => c2.abort(), 10);
+  await pendingExtract.then(
+    () => { throw new Error("stuck worker extraction resolved"); },
+    (err) => assert.strictEqual(err.name, "AbortError",
+      "cancel of stuck worker rejects with AbortError"));
+  assert(lastWorker.terminated, "cancel terminates the stuck worker");
+  context.Worker = undefined;
 
   /* UI: pending row with progress + cancel, sequential queue */
   const appJs = fs.readFileSync(path.join(root, "js/app.js"), "utf8");

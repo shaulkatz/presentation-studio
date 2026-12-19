@@ -3,19 +3,31 @@
    Supported: txt/md/csv/json/html/rtf, docx (zip + document.xml),
    pdf (FlateDecode text streams, best effort).
 
-   Extraction must never freeze the page. An article PDF can carry
-   megabytes of image/font streams, and the old code inflated every
-   stream in parallel and regex-scanned the whole file in one
-   synchronous pass, which is exactly how Chrome ends up saying
-   "page unresponsive". So extraction now works under budgets:
-   streams are processed one at a time, image/font/metadata streams
-   are skipped from their dictionary, decompression is capped and
-   streamed, text scanning is linear and yields to the browser
-   between chunks, and extraction stops as soon as enough text for
-   a deck source has been collected (only MAX_PER_FILE chars are
-   ever kept). Progress is reported and the job can be cancelled. */
+   Extraction runs in a Web Worker, never on the page thread.
+   Budgeted, yielding extraction on the main thread still froze
+   Chrome on a real article ("page unresponsive"): one
+   pathological PDF stream can keep a synchronous scan busy far
+   longer than any yield interval. So the whole extractor is a
+   self-contained factory (createSourceExtractor) that is
+   serialised into a Blob worker; the File itself is posted to
+   the worker, progress comes back as messages, and cancel,
+   timeout or a silent-worker watchdog terminate the worker
+   outright. The page stays responsive no matter what the file
+   contains. The same factory is the in-process fallback for
+   environments without Worker/Blob-URL support (tests, very old
+   browsers), still under budgets: one stream at a time,
+   image/font/metadata streams skipped from their dictionary,
+   capped streamed decompression, linear bounded text scanning,
+   and an early stop once enough text for a deck source is in
+   (only MAX_PER_FILE chars are ever kept). */
 (function () {
-  var MAX_PER_FILE = 30000, MAX_TOTAL = 70000;
+  var MAX_TOTAL = 70000;
+  /* Self-contained extraction core. It must not reference anything
+     from this outer scope: its source is serialised into the
+     worker, and the worker test runs exactly that serialised
+     code with no page globals around it. */
+  function createSourceExtractor() {
+  var MAX_PER_FILE = 30000;
   /* Collect a little past the cap so truncation is known, then stop. */
   var TARGET_TEXT = MAX_PER_FILE + 6000;
   var MAX_SOURCE_BYTES = 30 * 1024 * 1024;   /* pdf/docx */
@@ -328,7 +340,12 @@
      Returns {text, end} with end just past the closing paren. */
   function pdfLiteral(content, at) {
     var out = [], depth = 1, i = at + 1;
-    while (i < content.length && depth > 0) {
+    /* Hard cap: a literal that never closes (binary-ish stream,
+       broken producer) must not scan to the end of the stream,
+       and the caller advances to the cap, so a stream full of
+       unmatched parens stays linear instead of quadratic. */
+    var limit = Math.min(content.length, at + 65537);
+    while (i < limit && depth > 0) {
       var ch = content[i];
       if (ch === "\\") {
         var next = content[i + 1] || "";
@@ -389,7 +406,9 @@
             push(parts.join("") + "\n");
           i = Math.max(j, i + 1);
         } else if (ch === "<" && content[i + 1] !== "<") {
-          var gt = content.indexOf(">", i);
+          var gt = -1;
+          for (var h = i + 1; h < Math.min(content.length, i + 8193); h++)
+            if (content[h] === ">") { gt = h; break; }
           if (gt > i && gt - i < 8192 &&
               /^[0-9a-fA-F\s]+$/.test(content.slice(i + 1, gt)) &&
               /^\s*(Tj|'|")/.test(content.slice(gt + 1, gt + 9)))
@@ -471,7 +490,8 @@
           dataEnd = dataAt + declared;
         } else {
           var searchEnd = Math.min(bytes.length,
-            dataAt + MAX_STREAM_COMPRESSED + 16);
+            dataAt + MAX_STREAM_COMPRESSED + 16,
+            starts[n + 1] || bytes.length);
           var windowText = latin1(bytes.slice(dataAt, searchEnd));
           var endAt = windowText.indexOf("endstream");
           if (endAt < 0) {
@@ -518,32 +538,41 @@
   }
 
   var MAX_MEDIA_BYTES = 12 * 1024 * 1024;
+  function bytesToBase64(bytes) {
+    var alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    var parts = [], i;
+    for (i = 0; i + 2 < bytes.length; i += 3) {
+      var n = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+      parts.push(alphabet[(n >> 18) & 63] + alphabet[(n >> 12) & 63] +
+        alphabet[(n >> 6) & 63] + alphabet[n & 63]);
+    }
+    var rest = bytes.length - i;
+    if (rest === 1) {
+      var n1 = bytes[i] << 16;
+      parts.push(alphabet[(n1 >> 18) & 63] + alphabet[(n1 >> 12) & 63] + "==");
+    } else if (rest === 2) {
+      var n2 = (bytes[i] << 16) | (bytes[i + 1] << 8);
+      parts.push(alphabet[(n2 >> 18) & 63] + alphabet[(n2 >> 12) & 63] +
+        alphabet[(n2 >> 6) & 63] + "=");
+    }
+    return parts.join("");
+  }
   function mediaSource(file, kind, job) {
     if (file.size > MAX_MEDIA_BYTES)
       return Promise.reject(new Error("הקובץ " + file.name +
         " גדול מ־12MB. למצגת עצמאית אחת כדאי קובץ קטן יותר."));
-    return new Promise(function (resolve, reject) {
-      var reader = new FileReader();
-      var onAbort = function () {
-        try { reader.abort(); } catch (e) { /* already done */ }
-      };
-      if (job.signal && job.signal.addEventListener)
-        job.signal.addEventListener("abort", onAbort, { once: true });
-      function done() {
-        if (job.signal && job.signal.removeEventListener)
-          job.signal.removeEventListener("abort", onAbort);
-      }
-      reader.onprogress = function (e) {
-        job.report("reading",
-          e && e.lengthComputable ? (e.loaded / e.total) * 100 : null,
-          "קורא את הקובץ");
-      };
-      reader.onload = function () {
-        done();
-        try { job.check(); } catch (err) { reject(err); return; }
+    return readFileBytes(file, MAX_MEDIA_BYTES, job, "קורא את הקובץ")
+      .then(function (bytes) {
+        job.check();
+        job.report("extracting", 90, "מטמיע את הקובץ");
+        var mime = file.type ||
+          (kind === "video" ? "video/mp4" : "audio/mpeg");
+        var dataUri = "data:" + mime + ";base64," + bytesToBase64(bytes);
+        job.check();
         job.report("extracting", 100, "המקור מוכן");
-        resolve({ name: file.name, kind: kind, chars: 0,
-          mediaDataUri: reader.result,
+        return { name: file.name, kind: kind, chars: 0,
+          mediaDataUri: dataUri,
           text: (kind === "video" ? "סרטון" : "קובץ קול") +
             " שהמשתמש העלה כמקור: " + file.name +
             ". שבץ אותו במצגת במקום המתאים לסיפור עם התגית " +
@@ -551,17 +580,12 @@
               ? '<video data-source-media="' + file.name + '" controls></video>'
               : '<audio data-source-media="' + file.name + '" controls></audio>') +
             " בלי src, המערכת תטמיע את הקובץ עצמו. בנה סביבו את ההסבר: " +
-            "מה לצפות או להאזין לו לפני ואחרי." });
-      };
-      reader.onabort = function () { done(); reject(cancelledError()); };
-      reader.onerror = function () {
-        done(); reject(new Error("קריאת הקובץ נכשלה")); };
-      reader.readAsDataURL(file);
-    });
+            "מה לצפות או להאזין לו לפני ואחרי." };
+      });
   }
 
   /* options: {signal, onProgress({phase,percent,message}), timeoutMs} */
-  PS.extractSourceText = function (file, options) {
+  function extractSourceText(file, options) {
     var job = makeJob(options);
     var name = (file && file.name) || "מקור";
     var ext = (name.split(".").pop() || "").toLowerCase();
@@ -607,6 +631,151 @@
           truncated: truncated,
           text: truncated ? text.slice(0, MAX_PER_FILE) : text };
       });
+  };
+  return extractSourceText;
+  }
+
+  /* Worker side: receives the File itself (structured clone),
+     posts progress, then one result or error. It never needs to
+     be polite about stopping: the page terminates it. */
+  function sourceWorkerBootstrap(createExtractor) {
+    var extract = createExtractor();
+    self.onmessage = function (e) {
+      var d = e.data || {};
+      Promise.resolve().then(function () {
+        return extract(d.file, { timeoutMs: d.timeoutMs,
+          onProgress: function (progress) {
+            self.postMessage({ type: "progress", id: d.id,
+              progress: progress });
+          } });
+      }).then(function (result) {
+        self.postMessage({ type: "result", id: d.id, result: result });
+      }, function (err) {
+        self.postMessage({ type: "error", id: d.id, error: {
+          name: err && err.name, message: err && err.message,
+          code: err && err.code } });
+      });
+    };
+  }
+  /* The exact code the worker runs, built from the two functions
+     above so the single-file standalone studio needs no extra
+     worker file and can never drift from the page code. */
+  PS.sourceWorkerCode = function () {
+    return "(" + sourceWorkerBootstrap.toString() + ")(" +
+      createSourceExtractor.toString() + ");";
+  };
+  var localExtract = null;
+  function extractInProcess(file, options) {
+    if (!localExtract) localExtract = createSourceExtractor();
+    return localExtract(file, options);
+  }
+  PS.sourceExtractionUsesWorker = function (file) {
+    return typeof Worker !== "undefined" &&
+      typeof Blob !== "undefined" && file instanceof Blob &&
+      typeof URL !== "undefined" &&
+      typeof URL.createObjectURL === "function";
+  };
+  /* options: {signal, onProgress({phase,percent,message}), timeoutMs}
+     A real File/Blob is extracted in a fresh Web Worker. Cancel,
+     the hard deadline and a 20s silence watchdog all terminate
+     the worker, so even a pathological file that loops forever
+     inside extraction cannot freeze the page: worst case the
+     user gets a clear Hebrew error and a responsive studio. */
+  PS.extractSourceText = function (file, options) {
+    options = options || {};
+    if (options.useWorker === false ||
+        !PS.sourceExtractionUsesWorker(file))
+      return extractInProcess(file, options);
+    var timeoutMs = options.timeoutMs || 60000;
+    return new Promise(function (resolve, reject) {
+      var worker = null, url = null, settled = false;
+      var hardTimer = null, watchdog = null, sawProgress = false;
+      function cleanup() {
+        if (hardTimer) clearTimeout(hardTimer);
+        if (watchdog) clearTimeout(watchdog);
+        if (options.signal && options.signal.removeEventListener)
+          options.signal.removeEventListener("abort", onAbort);
+        if (worker) { try { worker.terminate(); } catch (e) { /* gone */ } }
+        if (url) { try { URL.revokeObjectURL(url); } catch (e) { /* gone */ } }
+      }
+      function settle(fn, value) {
+        if (settled) return;
+        settled = true; cleanup(); fn(value);
+      }
+      function fail(message, name, code) {
+        var e = new Error(message);
+        if (name) e.name = name;
+        if (code) e.code = code;
+        settle(reject, e);
+      }
+      function onAbort() {
+        fail("העלאת המקור בוטלה", "AbortError", "source-cancelled");
+      }
+      function armWatchdog() {
+        if (watchdog) clearTimeout(watchdog);
+        watchdog = setTimeout(function () {
+          fail("קריאת המקור נתקעה בתוך הקובץ ונעצרה כדי שהדף לא ייתקע. " +
+            "נסו גרסת docx או טקסט של המאמר, או קובץ קטן יותר.",
+            "Error", "source-worker-stuck");
+        }, 20000);
+      }
+      if (options.signal && options.signal.aborted) { onAbort(); return; }
+      try {
+        url = URL.createObjectURL(new Blob([PS.sourceWorkerCode()],
+          { type: "text/javascript" }));
+        worker = new Worker(url);
+      } catch (e) {
+        /* Worker construction blocked (rare CSP/old browser):
+           budgeted in-process extraction is the fallback. */
+        cleanup();
+        extractInProcess(file, options).then(resolve, reject);
+        return;
+      }
+      if (options.signal && options.signal.addEventListener)
+        options.signal.addEventListener("abort", onAbort, { once: true });
+      hardTimer = setTimeout(function () {
+        fail("קריאת המקור לקחה יותר מדי זמן ונעצרה. " +
+          "נסו קובץ קטן יותר, או גרסת טקסט/docx של המאמר.",
+          "Error", "source-timeout");
+      }, timeoutMs + 2000);
+      armWatchdog();
+      worker.onmessage = function (e) {
+        var d = e.data || {};
+        if (d.type === "progress") {
+          sawProgress = true; armWatchdog();
+          if (typeof options.onProgress === "function") {
+            try { options.onProgress(d.progress); }
+            catch (err) { /* listener must not kill extraction */ }
+          }
+        } else if (d.type === "result") {
+          settle(resolve, d.result);
+        } else if (d.type === "error") {
+          var info = d.error || {};
+          fail(info.message || "קריאת המקור נכשלה",
+            info.name, info.code);
+        }
+      };
+      worker.onerror = function () {
+        if (settled) return;
+        if (!sawProgress) {
+          /* Worker could not even start (blocked blob worker):
+             fall back once to budgeted in-process extraction. */
+          settled = true; cleanup();
+          extractInProcess(file, options).then(resolve, reject);
+        } else {
+          fail("קריאת המקור נכשלה בתוך הקובץ. " +
+            "נסו גרסת docx או טקסט של המאמר.",
+            "Error", "source-worker-error");
+        }
+      };
+      worker.onmessageerror = worker.onerror;
+      try {
+        worker.postMessage({ id: 1, file: file, timeoutMs: timeoutMs });
+      } catch (e) {
+        settled = true; cleanup();
+        extractInProcess(file, options).then(resolve, reject);
+      }
+    });
   };
   /* ---- source reliability control ----
      The user wants content only from reliable, good sources, true
