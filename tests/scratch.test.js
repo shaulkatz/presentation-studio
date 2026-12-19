@@ -1028,6 +1028,22 @@ function geminiText(text) {
       }
       appendChild(el) { el.parentElement = this; this.children.push(el);
         this.childNodes.push(el); return el; }
+      insertBefore(el, ref) {
+        if (el.parentElement) el.remove();
+        const i = ref ? this.children.indexOf(ref) : -1;
+        if (i < 0) { this.children.push(el); this.childNodes.push(el); }
+        else {
+          this.children.splice(i, 0, el);
+          const ni = this.childNodes.indexOf(ref);
+          this.childNodes.splice(ni < 0 ? this.childNodes.length : ni, 0, el);
+        }
+        el.parentElement = this; return el;
+      }
+      get nextSibling() {
+        if (!this.parentElement) return null;
+        const i = this.parentElement.children.indexOf(this);
+        return this.parentElement.children[i + 1] || null;
+      }
       replaceChild(next, old) {
         const ci = this.children.indexOf(old);
         if (ci >= 0) this.children[ci] = next;
@@ -1888,6 +1904,128 @@ function geminiText(text) {
       assert.ok(cssSrcL.includes(".layers-panel") &&
         cssSrcL.includes(".layer-row.layer-selected"),
         "layers panel styled with a selected-row highlight");
+
+      /* Manual reorder, Canva/Photoshop style: dragging a row
+         (or the arrange buttons) sends ps-reorder-layer with a
+         placement relative to the target row. Siblings move in
+         the DOM: rays in front of the retina group. */
+      fireD("message", { data: { type: "ps-reorder-layer",
+        from: raysLayer.address, to: retinaLayer.address,
+        placement: "front" } });
+      assert.ok(sceneSvg.children.indexOf(raysGroup) >
+        sceneSvg.children.indexOf(retinaGroup),
+        "dragging rays above retina moves it in front in the DOM");
+      const domReorderPost = postedD
+        .filter((d) => d.type === "ps-layer-reordered").pop();
+      assert.ok(domReorderPost && domReorderPost.mode === "dom" &&
+        domReorderPost.placement === "front",
+        "sibling reorder posts a DOM instruction to persist");
+      const raysSelAfter = postedD
+        .filter((d) => d.type === "ps-selection").pop();
+      assert.ok(raysSelAfter.selected &&
+        raysSelAfter.descriptor.name === "rays",
+        "reordered layer stays selected with its new address");
+      fireD("message", { data: { type: "ps-layers-request",
+        slideIndex: 0 } });
+      const layersAfterDom = postedD.filter((d) => d.type === "ps-layers").pop();
+      const raysIdx = layersAfterDom.layers.findIndex(
+        (l) => l.descriptor && l.descriptor.name === "rays");
+      const retinaIdx = layersAfterDom.layers.findIndex(
+        (l) => l.descriptor && l.descriptor.name === "retina");
+      assert.ok(raysIdx >= 0 && retinaIdx >= 0 && raysIdx < retinaIdx,
+        "panel lists rays in front of retina after the drag");
+
+      /* Layers from different parents (a label inside the labels
+         layer, dragged behind the eye image) cannot swap DOM
+         places without breaking layout, so the stack gets
+         explicit z-index in the new order. */
+      /* Real decks position labels absolutely inside the labels
+         layer; without that the layer itself reads as one text
+         leaf and its labels never list separately. */
+      irisLabel.style.position = "absolute";
+      pupilLabel.style.position = "absolute";
+      fireD("message", { data: { type: "ps-layers-request",
+        slideIndex: 0 } });
+      const layersForZ = postedD.filter((d) => d.type === "ps-layers").pop();
+      const irisLayer = layersForZ.layers.find(
+        (l) => l.descriptor && l.descriptor.text === "קשתית");
+      const eyeLayer = layersForZ.layers.find(
+        (l) => l.descriptor && l.descriptor.name === "eye");
+      assert.ok(irisLayer && eyeLayer,
+        "label and eye listed for cross-parent reorder");
+      fireD("message", { data: { type: "ps-reorder-layer",
+        from: irisLayer.address, to: eyeLayer.address,
+        placement: "behind" } });
+      const zReorderPost = postedD
+        .filter((d) => d.type === "ps-layer-reordered").pop();
+      assert.ok(zReorderPost && zReorderPost.mode === "z" &&
+        Array.isArray(zReorderPost.assignments) &&
+        zReorderPost.assignments.length > 2,
+        "cross-parent reorder posts explicit z-index assignments");
+      assert.ok(parseInt(irisLabel.style.zIndex, 10) <
+        parseInt(eyeImg.style.zIndex, 10),
+        "label z-index lands behind the eye");
+      fireD("message", { data: { type: "ps-layers-request",
+        slideIndex: 0 } });
+      const layersAfterZ = postedD.filter((d) => d.type === "ps-layers").pop();
+      const irisIdx = layersAfterZ.layers.findIndex(
+        (l) => l.descriptor && l.descriptor.text === "קשתית");
+      const eyeIdx = layersAfterZ.layers.findIndex(
+        (l) => l.descriptor && l.descriptor.name === "eye");
+      assert.ok(irisIdx > eyeIdx,
+        "panel order follows z-index, label behind eye, no snap-back");
+
+      /* Persisting the reorder into the saved HTML: DOM mode
+         cuts and inserts the exact element; z mode writes only
+         z-index/position into opening tags. */
+      const reorderHtml = "<!DOCTYPE html><html><body>" +
+        '<section class="slide"><div class="a">א</div>' +
+        '<div class="b">ב</div>' +
+        '<div class="labels"><span class="label">קשתית</span></div>' +
+        '<img class="eye" alt="עין"></section></body></html>';
+      const addrOf = (path, tag, occurrence) =>
+        ({ slideIndex: 0, path, tag, occurrence: occurrence || 0 });
+      const domMoved = PS.applyScratchLayerReorder(reorderHtml, {
+        mode: "dom", from: addrOf([1], "DIV", 1),
+        to: addrOf([0], "DIV", 0), placement: "behind" });
+      assert.ok(domMoved &&
+        domMoved.indexOf('class="b"') < domMoved.indexOf('class="a"'),
+        "DOM reorder persists: b behind a in saved HTML");
+      const domFront = PS.applyScratchLayerReorder(reorderHtml, {
+        mode: "dom", from: addrOf([0], "DIV", 0),
+        to: addrOf([1], "DIV", 1), placement: "front" });
+      assert.ok(domFront &&
+        domFront.indexOf('class="a"') > domFront.indexOf('class="b"'),
+        "DOM reorder persists: a in front of b in saved HTML");
+      const zMoved = PS.applyScratchLayerReorder(reorderHtml, {
+        mode: "z", assignments: [
+          { address: addrOf([2, 0], "SPAN"), zIndex: 10,
+            position: "relative" },
+          { address: addrOf([3], "IMG"), zIndex: 20, position: "" }] });
+      assert.ok(zMoved &&
+        /<span class="label" style="[^"]*z-index:10;[^"]*position:relative/.test(zMoved) &&
+        /<img class="eye" alt="עין" style="z-index:20;">/.test(zMoved),
+        "z reorder persists z-index and position, got " + zMoved);
+      assert.strictEqual(PS.applyScratchLayerReorder(reorderHtml, {
+        mode: "dom", from: addrOf([2, 0], "SPAN"),
+        to: addrOf([3], "IMG"), placement: "front" }), null,
+        "DOM reorder across parents is refused, never guessed");
+
+      /* Panel UI: drag handle, drop indicator, front/back
+         markers, selected badge and arrange buttons. */
+      assert.ok(editorSrcL.includes("layer-handle") &&
+        editorSrcL.includes("layer-drop-before") &&
+        editorSrcL.includes("ps-reorder-layer") &&
+        editorSrcL.includes("קדמת השקף") &&
+        editorSrcL.includes("רקע השקף") &&
+        editorSrcL.includes("לקדמה") &&
+        editorSrcL.includes("לאחורה"),
+        "layers panel has drag, drop line, markers and arrange buttons");
+      assert.ok(cssSrcL.includes(".layer-handle") &&
+        cssSrcL.includes(".layer-drop-before") &&
+        cssSrcL.includes(".layer-actions") &&
+        cssSrcL.includes(".layer-badge-selected"),
+        "layers panel drag and arrange styling present");
       delete docD.elementsFromPoint;
     }
     /* Undo/redo end to end, the reported bug: move an element on

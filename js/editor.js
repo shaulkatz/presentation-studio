@@ -31,18 +31,31 @@
     var el = $("aiEditScope");
     if (el) el.textContent = aiEditScopeText();
   }
-  /* Layers panel: the bridge enumerates the current slide's
-     layers (the parent cannot read the sandboxed iframe DOM);
-     clicking a row selects that exact element in the stage,
-     frame and handles around it only, and the selected row is
-     highlighted so it is always clear what is selected. */
+  /* Layers panel, Canva/Photoshop style: the bridge enumerates
+     the current slide's layers topmost first (the parent cannot
+     read the sandboxed iframe DOM). The list reads like the
+     slide stack itself: the top row is in front of everything,
+     the bottom row behind everything, with front/back markers
+     at both ends. Clicking a row selects that exact element in
+     the stage (frame and handles around it only) and marks the
+     row selected; hovering highlights it. Rows drag by their
+     handle (or anywhere with the mouse) to a new place in the
+     stack with a drop line showing exactly where the layer
+     will land, and the arrange buttons / Alt+arrows move the
+     selected layer one step or all the way to front/back. */
   var scratchLayers = null; /* {slideIndex, html, layers} */
+  var layerDragEndedAt = 0;
+  var layerDragActive = false;
   function layerRowName(layer) {
     var d = layer.descriptor || {};
     return d.name || d.alt || d.label || d.id ||
       (d.text ? d.text.slice(0, 40) : "") ||
       (d.className ? d.className.split(/\s+/)[0] : "") ||
       String(d.tag || "element").toLowerCase();
+  }
+  function layerKindIcon(kind) {
+    return { "טקסט": "T", "תמונה": "▣", "תרשים": "◇",
+      "חלק תרשים": "◆", "טבלה": "▦", "מדיה": "▶" }[kind] || "▭";
   }
   function sameAddress(a, b) {
     return !!a && !!b && a.slideIndex === b.slideIndex &&
@@ -57,7 +70,20 @@
     postToStage({ type: "ps-layers-request",
       slideIndex: PS.state.slideIndex });
   }
+  function requestLayerReorder(layers, fromIndex, toIndex, placement) {
+    if (fromIndex < 0 || toIndex < 0 || fromIndex === toIndex ||
+        !layers[fromIndex] || !layers[toIndex]) return;
+    postToStage({ type: "ps-highlight-layer", address: null });
+    postToStage({ type: "ps-reorder-layer",
+      from: layers[fromIndex].address,
+      to: layers[toIndex].address, placement: placement });
+  }
   function renderScratchLayers() {
+    /* Never rebuild the list mid-drag: selecting the row at
+       drag start makes the bridge reply ps-selection, and a
+       re-render here would destroy the dragged row and its
+       pointer capture. The drop re-renders with the new order. */
+    if (layerDragActive) return;
     var wrap = $("scratchLayers");
     if (!wrap) return;
     wrap.innerHTML = "";
@@ -80,34 +106,72 @@
       wrap.appendChild(empty);
       return;
     }
-    current.forEach(function (layer) {
-      var row = document.createElement("button");
-      row.type = "button";
-      row.className = "layer-row" +
-        (sameAddress(layer.address, scratchAiSelection)
-          ? " layer-selected" : "");
+    var selectedIndex = -1;
+    current.forEach(function (layer, i) {
+      if (sameAddress(layer.address, scratchAiSelection))
+        selectedIndex = i;
+    });
+    function edgeMarker(text, cls) {
+      var edge = document.createElement("div");
+      edge.className = "layer-edge " + cls;
+      edge.textContent = text;
+      return edge;
+    }
+    wrap.appendChild(edgeMarker("▲ קדמת השקף, מעל הכול", "layer-edge-front"));
+    var rows = [];
+    current.forEach(function (layer, index) {
+      var isSelected = index === selectedIndex;
+      var row = document.createElement("div");
+      row.className = "layer-row" + (isSelected ? " layer-selected" : "");
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", isSelected ? "true" : "false");
+      row.tabIndex = 0;
+      row.title = layerRowName(layer) +
+        " — לחיצה לבחירה, גרירה לשינוי סדר";
       row.style.paddingInlineStart =
-        (8 + Math.min(4, layer.depth || 0) * 14) + "px";
-      row.title = layerRowName(layer);
+        (6 + Math.min(4, layer.depth || 0) * 12) + "px";
+      var handle = document.createElement("span");
+      handle.className = "layer-handle";
+      handle.textContent = "⠿";
+      handle.title = "גררו לשינוי סדר השכבה";
+      var icon = document.createElement("span");
+      icon.className = "layer-icon";
+      icon.textContent = layerKindIcon(layer.kind);
+      icon.title = layer.kind || "";
+      var main = document.createElement("span");
+      main.className = "layer-main";
       var name = document.createElement("span");
       name.className = "layer-name";
       name.textContent = layerRowName(layer);
       var meta = document.createElement("span");
       meta.className = "layer-meta";
-      meta.textContent = (layer.kind || "") + " · " +
-        String((layer.descriptor || {}).tag || "").toLowerCase() +
+      meta.textContent = (layer.kind || "") +
         (layer.width ? " · " + layer.width + "×" + layer.height : "");
-      row.appendChild(name);
-      row.appendChild(meta);
-      row.addEventListener("click", function () {
-        /* Optimistic highlight; the bridge's ps-selection reply
-           confirms the exact element and scopes AI edit to it. */
-        Array.prototype.forEach.call(wrap.children, function (r) {
-          if (r.classList) r.classList.remove("layer-selected");
+      main.appendChild(name);
+      main.appendChild(meta);
+      row.appendChild(handle);
+      row.appendChild(icon);
+      row.appendChild(main);
+      if (index === 0 || index === current.length - 1 || isSelected) {
+        var badge = document.createElement("span");
+        badge.className = "layer-badge" +
+          (isSelected ? " layer-badge-selected" : "");
+        badge.textContent = isSelected ? "✓ נבחר"
+          : index === 0 ? "הכי קדימה" : "הכי אחורה";
+        row.appendChild(badge);
+      }
+      function selectRow() {
+        rows.forEach(function (r) {
+          r.classList.remove("layer-selected");
+          r.setAttribute("aria-selected", "false");
         });
         row.classList.add("layer-selected");
-        postToStage({ type: "ps-select-layer",
-          address: layer.address });
+        row.setAttribute("aria-selected", "true");
+        postToStage({ type: "ps-select-layer", address: layer.address });
+      }
+      row.addEventListener("click", function () {
+        if (Date.now() - layerDragEndedAt < 250) return;
+        selectRow();
       });
       row.addEventListener("mouseenter", function () {
         postToStage({ type: "ps-highlight-layer",
@@ -116,8 +180,131 @@
       row.addEventListener("mouseleave", function () {
         postToStage({ type: "ps-highlight-layer", address: null });
       });
+      row.addEventListener("keydown", function (e) {
+        if (e.altKey && e.key === "ArrowUp") {
+          e.preventDefault();
+          requestLayerReorder(current, index, index - 1, "front");
+        } else if (e.altKey && e.key === "ArrowDown") {
+          e.preventDefault();
+          requestLayerReorder(current, index, index + 1, "behind");
+        } else if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          selectRow();
+        }
+      });
+      /* Drag the row to a new place in the stack. Pointer-based
+         (HTML5 drag is unreliable in RTL lists and on touch):
+         the row follows the pointer, a line marks the exact
+         insertion point, and release reorders there. A plain
+         click still just selects; touch drags by the handle so
+         the list itself stays scrollable. */
+      row.addEventListener("pointerdown", function (e) {
+        if (e.button != null && e.button !== 0) return;
+        var onHandle = e.target === handle;
+        if (e.pointerType === "touch" && !onHandle) return;
+        var startY = e.clientY, dragging = false, insertAt = index;
+        try { row.setPointerCapture(e.pointerId); } catch (err) {}
+        function clearDropMarks() {
+          rows.forEach(function (r) {
+            r.classList.remove("layer-drop-before", "layer-drop-after");
+          });
+        }
+        function onMove(ev) {
+          var dy = ev.clientY - startY;
+          if (!dragging && Math.abs(dy) < 5) return;
+          if (!dragging) {
+            dragging = true;
+            layerDragActive = true;
+            row.classList.add("layer-dragging");
+            selectRow();
+          }
+          ev.preventDefault();
+          row.style.transform = "translateY(" + dy + "px)";
+          var wrapRect = wrap.getBoundingClientRect();
+          if (ev.clientY < wrapRect.top + 28) wrap.scrollTop -= 8;
+          else if (ev.clientY > wrapRect.bottom - 28) wrap.scrollTop += 8;
+          insertAt = rows.length;
+          for (var i = 0; i < rows.length; i++) {
+            var r = rows[i].getBoundingClientRect();
+            if (ev.clientY < r.top + r.height / 2) { insertAt = i; break; }
+          }
+          clearDropMarks();
+          if (insertAt < rows.length)
+            rows[insertAt].classList.add("layer-drop-before");
+          else if (rows.length)
+            rows[rows.length - 1].classList.add("layer-drop-after");
+        }
+        function onUp() {
+          row.removeEventListener("pointermove", onMove);
+          row.removeEventListener("pointerup", onUp);
+          row.removeEventListener("pointercancel", onUp);
+          row.style.transform = "";
+          row.classList.remove("layer-dragging");
+          clearDropMarks();
+          if (!dragging) return;
+          dragging = false;
+          layerDragActive = false;
+          layerDragEndedAt = Date.now();
+          if (insertAt === index || insertAt === index + 1) {
+            renderScratchLayers();
+            return;
+          }
+          if (insertAt < index)
+            requestLayerReorder(current, index, insertAt, "front");
+          else
+            requestLayerReorder(current, index, insertAt - 1, "behind");
+        }
+        row.addEventListener("pointermove", onMove);
+        row.addEventListener("pointerup", onUp);
+        row.addEventListener("pointercancel", onUp);
+      });
+      rows.push(row);
       wrap.appendChild(row);
     });
+    wrap.appendChild(edgeMarker("▼ רקע השקף, מאחורי הכול", "layer-edge-back"));
+    /* Arrange buttons for the selected layer, like Photoshop's
+       Bring to Front / Send to Back: no dragging required. */
+    var actions = document.createElement("div");
+    actions.className = "layer-actions";
+    [
+      { label: "⤒ לקדמה", title: "הבא את השכבה הנבחרת לקדמת השקף",
+        disabled: selectedIndex <= 0,
+        run: function () {
+          requestLayerReorder(current, selectedIndex, 0, "front"); } },
+      { label: "▲ שכבה קדימה", title: "הזז את השכבה הנבחרת מקום אחד קדימה",
+        disabled: selectedIndex <= 0,
+        run: function () {
+          requestLayerReorder(current, selectedIndex,
+            selectedIndex - 1, "front"); } },
+      { label: "▼ שכבה אחורה", title: "הזז את השכבה הנבחרת מקום אחד אחורה",
+        disabled: selectedIndex < 0 ||
+          selectedIndex >= current.length - 1,
+        run: function () {
+          requestLayerReorder(current, selectedIndex,
+            selectedIndex + 1, "behind"); } },
+      { label: "⤓ לאחורה", title: "שלח את השכבה הנבחרת לרקע השקף",
+        disabled: selectedIndex < 0 ||
+          selectedIndex >= current.length - 1,
+        run: function () {
+          requestLayerReorder(current, selectedIndex,
+            current.length - 1, "behind"); } }
+    ].forEach(function (spec) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "layer-action-btn";
+      btn.textContent = spec.label;
+      btn.title = spec.title;
+      btn.disabled = spec.disabled;
+      btn.addEventListener("click", spec.run);
+      actions.appendChild(btn);
+    });
+    wrap.appendChild(actions);
+    if (selectedIndex < 0) {
+      var hint = document.createElement("p");
+      hint.className = "modal-hint layer-actions-hint";
+      hint.textContent = "בחרו שכבה כדי לסדר אותה, או גררו שורה למקום חדש.";
+      wrap.appendChild(hint);
+    }
   }
   /* AI edit state lives outside the properties panel: renderProps
      rebuilds that panel on every slide change, so a status kept
@@ -830,9 +1017,11 @@
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
         "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
         '<div class="layers-panel"><b>שכבות השקף</b>' +
-        '<p class="modal-hint">לחיצה על שכבה בוחרת אותה על השקף, ' +
-        'עם מסגרת סביבה בלבד. השכבה הנבחרת מסומנת כאן וממקדת ' +
-        'את עריכת ה־AI.</p>' +
+        '<p class="modal-hint">השורה העליונה בקדמת השקף, התחתונה מאחור. ' +
+        'לחיצה בוחרת שכבה על השקף, גרירת שורה למעלה או למטה משנה ' +
+        'את סדר השכבות, והכפתורים מתחת לרשימה מביאים את השכבה ' +
+        'הנבחרת לקדמה או שולחים אותה לאחורה. השכבה הנבחרת מסומנת ' +
+        'כאן וממקדת את עריכת ה־AI.</p>' +
         '<div id="scratchLayers" class="layers-list"></div></div>' +
         '<div class="ai-edit-box"><b>עריכה עם AI</b>' +
         '<p class="modal-hint" id="aiEditScope"></p>' +
@@ -1485,6 +1674,33 @@
         : null;
       updateAiEditScopeHint();
       renderScratchLayers();
+      return;
+    }
+    if (d.type === "ps-layer-reorder-failed") {
+      PS.toast("סדר השכבות לא שונה: השכבה לא נמצאה בשקף");
+      return;
+    }
+    if (d.type === "ps-layer-reordered" && isHtml()) {
+      var reordered = PS.applyScratchLayerReorder
+        ? PS.applyScratchLayerReorder(PS.state.deck.html, d) : null;
+      if (!reordered || reordered === PS.state.deck.html ||
+          PS.countScratchSlides(reordered) !== PS.state.deck.slides.length) {
+        /* The bridge already moved it on stage; if the saved
+           HTML cannot take the same instruction, reload the
+           stage so what is shown is what is saved. */
+        PS.toast("סדר השכבות לא נשמר במצגת");
+        if (PS.invalidateScratchStage) PS.invalidateScratchStage();
+        PS.renderStage();
+        requestScratchLayers();
+        return;
+      }
+      PS.pushHistory();
+      PS.state.deck.html = reordered;
+      stageFrameHtml = reordered;
+      if (scratchLayers) scratchLayers.html = reordered;
+      scheduleThumbRefresh([d.slideIndex || 0]);
+      PS.autosave();
+      PS.toast("סדר השכבות עודכן ונשמר. Ctrl+Z לביטול");
       return;
     }
     if (d.type === "ps-nudge-active") {

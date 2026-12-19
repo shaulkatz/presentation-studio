@@ -2451,6 +2451,9 @@
     "if(tag==='TABLE')return 'טבלה';" +
     "if(tag==='CANVAS'||tag==='VIDEO')return 'מדיה';" +
     "return 'בלוק';}" +
+    "function layerZ(el){var z='';try{z=getComputedStyle(el).zIndex||'';}" +
+    "catch(e){}if(!z&&el.style)z=el.style.zIndex||'';" +
+    "var n=parseInt(z,10);return isFinite(n)?n:null;}" +
     "function collectLayers(slideIndex){var slide=slides()[slideIndex];" +
     "if(!slide)return[];var sr=slide.getBoundingClientRect();" +
     "var slideArea=Math.max(1,rectArea(sr));var layers=[];" +
@@ -2458,7 +2461,7 @@
     "var addr=address(el);if(!addr)return;" +
     "var r=el.getBoundingClientRect();" +
     "layers.push({address:addr,descriptor:descriptorOf(el)," +
-    "kind:layerKind(el),depth:depth," +
+    "kind:layerKind(el),depth:depth,z:layerZ(el)," +
     "width:Math.round(r.width),height:Math.round(r.height)});}" +
     "function walkSvg(el,depth){for(var i=0;i<el.children.length;i++){" +
     "var child=el.children[i],tag=child.tagName.toUpperCase();" +
@@ -2491,7 +2494,16 @@
     "!(r.width>=sr.width*0.95&&r.height>=sr.height*0.95))" +
     "push(el,depth);}" +
     "for(var k=0;k<slide.children.length;k++)visit(slide.children[k],0);" +
-    "return layers.reverse();}" +
+    "/* Topmost first, by real paint order as far as it can be" +
+    "   read: explicit z-index wins over document order, so a" +
+    "   label the deck lifted with z-index lists in front of the" +
+    "   image beneath it, and a layer the user reordered (which" +
+    "   writes explicit z-index) keeps its new place in the" +
+    "   panel instead of snapping back to document order. */" +
+    "var ordered=layers.reverse().map(function(l,i){return {l:l,i:i};});" +
+    "ordered.sort(function(a,b){var za=a.l.z==null?0:a.l.z," +
+    "zb=b.l.z==null?0:b.l.z;return zb-za||a.i-b.i;});" +
+    "return ordered.map(function(x){return x.l;});}" +
     "function postLayers(slideIndex){try{parent.postMessage(" +
     "{type:'ps-layers',slideIndex:slideIndex," +
     "layers:collectLayers(slideIndex)},'*');}catch(e){}}" +
@@ -2508,6 +2520,58 @@
     "layerHover.classList.remove('ps-drag-hover');layerHover=el;" +
     "if(layerHover&&layerHover!==selected)" +
     "layerHover.classList.add('ps-drag-hover');}" +
+    "/* Manual layer reorder from the panel (drag a row, or the" +
+    "   arrange buttons): placement 'front' puts the layer in" +
+    "   front of the target row, 'behind' behind it, exactly" +
+    "   where the drop indicator showed. Siblings move in the" +
+    "   DOM (exact paint order, SVG groups included). Layers" +
+    "   from different parents cannot swap DOM places without" +
+    "   breaking layout contexts, so the whole listed stack" +
+    "   gets explicit z-index in the new order (position" +
+    "   relative only where static, layout untouched) and the" +
+    "   panel order becomes the real paint order. The parent" +
+    "   persists the same instruction into the saved HTML and" +
+    "   pushes undo history; a failure posts back and the" +
+    "   parent reloads the stage so nothing half-applies. */" +
+    "function sameLayerAddress(a,b){return !!a&&!!b&&" +
+    "a.slideIndex===b.slideIndex&&" +
+    "JSON.stringify(a.path||[])===JSON.stringify(b.path||[]);}" +
+    "function reorderLayer(d){var from=locateAddress(d.from);" +
+    "var to=locateAddress(d.to);" +
+    "function fail(){try{parent.postMessage(" +
+    "{type:'ps-layer-reorder-failed'},'*');}catch(e){}}" +
+    "if(!from||!to||from===to||from.contains(to)||to.contains(from))" +
+    "{fail();return;}" +
+    "flushNudge();highlightLayer(null);" +
+    "var slideIndex=d.from.slideIndex;" +
+    "if(from.parentElement&&from.parentElement===to.parentElement){" +
+    "var parentEl=from.parentElement;" +
+    "if(d.placement==='front')parentEl.insertBefore(from,to.nextSibling);" +
+    "else parentEl.insertBefore(from,to);" +
+    "try{parent.postMessage({type:'ps-layer-reordered',mode:'dom'," +
+    "slideIndex:slideIndex,from:d.from,to:d.to," +
+    "placement:d.placement},'*');}catch(e){}}" +
+    "else{var layers=collectLayers(slideIndex);" +
+    "var fi=-1;layers.forEach(function(l,i){" +
+    "if(sameLayerAddress(l.address,d.from))fi=i;});" +
+    "if(fi<0){fail();return;}" +
+    "var item=layers.splice(fi,1)[0];var ti=-1;" +
+    "layers.forEach(function(l,i){" +
+    "if(sameLayerAddress(l.address,d.to))ti=i;});" +
+    "if(ti<0){fail();return;}" +
+    "layers.splice(d.placement==='front'?ti:ti+1,0,item);" +
+    "var assignments=[];" +
+    "layers.forEach(function(layer,i){var el=locateAddress(layer.address);" +
+    "if(!el)return;var z=(layers.length-i)*10;var pos='';" +
+    "try{pos=getComputedStyle(el).position||'';}catch(e){}" +
+    "if(!pos&&el.style)pos=el.style.position||'';" +
+    "var setPos=(!pos||pos==='static')?'relative':'';" +
+    "el.style.zIndex=String(z);if(setPos)el.style.position=setPos;" +
+    "assignments.push({address:layer.address,zIndex:z,position:setPos});});" +
+    "try{parent.postMessage({type:'ps-layer-reordered',mode:'z'," +
+    "slideIndex:slideIndex,from:d.from,to:d.to," +
+    "placement:d.placement,assignments:assignments},'*');}catch(e){}}" +
+    "select(from);postLayers(slideIndex);}" +
     "/* Smart-guide targets, frozen at drag start: slide edges and" +
     "   center, plus edges/centers of the other visible elements on" +
     "   the slide (media, text boxes, leaf blocks), so two boxes can" +
@@ -2784,6 +2848,7 @@
     "if(layerEl){flushNudge();highlightLayer(null);select(layerEl);}}" +
     "else if(d.type==='ps-highlight-layer')" +
     "highlightLayer(d.address?locateAddress(d.address):null);" +
+    "else if(d.type==='ps-reorder-layer')reorderLayer(d);" +
     "else if(d.type==='ps-goto'){flushNudge();select(null);" +
     "highlightLayer(null);var gotoIndex=d.index||0;" +
     "setTimeout(function(){postLayers(gotoIndex);},60);}});" +
@@ -3424,6 +3489,91 @@
       if (next) src = next;
     });
     return src;
+  };
+
+  /* Persist a manual layer reorder from the layers panel.
+     mode "dom": siblings swap document order by cutting the
+     element's exact byte range and inserting it before/after
+     the target sibling; every other byte is untouched.
+     mode "z": layers from different parents got explicit
+     z-index (and position:relative where static) in the new
+     stack order; only those opening tags change. Addresses
+     must match exactly by path, never by occurrence fallback,
+     so a reorder can never move the wrong element. */
+  PS.applyScratchLayerReorder = function (html, edit) {
+    if (!html || !edit) return null;
+    var src = String(html);
+    /* One parse for every address: locating each element in its
+       own tree made the same-parent check compare nodes from
+       different parses and always fail. Exact path only, no
+       occurrence fallback, so the wrong element never moves. */
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    function exact(address) {
+      if (!address) return null;
+      var slide = slides[address.slideIndex];
+      if (!slide) return null;
+      var target = slide;
+      var path = Array.isArray(address.path) ? address.path : [];
+      for (var i = 0; i < path.length; i++) {
+        target = target && target.children[path[i]];
+        if (!target) return null;
+      }
+      var tag = String(address.tag || "").toLowerCase();
+      if (!target || target === slide || (tag && target.tag !== tag))
+        return null;
+      return target;
+    }
+    if (edit.mode === "dom") {
+      var from = exact(edit.from), to = exact(edit.to);
+      if (!from || !to || from === to) return null;
+      if (!from.parent || from.parent !== to.parent) return null;
+      var outer = nodeOuter(src, from);
+      var insertAt = edit.placement === "front"
+        ? to.outerEnd : to.tagStart;
+      var cut = src.slice(0, from.tagStart) + src.slice(from.outerEnd);
+      if (from.tagStart < insertAt)
+        insertAt -= from.outerEnd - from.tagStart;
+      return cut.slice(0, insertAt) + outer + cut.slice(insertAt);
+    }
+    if (edit.mode === "z" && Array.isArray(edit.assignments)) {
+      function setProp(css, prop, value) {
+        var re = new RegExp("(^|;)\\s*" + prop + "\\s*:[^;]*", "i");
+        css = css.replace(re, "$1");
+        if (value)
+          css = css.replace(/;?\s*$/, ";") + prop + ":" + value + ";";
+        return css.replace(/^;/, "");
+      }
+      var edits = [];
+      edit.assignments.slice(0, 200).forEach(function (a) {
+        if (!a || !a.address || !isFinite(parseInt(a.zIndex, 10))) return;
+        var node = exact(a.address);
+        if (node) edits.push({ node: node, assignment: a });
+      });
+      if (!edits.length) return null;
+      /* Opening-tag edits back to front, so byte offsets of the
+         edits still to apply never shift. */
+      edits.sort(function (x, y) { return y.node.tagStart - x.node.tagStart; });
+      edits.forEach(function (e) {
+        var opening = src.slice(e.node.tagStart, e.node.tagEnd);
+        var styleMatch = opening.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+        var style = styleMatch ? styleMatch[2] : "";
+        style = setProp(style, "z-index",
+          String(parseInt(e.assignment.zIndex, 10)));
+        if (e.assignment.position === "relative")
+          style = setProp(style, "position", "relative");
+        var newOpening = styleMatch
+          ? opening.replace(/\sstyle\s*=\s*(["'])[\s\S]*?\1/i,
+              ' style="' + style.replace(/"/g, "&quot;") + '"')
+          : opening.replace(/\s*\/?>$/,
+              ' style="' + style.replace(/"/g, "&quot;") + '"' +
+              (opening.endsWith("/>") ? "/>" : ">"));
+        src = src.slice(0, e.node.tagStart) + newOpening +
+          src.slice(e.node.tagEnd);
+      });
+      return src;
+    }
+    return null;
   };
 
   /* HTML for display in the editor/presenter iframe, starting at a
