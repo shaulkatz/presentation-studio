@@ -448,7 +448,14 @@
     thumbLoading = true;
     var gen = thumbLoadGen;
     var run = function () {
-      if (gen !== thumbLoadGen) { thumbLoading = false; return; }
+      /* A rebuild (add/duplicate/delete) replaced the queue
+         while previews were still loading: scheduleThumbLoads
+         saw thumbLoading and returned, and this stale run then
+         stopped without restarting, so the new rail's previews
+         never loaded and the side kept showing the old order. */
+      if (gen !== thumbLoadGen) {
+        thumbLoading = false; scheduleThumbLoads(); return;
+      }
       var item = thumbLoadQueue.shift();
       if (!item) { thumbLoading = false; return; }
       if (!item.node.parentNode) { run(); return; }
@@ -837,6 +844,17 @@
     scratchAiSelection = null;
     if (PS.invalidateScratchThumbs) PS.invalidateScratchThumbs();
     PS.renderAll(); PS.autosave();
+    scrollActiveThumb();
+  }
+  /* The rail must show where the stage stands: after adding a
+     slide the active ring moved but could sit off-screen in a
+     long rail, so the side looked unchanged while the stage
+     was already on the new slide. */
+  function scrollActiveThumb() {
+    var wrap = $("thumbs");
+    var thumb = wrap && wrap.children[PS.state.slideIndex];
+    if (thumb && thumb.scrollIntoView)
+      thumb.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function scratchSlideAction(act, i) {
     var deck = PS.state.deck;
@@ -1910,6 +1928,7 @@
     PS.state.previewStep = null;
     PS.state.selectedId = null;
     PS.renderAll();
+    scrollActiveThumb();
   };
 
   function onScratchMessage(e) {

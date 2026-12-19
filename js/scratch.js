@@ -2872,17 +2872,101 @@
      the bridge, thumbnails and export all see it like any
      other slide. Duplicate copies the exact section; delete
      removes exactly it. Everything else stays byte-for-byte. */
+  /* End of the slide section starting at `start`, counting only
+     real section tags: a "</section>" inside a deck script
+     string, a comment or a template is not markup, and counting
+     it ended the slide early (or a "<section" in a script
+     deepened it past the next slide), so the new slide landed
+     nested inside another slide or at the end of the deck and
+     every position after it was off by one. Same scanner rules
+     as topLevelSlideStarts. */
   function exactSlideEnd(src, start) {
-    var re = /<\/?section\b[^>]*>/gi;
-    re.lastIndex = start;
-    var depth = 0, m;
-    while ((m = re.exec(src)) !== null) {
-      if (m[0].charAt(1) === "/") {
+    var depth = 0, i = start;
+    while (i < src.length) {
+      var lt = src.indexOf("<", i);
+      if (lt < 0) break;
+      if (src.startsWith("<!--", lt)) {
+        var commentEnd = src.indexOf("-->", lt + 4);
+        i = commentEnd < 0 ? src.length : commentEnd + 3;
+        continue;
+      }
+      var m = src.slice(lt).match(/^<(\/?)([a-zA-Z][\w-]*)/);
+      if (!m) { i = lt + 1; continue; }
+      var j = lt + m[0].length, quote = "";
+      while (j < src.length) {
+        var ch = src.charAt(j);
+        if (quote) { if (ch === quote) quote = ""; }
+        else if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === ">") break;
+        j++;
+      }
+      if (j >= src.length) break;
+      var tag = src.slice(lt, j + 1);
+      var closing = m[1] === "/";
+      var name = m[2].toLowerCase();
+      i = j + 1;
+      if (!closing && /^(script|style|textarea|title|template|noscript)$/
+          .test(name) && !/\/>$/.test(tag)) {
+        var rawEnd = src.toLowerCase().indexOf("</" + name, i);
+        if (rawEnd < 0) break;
+        var rawClose = src.indexOf(">", rawEnd);
+        i = rawClose < 0 ? src.length : rawClose + 1;
+        continue;
+      }
+      if (name !== "section") continue;
+      if (closing) {
         depth--;
-        if (depth === 0) return m.index + m[0].length;
-      } else if (!/\/>$/.test(m[0])) depth++;
+        if (depth === 0) return j + 1;
+      } else if (!/\/>$/.test(tag)) depth++;
     }
     return -1;
+  }
+  /* Printed folio numbers ("03 — 15") are static text inside
+     each slide. Inserting a slide made every following folio
+     lie about its position and the total, so the stage said
+     slide 3 while the rail (correctly) highlighted 4. After an
+     add/duplicate/delete, a folio that exactly described the
+     slide's old position is rewritten to its new one, padding
+     and separator preserved; any other number is content and
+     is never touched. `origins[k]` is the old index of the
+     slide now at k, or -1 for the newly added one. */
+  function renumberFolios(html, origins, oldCount) {
+    var src = String(html || "");
+    var starts = PS.topLevelSlideStarts(src);
+    if (starts.length !== origins.length) return src;
+    var out = "", cursor = 0;
+    starts.forEach(function (s, k) {
+      var end = exactSlideEnd(src, s.at);
+      if (end < 0) end = k + 1 < starts.length
+        ? starts[k + 1].at : src.length;
+      out += src.slice(cursor, s.at);
+      var body = src.slice(s.at, end);
+      var origin = origins[k];
+      if (origin >= 0 && (origin !== k || oldCount !== origins.length)) {
+        var re = new RegExp(">(\\s*)(0*" + (origin + 1) + ")" +
+          "(\\s*(?:[—–\\-/]|מתוך)\\s*)0*" + oldCount + "(\\s*)<", "g");
+        body = body.replace(re, function (m, pre, num, sep, post) {
+          var pad = num.length > 1 && num.charAt(0) === "0"
+            ? num.length : 0;
+          var n = String(k + 1);
+          while (n.length < pad) n = "0" + n;
+          var t = String(origins.length);
+          while (t.length < pad) t = "0" + t;
+          return ">" + pre + n + sep + t + post + "<";
+        });
+      }
+      out += body;
+      cursor = end;
+    });
+    return out + src.slice(cursor);
+  }
+  function originsAfter(count, at, kind) {
+    var origins = [];
+    for (var i = 0; i < count; i++) origins.push(i);
+    if (kind === "add") origins.splice(at + 1, 0, -1);
+    else if (kind === "dup") origins.splice(at + 1, 0, at);
+    else if (kind === "del") origins.splice(at, 1);
+    return origins;
   }
   function scratchSlideSpan(html, index) {
     var src = String(html || "");
@@ -2902,7 +2986,11 @@
       ? PS.scratchDeckBackground(span.src) : "#14161f";
     var lum = /^#[0-9a-f]{6}$/i.test(bg) ? hexLuminance(bg) : null;
     var ink = lum != null && lum > 0.45 ? "#16181f" : "#f4f1e8";
-    var slide = '\n<section class="slide ps-added-slide" ' +
+    /* data-slide is part of the deck contract: deck scripts
+       that navigate by [data-slide] never saw a slide without
+       it, so their counter and goto were off by one from the
+       insertion point on, while the rail counted it. */
+    var slide = '\n<section class="slide ps-added-slide" data-slide ' +
       'style="width:1280px;height:720px;box-sizing:border-box;' +
       'padding:72px 88px;background:' + bg + ';color:' + ink + ';' +
       'font-family:inherit;overflow:hidden">' +
@@ -2911,20 +2999,25 @@
       '<p style="font-size:30px;line-height:1.6;margin:0">' +
       'טקסט השקופית</p>' +
       '<aside class="notes"></aside></section>\n';
-    return span.src.slice(0, span.end) + slide +
-      span.src.slice(span.end);
+    return renumberFolios(
+      span.src.slice(0, span.end) + slide + span.src.slice(span.end),
+      originsAfter(span.count, span.index, "add"), span.count);
   };
   PS.duplicateScratchSlide = function (html, index) {
     var span = scratchSlideSpan(html, index);
     if (!span) return null;
     var copy = span.src.slice(span.start, span.end);
-    return span.src.slice(0, span.end) + "\n" + copy +
-      span.src.slice(span.end);
+    return renumberFolios(
+      span.src.slice(0, span.end) + "\n" + copy +
+        span.src.slice(span.end),
+      originsAfter(span.count, span.index, "dup"), span.count);
   };
   PS.deleteScratchSlide = function (html, index) {
     var span = scratchSlideSpan(html, index);
     if (!span || span.count <= 1) return null;
-    return span.src.slice(0, span.start) + span.src.slice(span.end);
+    return renumberFolios(
+      span.src.slice(0, span.start) + span.src.slice(span.end),
+      originsAfter(span.count, span.index, "del"), span.count);
   };
 
   /* ---------- direct text editing in the editor ----------

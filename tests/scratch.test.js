@@ -3434,12 +3434,59 @@ function geminiText(text) {
           "only the deleted slide is gone");
         assert.strictEqual(PS.deleteScratchSlide(scratchHtml(1), 0), null,
           "the last slide cannot be deleted");
+        /* Position sync after add: the new slide carries
+           data-slide (deck scripts navigating by [data-slide]
+           otherwise count one fewer and every goto/counter
+           after the insertion point is off by one), printed
+           folios follow the new order, and a "</section>" in a
+           script string inside a slide does not end it early. */
+        const folioDeck = "<html><body>" +
+          [1, 2, 3].map((n) =>
+            '<section class="slide" data-slide><h1>שקף ' + n +
+            '</h1><div class="folio">0' + n + " — 03</div>" +
+            (n === 2
+              ? "<script>var s='</section><section class=\"slide\">';" +
+                "<\/script>"
+              : "") +
+            '<aside class="notes">הערות</aside></section>').join("") +
+          "</body></html>";
+        const folioAdded = PS.addScratchSlide(folioDeck, 1);
+        assert.strictEqual(PS.countScratchSlides(folioAdded), 4,
+          "script section strings do not swallow the new slide");
+        assert.ok(/<section class="slide ps-added-slide" data-slide/
+          .test(folioAdded),
+          "added slide carries data-slide like every other slide");
+        assert.ok(folioAdded.indexOf("כותרת חדשה") >
+            folioAdded.indexOf("שקף 2") &&
+          folioAdded.indexOf("כותרת חדשה") <
+            folioAdded.indexOf("שקף 3"),
+          "new slide lands after slide 2, not nested or at the end");
+        assert.ok(folioAdded.includes(">01 — 04<") &&
+          folioAdded.includes(">02 — 04<") &&
+          folioAdded.includes(">04 — 04<") &&
+          !folioAdded.includes("— 03<"),
+          "folios renumber to the new order and total");
+        const folioDup = PS.duplicateScratchSlide(folioDeck, 0);
+        assert.ok(folioDup.includes(">01 — 04<") &&
+          folioDup.includes(">02 — 04<") &&
+          folioDup.includes(">03 — 04<") &&
+          folioDup.includes(">04 — 04<"),
+          "duplicate renumbers folios, copy takes the next number");
+        const folioDel = PS.deleteScratchSlide(folioDeck, 0);
+        assert.ok(folioDel.includes(">01 — 02<") &&
+          folioDel.includes(">02 — 02<"),
+          "delete renumbers folios down");
         const editorSrc2 = fs.readFileSync(
           path.join(root, "js/editor.js"), "utf8");
         assert.ok(editorSrc2.includes("PS.addScratchSlide") &&
           editorSrc2.includes("scratchSlideAction") &&
           !editorSrc2.includes("לא בהוספת שקפים מהתבנית"),
           "editor add/duplicate/delete wired for scratch decks");
+        assert.ok(/gen !== thumbLoadGen\) \{\s*thumbLoading = false; scheduleThumbLoads\(\);/
+            .test(editorSrc2),
+          "stale thumbnail queue restarts for the rebuilt rail");
+        assert.ok(editorSrc2.includes("scrollActiveThumb();"),
+          "active thumbnail scrolled into view after add/goto");
         console.log("✓ שקופיות מאפס: הוספה, שכפול ומחיקה");
       }
       /* every slide opens complete; staged only for mechanism */
