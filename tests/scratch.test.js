@@ -126,6 +126,30 @@ function geminiText(text) {
   assert.ok(editPrompt.includes("כוריאוגרפיה") &&
     editPrompt.includes("כל אנימציה שייכת לשלב"),
     "AI edit prompt carries the same choreography contract");
+  assert.ok(prompt.includes("תווית והחלק או התמונה שהיא מתארת מופיעים יחד") &&
+    prompt.includes("באותו data-step ובאותו רגע") &&
+    prompt.includes("לעולם לא תווית שמצביעה על ריק") &&
+    prompt.includes("רק על חלקים שכבר נראים") &&
+    prompt.includes("מונח מקצועי נכתב בצורה המקובלת") &&
+    prompt.includes("רשתית (retina)") &&
+    prompt.includes("קנים (rods) ומדוכים (cones)") &&
+    prompt.includes("לא מדוכים וקנים בלי rods/cones"),
+    "label appears together with its part, professional terms " +
+    "in their accepted form");
+  {
+    const chunk = { index: 0, total: 1, start: 0, count: 6 };
+    const planPrompt = PS.buildChunkPrompt("איך העין עובדת", 8, chunk,
+      { slides: [] }, "free-ai", false, {});
+    const compactPrompt = PS.buildChunkPrompt("איך העין עובדת", 8, chunk,
+      { slides: [] }, "free-ai", true, {});
+    assert.ok(planPrompt.includes("תווית והחלק שהיא מתארת מופיעים יחד") &&
+      planPrompt.includes("אין תווית שמצביעה על ריק") &&
+      planPrompt.includes("רשתית (retina)") &&
+      compactPrompt.includes("רשתית (retina)") &&
+      compactPrompt.includes("לא כיתוב שמצביע על חלק שעוד לא הופיע"),
+      "template/planner prompt carries the same label-timing " +
+      "and terminology rules, compact included");
+  }
   assert.ok(prompt.includes("סצנות בשכבות") &&
     prompt.includes("scene-moon") &&
     prompt.includes("לתמונה שטוחה אחת") &&
@@ -463,6 +487,17 @@ function geminiText(text) {
     assert.ok(fields.includes("Exactly 8 slides"));
     assert.ok(fields.includes("no template"));
     assert.ok(fields.includes("__PS_GOTO__"));
+    assert.ok(fields.includes("appear together, in exactly the same reveal step") &&
+      fields.includes("Never a label pointing at empty space") &&
+      fields.includes("רשתית (retina)") &&
+      fields.includes("rods/cones"),
+      "companion fields prompt mirrors label timing + terminology");
+    const planFields = companion.buildPlanPromptFromFields(
+      { request: "איך העין עובדת", slideCount: 8 });
+    assert.ok(planFields.includes("appear together in the same step") &&
+      planFields.includes("never in an earlier step pointing at empty space") &&
+      planFields.includes("רשתית (retina)"),
+      "companion plan prompt mirrors label timing + terminology");
     console.log("✓ companion: חילוץ HTML ופרומפט מאפס משדות");
   }
 
@@ -1561,6 +1596,64 @@ function geminiText(text) {
     const heroPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
     assert.ok(heroPost.transform.includes("matrix(1.05, 0, 0, 1.05, -500, -300)"),
       "full transform posted for saved HTML");
+    /* Every element is selectable in the editor, with frame and
+       handles: an image under a transparent full-slide overlay,
+       a small diagram part, an SVG (clicked on its path), a text
+       element, and with Alt the exact SVG part. Regression: only
+       media or >=160x100 divs used to be clickable, and overlays
+       swallowed the click for everything beneath them. */
+    {
+      const overlay = slide.appendChild(new DEl("div", "vignette", {}, "",
+        { left: 0, top: 0, width: 1280, height: 720 }));
+      docD.elementsFromPoint = () => [overlay, img, slide, body];
+      fireD("pointerdown", { target: overlay, clientX: 600, clientY: 300, pointerId: 5 });
+      assert.ok(img.classList.contains("ps-drag-selected"),
+        "image under a transparent overlay is selected");
+      assert.strictEqual(
+        body.descendants().filter((el) => el.classList.contains("ps-drag-handle")).length,
+        8, "selection shows 8 resize handles");
+      const selPost = postedD.filter((d) => d.type === "ps-selection").pop();
+      assert.ok(selPost.selected && selPost.address && selPost.address.tag === "IMG",
+        "selection posted for AI edit scoping");
+      fireD("pointerup", { target: overlay, clientX: 600, clientY: 300 });
+
+      const small = slide.appendChild(new DEl("div", "dot", {}, "",
+        { left: 60, top: 60, width: 40, height: 30 }));
+      docD.elementsFromPoint = () => [small, slide, body];
+      fireD("pointerdown", { target: small, clientX: 80, clientY: 75, pointerId: 6 });
+      assert.ok(small.classList.contains("ps-drag-selected"),
+        "small diagram part is selectable");
+      fireD("pointerup", { target: small, clientX: 80, clientY: 75 });
+
+      const svgEl = slide.appendChild(new DEl("svg", "diagram", {}, "",
+        { left: 700, top: 80, width: 300, height: 200 }));
+      const pathEl = svgEl.appendChild(new DEl("path", "", {}, "",
+        { left: 720, top: 100, width: 120, height: 80 }));
+      docD.elementsFromPoint = () => [pathEl, svgEl, slide, body];
+      fireD("pointerdown", { target: pathEl, clientX: 760, clientY: 140, pointerId: 7 });
+      assert.ok(svgEl.classList.contains("ps-drag-selected"),
+        "clicking an SVG path selects the SVG");
+      fireD("pointerup", { target: pathEl, clientX: 760, clientY: 140 });
+      fireD("pointerdown", { target: pathEl, clientX: 760, clientY: 140,
+        pointerId: 8, altKey: true });
+      assert.ok(pathEl.classList.contains("ps-drag-selected"),
+        "Alt+click selects the exact SVG part");
+      fireD("pointerup", { target: pathEl, clientX: 760, clientY: 140 });
+
+      const label = slide.appendChild(new DEl("p", "label", {}, "רשתית (retina)",
+        { left: 120, top: 520, width: 220, height: 36 }));
+      docD.elementsFromPoint = () => [label, slide, body];
+      fireD("pointerdown", { target: label, clientX: 200, clientY: 535, pointerId: 9 });
+      assert.ok(label.classList.contains("ps-drag-selected"),
+        "text element is selectable with frame and handles");
+      fireD("pointermove", { target: label, clientX: 230, clientY: 535, altKey: true });
+      fireD("pointerup", { target: label, clientX: 230, clientY: 535 });
+      const labelPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
+      assert.ok(labelPost.tag === "P" && labelPost.dx === 30,
+        "text element drags and posts its transform, got " +
+        JSON.stringify(labelPost));
+      delete docD.elementsFromPoint;
+    }
     /* Undo/redo end to end, the reported bug: move an element on
        slide 3, undo must stay on slide 3, restore the exact prior
        HTML, reload the stage and rebuild thumbnails from the

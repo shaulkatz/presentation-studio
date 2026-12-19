@@ -46,6 +46,21 @@
     "- כיוון וגבולות: במצגת עברית RTL חץ ימני הוא תמיד אחורה וחץ שמאלי הוא תמיד קדימה, לחיצה בקצה הימני של המסך חוזרת אחורה וכל לחיצה אחרת מקדמת. אין מעבר מעגלי בשום כיוון: אחורה בשקף הראשון לא עושה כלום, וקדימה בשקף האחרון נשאר עליו, אנימציית סיום יכולה לרוץ אבל לעולם לא חוזרים לשקף הראשון ולא קופצים מהראשון לאחרון."
   ];
 
+  /* Label timing + professional terminology, shared by the
+     build and slide-completion prompts. User feedback on an eye
+     deck: a label appeared pointing at empty space and only then
+     did the part arrive, and uncommon Hebrew translations
+     (מדוכים וקנים with no rods/cones) left the audience unsure
+     what the terms meant. A label is meaningless before its
+     target exists, and a professional term must be written the
+     way the field actually says it. */
+  var LABEL_AND_TERMINOLOGY_LINES = [
+    "תוויות ומונחים מקצועיים:",
+    "- תווית והחלק או התמונה שהיא מתארת מופיעים יחד, באותו שלב חשיפה בדיוק: התווית, קו ההצבעה ונקודת העיגון נכנסים עם החלק עצמו, באותו data-step ובאותו רגע, בלי transition-delay שמפריד ביניהם. לעולם לא תווית שמצביעה על ריק ורק בשלב הבא החלק מופיע מתחתיה, ולא קו הצבעה שממתין למשהו שעוד לא שם. אם התמונה כולה גלויה מהפתיחה, אפשר לחשוף תוויות אחת אחת, אבל רק על חלקים שכבר נראים; חלק שנכנס, זז או מתגלה בתוך מנגנון מקבל את התווית שלו יחד איתו, והתווית נעה איתו.",
+    "- מונח מקצועי נכתב בצורה המקובלת באמת בתחום ובקהל הזה, לא בתרגום מילולי: אם המונח המקובל בדיבור ובכתיבה המקצועיים הוא באנגלית, כתוב אותו באנגלית. אם יש מונח עברי מקובל ומוכר, כתוב עברית ובסוגריים את האנגלית, למשל רשתית (retina). אם התרגום העברי נדיר, לא מקובל או לא מובן מיד לקהל, אל תשאיר אותו לבדו: כתוב את המונח המקובל באנגלית, ואם העברית עוזרת הוסף אותה לצידו, למשל קנים (rods) ומדוכים (cones), לא מדוכים וקנים בלי rods/cones. אל תמציא תרגום עברי למונח שהתחום אומר באנגלית.",
+    "- אותו כלל בכותרות, בגוף הטקסט, בתוויות ובהערות הדובר. בפעם הראשונה שהמונח מופיע או בתווית שמציגה אותו, קבע את הצורה המלאה והברורה; אחר כך אפשר להמשיך בצורה המקובלת הקצרה, בעקביות, בלי להעמיס סוגריים בכל חזרה ובלי להחליף צורה באמצע המצגת. בתווית צפופה בחר את הצורה שהקהל מזהה מיד, גם אם היא באנגלית."
+  ];
+
   /* Layered scenes, shared by build/completion/edit prompts: the
      user edits decks by hand in the studio, so every scene
      component (moon, car, road) must be its own named element he
@@ -125,6 +140,7 @@
       "- הקומפוזיציה משתנה עם התוכן: שקף יכול להיות פוסטר, חתך, מפה, ציר זמן, במה, דף מחברת, לוח בקרה, השוואה, מספר ענק או סצנה מלאה, לפי מה שהרעיון של אותו שקף מבקש. גיוון שנובע מהתוכן, לא גיוון לשמו, ומבנה שחוזר כשהוא באמת משרת את הסיפור הוא בחירה לגיטימית.",
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. תמונה יפה ליד טקסט היא הזדמנות שהוחמצה כשהוויזואליה יכולה הייתה ללמד.",
       VISUAL_LANGUAGE_LINES.join("\n"),
+      LABEL_AND_TERMINOLOGY_LINES.join("\n"),
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
       CHOREOGRAPHY_LINES.join("\n"),
       MECHANISM_LINES.join("\n"),
@@ -149,7 +165,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -1871,18 +1887,20 @@
     "if(el.contentEditable!=='plaintext-only'&&el.contentEditable!=='true')" +
     "el.contentEditable='true';" +
     "el.classList.add('ps-editing');el.focus();}" +
-    "document.addEventListener('mouseover',function(e){" +
+    "window.addEventListener('mouseover',function(e){" +
     "if(editing)return;var c=findCandidate(e.target);" +
     "if(c!==hover){clearHover();hover=c;" +
     "if(hover)hover.classList.add('ps-edit-hover');}},true);" +
-    "document.addEventListener('pointerdown',function(e){" +
+    "window.addEventListener('pointerdown',function(e){" +
     "if(editing&&editing.el.contains(e.target))return;" +
     "if(findCandidate(e.target))e.stopPropagation();},true);" +
-    "document.addEventListener('click',function(e){" +
+    "window.addEventListener('click',function(e){" +
+    "if(window.__PS_JUST_DRAGGED__&&Date.now()-window.__PS_JUST_DRAGGED__<400)" +
+    "{e.preventDefault();e.stopPropagation();return;}" +
     "if(editing&&editing.el.contains(e.target)){e.stopPropagation();return;}" +
     "e.preventDefault();e.stopPropagation();" +
     "var c=findCandidate(e.target);if(c)startEdit(c);else finish(true);},true);" +
-    "document.addEventListener('keydown',function(e){" +
+    "window.addEventListener('keydown',function(e){" +
     "if(!editing)return;" +
     "/* Ctrl+Z/Y while a text edit is open used to die here:" +
     "   native contenteditable undo swallowed it and the deck" +
@@ -1899,11 +1917,11 @@
     "e.stopPropagation();" +
     "if(e.key==='Escape'){e.preventDefault();finish(false);}" +
     "else if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish(true);}},true);" +
-    "document.addEventListener('paste',function(e){" +
+    "window.addEventListener('paste',function(e){" +
     "if(!editing)return;e.preventDefault();" +
     "var t=(e.clipboardData||window.clipboardData).getData('text');" +
     "document.execCommand('insertText',false,t);},true);" +
-    "document.addEventListener('focusout',function(e){" +
+    "window.addEventListener('focusout',function(e){" +
     "if(editing&&e.target===editing.el)setTimeout(function(){finish(true);},0);},true);" +
     "})();<\/script>";
   /* Drag/resize bridge for non-text elements (images, diagrams,
@@ -1933,7 +1951,11 @@
     ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
     ".ps-dragging{transition:none!important;animation:none!important;will-change:transform;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
     ".ps-drag-handle{position:fixed;left:0;top:0;width:14px;height:14px;background:#fff;will-change:transform;" +
-    "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none}" +
+    "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none;pointer-events:auto!important}" +
+    ".slide img,.slide svg,.slide canvas,.slide video,.slide figure," +
+    "[data-slide] img,[data-slide] svg,[data-slide] canvas," +
+    "[data-slide] video,[data-slide] figure,.slide svg *," +
+    "[data-slide] svg *{pointer-events:auto!important}" +
     ".ps-drag-guide{position:fixed;left:0;top:0;will-change:transform;background:#ff2e88;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.9),0 0 6px rgba(255,46,136,.8)}" +
     ".ps-drag-center-marker{width:26px;height:26px;border:3px solid #ff2e88;border-radius:50%;background:rgba(255,255,255,.25);box-sizing:border-box;box-shadow:0 0 0 2px rgba(255,255,255,.95),0 0 12px rgba(255,46,136,.95)}" +
     "</style>";
@@ -1957,27 +1979,55 @@
     "if(!String(el.textContent||'').trim())return false;" +
     "for(var i=0;i<el.children.length;i++){var c=el.children[i].tagName.toUpperCase();" +
     "if(!/^(B|STRONG|EM|I|SPAN|BR|SUP|SUB|SMALL|MARK|U|S)$/.test(c))return false;}return true;}" +
-    "function draggableTarget(e){var t=e.target;if(!t||t.nodeType!==1)return null;" +
+    "function slideOf(el){return el&&el.closest?" +
+    "el.closest('section.slide,[data-slide]'):null;}" +
+    "function isOverlay(el,slide){var r=el.getBoundingClientRect();" +
+    "var sr=slide.getBoundingClientRect();" +
+    "if(r.width<sr.width*0.5||r.height<sr.height*0.5)return false;" +
+    "if(String(el.textContent||'').trim())return false;" +
+    "if(el.querySelector&&el.querySelector('img,svg,canvas,video'))return false;" +
+    "return true;}" +
+    "/* Every element on the slide is selectable: media, SVG," +
+    "   text, labels, small diagram parts, blocks of any size." +
+    "   The old rule only grabbed media or divs at least" +
+    "   160x100, so most of a generated scene (small parts," +
+    "   labels, text) could not be clicked at all, and a" +
+    "   transparent overlay or full-slide wrapper on top" +
+    "   swallowed the click for everything beneath it." +
+    "   candidateFor returns null for wrappers/overlays so" +
+    "   the caller keeps looking down the hit stack;" +
+    "   Alt+click selects the exact top element, overlay," +
+    "   wrapper or SVG part included. */" +
+    "function candidateFor(t,alt){if(!t||t.nodeType!==1)return null;" +
+    "if(t.classList&&(t.classList.contains('ps-drag-handle')||" +
+    "t.classList.contains('ps-drag-guide')))return null;" +
+    "var slide=slideOf(t);if(!slide||t===slide)return null;" +
     "if(t.closest&&t.closest('aside.notes'))return null;" +
+    "if(alt)return t;" +
+    "var cell=t.closest?t.closest('td,th,figcaption'):null;" +
+    "if(cell&&slideOf(cell)===slide&&isTextLeaf(cell))return cell;" +
     "var media=t.closest?t.closest('img,svg,figure,canvas,video,table'):null;" +
-    "if(media&&media.closest('section.slide,[data-slide]'))return media;" +
-    "if(e.altKey){var a=t;while(a&&a!==document.body&&!/^(SECTION|BODY|HTML)$/.test(a.tagName)){" +
-    "if(a.closest('section.slide,[data-slide]'))return a;a=a.parentElement;}return null;}" +
-    "if(isTextLeaf(t))return null;" +
-    "var el=t;while(el&&el!==document.body){var tag=el.tagName.toUpperCase();" +
-    "if(/^(SECTION|BODY|HTML)$/.test(tag))return null;" +
+    "if(media&&slideOf(media)===slide)return media;" +
+    "var leaf=null,n=t;" +
+    "while(n&&n!==slide){if(isTextLeaf(n))leaf=n;n=n.parentElement;}" +
+    "if(leaf)return leaf;" +
+    "var el=t;while(el&&el!==slide){var tag=el.tagName.toUpperCase();" +
+    "if(/^(SCRIPT|STYLE|LINK|META|BR|WBR|ASIDE)$/.test(tag))" +
+    "{el=el.parentElement;continue;}" +
     "var r=el.getBoundingClientRect();" +
-    "if((tag==='DIV'||tag==='FIGURE'||tag==='ARTICLE')&&r.width>=160&&r.height>=100&&" +
-    "el.closest('section.slide,[data-slide]')){" +
-    "/* A full-slide scene wrapper is the slide layout itself:" +
-    "   dragging it tears the background away from the car/text" +
-    "   sitting on it and clips at the slide edge. Plain click" +
-    "   must not grab it (Alt still can); a full-slide img/svg" +
-    "   background stays draggable via the media branch above. */" +
-    "var sl=el.closest('section.slide,[data-slide]'),sr=sl.getBoundingClientRect();" +
-    "if(r.width>=sr.width*0.95&&r.height>=sr.height*0.95&&el.children.length>2)return null;" +
+    "if(r.width>=2&&r.height>=2){" +
+    "var sr=slide.getBoundingClientRect();" +
+    "if(r.width>=sr.width*0.95&&r.height>=sr.height*0.95)return null;" +
+    "if(isOverlay(el,slide))return null;" +
     "return el;}" +
     "el=el.parentElement;}return null;}" +
+    "function draggableTarget(e){var stack=[];" +
+    "try{if(document.elementsFromPoint&&e.clientX!=null)" +
+    "stack=document.elementsFromPoint(e.clientX,e.clientY)||[];}catch(err){}" +
+    "if(!stack.length&&e.target)stack=[e.target];" +
+    "for(var i=0;i<stack.length;i++){" +
+    "var c=candidateFor(stack[i],e.altKey);if(c)return c;}" +
+    "return e.target?candidateFor(e.target,e.altKey):null;}" +
     "function parseTranslate(el){var m=String(el.style.transform||'').match(/translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\)/);" +
     "return m?{x:parseFloat(m[1]),y:parseFloat(m[2])}:{x:0,y:0};}" +
     "function num(v){return Math.round(v*100)/100;}" +
@@ -2201,6 +2251,7 @@
     "function applyMove(){if(!drag)return;" +
     "var p=drag.pending;if(!p)return;drag.pending=null;" +
     "var dx=p.x-drag.sx,dy=p.y-drag.sy;" +
+    "if(drag.mode==='move'&&!drag.moved&&Math.abs(dx)+Math.abs(dy)<=2)return;" +
     "if(drag.mode==='move'){" +
     "if(p.alt)drag.magnet=null;" +
     "var s=p.alt?{dx:dx,dy:dy,gx:null,gy:null,ccx:false,ccy:false}:snapMove(dx,dy);" +
@@ -2222,9 +2273,13 @@
     "var ty=drag.t.y+(dir.indexOf('n')>=0?drag.rect.height-h:0);" +
     "/* rect includes any CSS scale; writing rect px as width" +
     "   would scale twice and resize mid-drag. Divide it out. */" +
-    "drag.el.style.width=num(w/drag.scaleX)+'px';" +
+    "if(!drag.el.offsetWidth&&/^(PATH|CIRCLE|RECT|LINE|POLYLINE|POLYGON|ELLIPSE|G|USE|TEXT)$/.test(tag))" +
+    "drag.el.style.transform='translate('+num(tx)+'px,'+num(ty)+'px) '+" +
+    "(drag.base?drag.base+' ':'')+'scale('+num(w/Math.max(1,drag.rect.width))+','+" +
+    "num(h/Math.max(1,drag.rect.height))+')';" +
+    "else{drag.el.style.width=num(w/drag.scaleX)+'px';" +
     "drag.el.style.height=num(h/drag.scaleY)+'px';" +
-    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty,drag.base);" +
+    "drag.el.style.maxWidth='none';setTranslate(drag.el,tx,ty,drag.base);}" +
     "drag.moved=Math.abs(dx)+Math.abs(dy)>0;" +
     "var left=drag.rect.left+(tx-drag.t.x),top=drag.rect.top+(ty-drag.t.y);" +
     "placeHandles({left:left,top:top,right:left+w,bottom:top+h,width:w,height:h});" +
@@ -2235,15 +2290,16 @@
     "if(!save||!d.moved){d.el.style.transform=d.orig.transform;" +
     "d.el.style.width=d.orig.width;d.el.style.height=d.orig.height;" +
     "unfreeze(d.chain,null);placeHandles();return;}" +
+    "try{window.__PS_JUST_DRAGGED__=Date.now();}catch(e){}" +
     "unfreeze(d.chain,d.freeze);post(d.el,d.freeze,false);placeHandles();}" +
-    "document.addEventListener('mouseover',function(e){if(drag)return;" +
+    "window.addEventListener('mouseover',function(e){if(drag)return;" +
     "var el=draggableTarget(e);if(el!==hoverEl){" +
     "if(hoverEl)hoverEl.classList.remove('ps-drag-hover');hoverEl=el;" +
     "if(hoverEl&&hoverEl!==selected)hoverEl.classList.add('ps-drag-hover');}},true);" +
-    "document.addEventListener('dragstart',function(e){" +
+    "window.addEventListener('dragstart',function(e){" +
     "if(e.target.closest&&e.target.closest('section.slide,[data-slide]'))" +
     "e.preventDefault();},true);" +
-    "document.addEventListener('pointerdown',function(e){" +
+    "window.addEventListener('pointerdown',function(e){" +
     "var handle=e.target&&e.target.classList&&e.target.classList.contains('ps-drag-handle')?e.target:null;" +
     "if(handle&&selected){e.preventDefault();e.stopPropagation();flushNudge();" +
     "var f=freezeChain(selected);var r=selected.getBoundingClientRect();" +
@@ -2271,7 +2327,7 @@
     "orig:{transform:el.style.transform||'',width:el.style.width||'',height:el.style.height||''}};" +
     "placeHandles(rect);showGuides(null,null,slideRect);" +
     "try{e.target.setPointerCapture(e.pointerId);}catch(err2){}},true);" +
-    "document.addEventListener('pointermove',function(e){if(!drag)return;" +
+    "window.addEventListener('pointermove',function(e){if(!drag)return;" +
     "e.preventDefault();e.stopPropagation();" +
     "/* Latest position wins, applied once per frame: exact tracking" +
     "   without layout thrash, no rounding steps, no drift. */" +
@@ -2281,11 +2337,14 @@
     "var fid=requestAnimationFrame(function(){if(drag===d){drag.frame=null;applyMove();}});" +
     "if(drag===d&&drag.frame===1)drag.frame=fid;}" +
     "else applyMove();},true);" +
-    "document.addEventListener('pointerup',function(e){if(!drag)return;" +
+    "window.addEventListener('pointerup',function(e){if(!drag)return;" +
     "e.preventDefault();e.stopPropagation();" +
     "if(drag.pending)applyMove();endDrag(true);},true);" +
-    "document.addEventListener('pointercancel',function(){if(drag)endDrag(false);},true);" +
-    "document.addEventListener('click',function(e){" +
+    "window.addEventListener('pointercancel',function(){if(drag)endDrag(false);},true);" +
+    "window.addEventListener('click',function(e){" +
+    "if(window.__PS_JUST_DRAGGED__&&Date.now()-window.__PS_JUST_DRAGGED__<400){" +
+    "window.__PS_JUST_DRAGGED__=0;e.preventDefault();e.stopPropagation();" +
+    "if(e.stopImmediatePropagation)e.stopImmediatePropagation();return;}" +
     "if(selected&&(e.target===selected||selected.contains(e.target)||" +
     "(e.target.classList&&e.target.classList.contains('ps-drag-handle'))))" +
     "{e.preventDefault();e.stopPropagation();}},true);" +
@@ -2394,7 +2453,7 @@
     "else if(d.type==='ps-nudge-end')endNudgeHold(d.key||null);" +
     "else if(d.type==='ps-goto'){flushNudge();select(null);}});" +
     "window.addEventListener('blur',function(){endNudgeHold(null);});" +
-    "document.addEventListener('keydown',function(e){" +
+    "window.addEventListener('keydown',function(e){" +
     "/* Focus lives inside this iframe after clicking an element," +
     "   so the parent editor never sees Ctrl+Z / Ctrl+Y. Forward" +
     "   history keys to the parent, which owns the undo stack" +
@@ -2430,7 +2489,7 @@
     "if(e.target&&e.target.closest&&e.target.closest('[contenteditable]'))return;" +
     "e.preventDefault();e.stopPropagation();" +
     "startNudgeHold(e.key,!!e.shiftKey,!!e.repeat);},true);" +
-    "document.addEventListener('keyup',function(e){" +
+    "window.addEventListener('keyup',function(e){" +
     "if(e.key==='Shift')nudgeShift=false;" +
     "if(/^Arrow/.test(e.key))endNudgeHold(e.key);},true);" +
     "window.addEventListener('resize',function(){placeHandles();});" +
@@ -3617,6 +3676,7 @@
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
           "קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
         VISUAL_LANGUAGE_LINES.join("\n"),
+        LABEL_AND_TERMINOLOGY_LINES.join("\n"),
         CHOREOGRAPHY_LINES.join("\n"),
         MECHANISM_LINES.join("\n"),
         COMPOSITION_LINES.join("\n"),
@@ -3690,7 +3750,7 @@
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
         "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, קריאות בקלות על מה שמאחורי הטקסט, רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו,",
-        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים.",
+        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")
