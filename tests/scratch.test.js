@@ -1989,6 +1989,25 @@ function geminiText(text) {
       plasticinePrompt.includes("anatomical human heart"),
       "Codex image gen got the plasticine heart brief: " +
       plasticinePrompt);
+    /* brief fidelity: the user's full request travels verbatim
+       and dominates; material is not a clause the anatomical
+       subject can override (plasticine came back realistic) */
+    assert.ok(plasticinePrompt.startsWith("USER REQUEST (verbatim") &&
+      plasticinePrompt.includes(
+        "תחליף את הלב בשקף פתיחה ללב מפלסטלינה") &&
+      plasticinePrompt.includes("dominates the WHOLE image") &&
+      plasticinePrompt.includes("NOT realistic, NOT photorealistic") &&
+      plasticinePrompt.indexOf("plasticine") <
+        plasticinePrompt.indexOf("anatomical human heart"),
+      "user request verbatim dominates the brief: " +
+      plasticinePrompt);
+    const detailed = PS.illustrationReplacementEdit(
+      "תחליף את הלב ללב מפלסטלינה ורודה עם חיוך, בלי כלי דם כחולים",
+      { tag: "IMG", alt: "לב אנטומי ריאליסטי" });
+    assert.ok(detailed.prompt.includes("ורודה עם חיוך") &&
+      detailed.prompt.includes("בלי כלי דם כחולים"),
+      "every user detail reaches Codex, not just the material: " +
+      detailed.prompt);
     assert.ok(editedP.html.includes('alt="לב אנטומי מפלסטלינה"'),
       "heart replaced by a plasticine illustration");
     assert.ok(statusesP.some((t) =>

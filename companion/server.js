@@ -43,7 +43,12 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    that ends without an image is retried once inside the server
    with the flag forced and slightly higher effort before the
    studio ever falls back to the free providers. */
-const COMPANION_VERSION = 7;
+/* v8: brief fidelity. The user's exact request dominates the
+   illustration brief (a plasticine heart must come back
+   plasticine, not the previous realistic anatomical render),
+   and image harvesting only accepts this run's own output,
+   never a previous job's image from a global scan. */
+const COMPANION_VERSION = 8;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
@@ -502,7 +507,11 @@ function newestImageIn(dir, sinceMs) {
       else if (/\.(png|jpe?g|webp)$/i.test(entry.name)) {
         try {
           const stat = fs.statSync(full);
-          if (stat.mtimeMs >= sinceMs - 5000 && (!best || stat.mtimeMs > best.mtimeMs))
+          /* No grace window: an image from a previous job
+             (the realistic heart generated seconds before a
+             plasticine request) must never be harvested as
+             this run's result. */
+          if (stat.mtimeMs >= sinceMs && (!best || stat.mtimeMs > best.mtimeMs))
             best = { file: full, mtimeMs: stat.mtimeMs };
         } catch (_) {}
       }
@@ -577,8 +586,12 @@ function harvestCodexImage(workDir, outputText, startedAt) {
     const fromRollout = extractBase64ImageFromRollout(sessionId);
     if (fromRollout) return fromRollout;
   }
-  // Some builds do not print a parseable session id in the captured stream.
-  return newestImageIn(path.join(codexHome, "generated_images"), startedAt);
+  /* No global generated_images scan: without a session id it
+     can harvest another job's image (a previous realistic
+     heart returned for a plasticine request). Work dir,
+     reported path and this session's folder are the only
+     sources; anything else is an honest no-image retry. */
+  return null;
 }
 
 function classifyCodexFailure(text, code) {
@@ -650,7 +663,8 @@ async function generateWithCodex(prompt, opts) {
         ? "Use the built-in image generation tool exactly once. Do not say you cannot create images."
         : "Your first action MUST be one call to the built-in image generation tool. Do not answer in text, do not draw with SVG or code, do not say image generation is unavailable: it is enabled for this run.",
       "Generate ONE 1024x576 landscape image, medium quality, fast.",
-      "Vivid saturated colours, rich detail, strong contrast. Never pale or washed out.",
+      "Brief fidelity is absolute: pass the brief to the image tool complete and unchanged in meaning. The user's requested material/style/subject/details dominate; never substitute a realistic or photographic rendering for a requested material (plasticine, Lego, watercolor...), and never drop or soften any detail the brief asks for.",
+      "Vivid saturated colours and strong contrast within the brief's exact material/style. Never pale or washed out, and never more realistic than the brief asks for.",
       "No text, letters, numbers, signs, logos or watermark in the image.",
       "Background rule from the brief is strict: if it names an exact background colour, fill the ENTIRE background with that one flat solid colour edge to edge; if it asks for no background, isolate the subject on transparency or that exact flat colour. Never a white or foreign rectangle, gradient, vignette or backdrop the brief did not ask for.",
       "Brief: " + prompt,

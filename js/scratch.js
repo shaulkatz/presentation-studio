@@ -3059,6 +3059,17 @@
           out = out.replace(tag, illustrationPlaceholderBox(tag));
         }
         function wikimedia() {
+          /* A stock/archive photo can never satisfy an explicit
+             user material/style request (plasticine, Lego...):
+             placing a realistic heart instead is exactly the
+             "asked for X, got the previous realistic image"
+             failure. Fail to a labelled box instead. */
+          if (/USER REQUEST \(verbatim/.test(prompt) &&
+              /NOT realistic, NOT photorealistic/.test(prompt)) {
+            onStatus("הגיבוי החינמי לא יכול לקיים את החומר " +
+              "שביקשת, אז לא שובצה תמונה ריאליסטית במקומו.");
+            fail(); return null;
+          }
           if (!PS.findFreeImage) { fail(); return null; }
           var query = prompt.split(/[,.;]/)[0].split(/\s+/).slice(0, 4).join(" ");
           return PS.findFreeImage(query).then(function (img) {
@@ -4051,10 +4062,35 @@
         "as the element it replaces";
     var alt = altBase + (style ? " " + style[2] : " חדש");
     if (alt.length > 80) alt = alt.slice(0, 80);
+    /* What the user asked for is what the user gets: the full
+       request travels verbatim and dominates the brief. The
+       old brief reduced it to a subject label plus a material
+       clause ("anatomical human heart... Material: plasticine"),
+       and the anatomical subject, reinforced by generic
+       "rich detail" quality lines, overrode the material: a
+       plasticine heart came back as almost the same realistic
+       anatomical heart, twice. Subject wording below only
+       identifies WHAT is replaced; the user's words decide
+       material, style, colours, pose and every other detail. */
+    var realistic = style && style[3] === "ריאליסטי";
     return {
-      prompt: "Single illustration of " + subject +
-        ". Material and style: " + styleEn +
-        ". Centered, isolated subject, no text, no labels, no watermark",
+      prompt: "USER REQUEST (verbatim, in Hebrew, follow it " +
+        "exactly and completely, every detail): \"" + t + "\"\n" +
+        "Create exactly what the user asked for, nothing else. " +
+        "The requested material/style dominates the WHOLE image: " +
+        styleEn + ". Every part of the subject is made of that " +
+        "material / in that style.\n" +
+        "Subject being replaced (identification only, its " +
+        "wording never overrides the user's request): " + subject +
+        ", shown entirely in the requested material/style.\n" +
+        (style && !realistic
+          ? "NOT realistic, NOT photorealistic, NOT a photograph, " +
+            "NOT a CGI or anatomical render, NOT glossy digital " +
+            "illustration. Words like anatomical/realistic in the " +
+            "subject description name only the shape, never the " +
+            "rendering style.\n"
+          : "") +
+        "Centered, isolated subject, no text, no labels, no watermark",
       alt: alt,
       styleLabel: style ? style[3] : "איור חדש"
     };

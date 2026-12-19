@@ -360,21 +360,27 @@
      other generator all receive the same vivid, detailed,
      high-contrast standard. */
   PS.illustrationQualityLine = function () {
-    return "Quality: vivid saturated colours, rich fine detail, " +
-      "strong contrast and clear subject definition, professional " +
-      "presentation illustration. Never pale, washed out, faded, " +
-      "blurry or low contrast.";
+    /* Subordinate to the brief on purpose: generic "rich fine
+       detail, professional illustration" wording used to pull a
+       handmade-material brief (plasticine heart) back into a
+       realistic anatomical render. Quality means quality
+       WITHIN the exact material/style the brief demands. */
+    return "Quality, within the brief's exact material and " +
+      "style and never overriding it: vivid saturated colours, " +
+      "strong contrast and clear subject definition. Never " +
+      "pale, washed out, faded, blurry or low contrast, and " +
+      "never more realistic than the brief asks for.";
   };
   function withBackground(prompt, opts) {
-    /* Quality and background rules go FIRST: Cloudflare prompts
-       are truncated to 2048 chars, and appended rules were cut
-       off exactly on the long briefs that needed them, which
-       is how the free fallback returned pale images on white
-       rectangles while Codex got the full brief. */
-    return PS.illustrationQualityLine() + "\n" +
+    /* The brief itself goes FIRST: it carries the user's exact
+       request, and what the user asked for is what they get.
+       Quality/background lines are short and follow it; the
+       whole prompt stays well under Cloudflare's 2048-char
+       truncation for replacement briefs. */
+    return String(prompt || "") + "\n" +
+      PS.illustrationQualityLine() + "\n" +
       PS.illustrationBackgroundLine(opts && opts.backgroundColor,
-        opts && opts.backgroundMode) + "\n" +
-      String(prompt || "");
+        opts && opts.backgroundMode);
   }
   /* "#14532d" / "rgb(20,83,45)" -> [20,83,45], else null. */
   PS.parseCssColor = function (value) {

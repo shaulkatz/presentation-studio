@@ -171,7 +171,7 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 7);
+    assert.strictEqual(health.version, 8);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.fragmentEdit, true);
@@ -236,6 +236,10 @@ async function waitForHealth() {
     assert.match(illCall.prompt, /medium quality/);
     assert.match(illCall.prompt, /exactly once/);
     assert.match(illCall.prompt, /Do not inspect/);
+    assert.match(illCall.prompt, /Brief fidelity is absolute/,
+      "user request dominates the illustration brief");
+    assert.match(illCall.prompt,
+      /never substitute a realistic or photographic rendering/);
     console.log("✓ illustration path: minimal effort, one 1024x576 image, no extra turns");
 
     const badCloudflare = await fetch(`http://127.0.0.1:${port}/cloudflare`, {
