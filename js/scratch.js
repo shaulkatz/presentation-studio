@@ -1334,8 +1334,14 @@
     "if(PRES&&(e.key==='Home'||e.key==='End')){e.preventDefault();",
     "e.stopPropagation();gotoSlide(e.key==='Home'?0:slides.length-1,",
     "e.key==='End'?'end':null);return;}",
-    "if(!PRES&&(fwd||back))startLocked=false;",
-    "if(!PRES&&typeof window.__PS_GOTO__!=='function'){",
+    "/* Editor: arrows belong to the selected element / text caret,",
+    "   never to slide navigation. The drag and text-edit bridges",
+    "   raise these flags; without them this bridge changed slide",
+    "   (RTL mapping) at the same time as the element nudged, so",
+    "   movement looked unrelated to the key pressed. */",
+    "var editingKeys=window.__PS_EDIT_SELECTED__||window.__PS_TEXT_EDITING__;",
+    "if(!PRES&&(fwd||back)&&!editingKeys)startLocked=false;",
+    "if(!PRES&&!editingKeys&&typeof window.__PS_GOTO__!=='function'){",
     "if(fwd)gotoSlide(visibleIndex()+1);",
     "if(back)gotoSlide(visibleIndex()-1);}},true);",
     "document.addEventListener('keyup',function(e){",
@@ -1534,6 +1540,7 @@
     "tag:el.tagName.toUpperCase(),occurrence:same.indexOf(el)};}" +
     "function clearHover(){if(hover){hover.classList.remove('ps-edit-hover');hover=null;}}" +
     "function finish(save){if(!editing)return;var ed=editing;editing=null;" +
+    "try{window.__PS_TEXT_EDITING__=false;}catch(e){}" +
     "ed.el.removeAttribute('contenteditable');ed.el.classList.remove('ps-editing');" +
     "var text=(ed.el.innerText||ed.el.textContent||'').replace(/\\n{3,}/g,'\\n\\n').trim();" +
     "if(!save){ed.el.textContent=ed.oldText;return;}" +
@@ -1544,6 +1551,7 @@
     "function startEdit(el){if(editing&&editing.el===el)return;" +
     "finish(true);var addr=address(el);if(!addr)return;clearHover();" +
     "editing={el:el,oldText:norm(el.textContent),addr:addr};" +
+    "try{window.__PS_TEXT_EDITING__=true;}catch(e){}" +
     "try{el.contentEditable='plaintext-only';}catch(e){el.contentEditable='true';}" +
     "if(el.contentEditable!=='plaintext-only'&&el.contentEditable!=='true')" +
     "el.contentEditable='true';" +
@@ -1620,6 +1628,7 @@
     "var nudgeHeld={},nudgeShift=false,nudgeLoop=null,nudgeHoldStart=0,nudgeLastTick=0;" +
     "var nudgeLastSeen=0,nudgeRepeatSeen=false;" +
     "var nudgeRect=null,nudgeStartDx=0,nudgeStartDy=0,nudgeCache=null,nudgeSafetyAt=0;" +
+    "var nudgeStack=[],nudgeMat=null;" +
     "var SNAP=12,SNAP_PULL=22,SNAP_HOLD=17,SNAP_RELEASE=30;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
@@ -1760,7 +1769,7 @@
     "function nowMs(){return (window.performance&&performance.now)?performance.now():Date.now();}" +
     "function stopNudgeLoop(){if(nudgeLoop!=null){if(window.cancelAnimationFrame)" +
     "cancelAnimationFrame(nudgeLoop);clearTimeout(nudgeLoop);nudgeLoop=null;}" +
-    "nudgeHeld={};nudgeRepeatSeen=false;}" +
+    "nudgeHeld={};nudgeStack=[];nudgeRepeatSeen=false;}" +
     "function postNudgeActive(on){try{parent.postMessage(" +
     "{type:'ps-nudge-active',active:!!on},'*');}catch(e){}}" +
     "function flushNudge(){if(nudgeTimer){clearTimeout(nudgeTimer);nudgeTimer=null;}" +
@@ -1778,10 +1787,13 @@
     "/* Cache geometry for the next hold on the same element: no" +
     "   getComputedStyle / rect read (forced style+layout of the" +
     "   whole scene) before the first frame of movement. */" +
+    "var fm=nudgeMat||[1,0,0,1];" +
+    "var fox=fm[0]*(dx-sdx)+fm[2]*(dy-sdy);" +
+    "var foy=fm[1]*(dx-sdx)+fm[3]*(dy-sdy);" +
     "if(rect)nudgeCache={el:el,chain:chain,freeze:freeze,base:nudgeBase," +
     "dx:dx,dy:dy,transform:el.style.transform||'',rect:{" +
-    "left:rect.left+(dx-sdx),top:rect.top+(dy-sdy)," +
-    "right:rect.right+(dx-sdx),bottom:rect.bottom+(dy-sdy)," +
+    "left:rect.left+fox,top:rect.top+foy," +
+    "right:rect.right+fox,bottom:rect.bottom+foy," +
     "width:rect.width,height:rect.height}};" +
     "post(el,freeze,true);postNudgeActive(false);" +
     "if(rect)placeHandles(nudgeCache.rect);else placeHandles();}" +
@@ -1793,7 +1805,7 @@
     "function select(el){if(nudgeEl&&nudgeEl!==el)flushNudge();" +
     "try{parent.postMessage({type:'ps-selection',selected:!!el},'*');}catch(e){}" +
     "if(selected)selected.classList.remove('ps-drag-selected');" +
-    "selected=el;" +
+    "selected=el;try{window.__PS_EDIT_SELECTED__=!!el;}catch(e){}" +
     "if(selected){selected.classList.add('ps-drag-selected');placeHandles();}" +
     "else{clearHandles();hideGuides();}}" +
     "/* Smart-guide targets, frozen at drag start: slide edges and" +
@@ -1956,8 +1968,24 @@
     "(e.target.classList&&e.target.classList.contains('ps-drag-handle'))))" +
     "{e.preventDefault();e.stopPropagation();}},true);" +
     "var NUDGE_DIRS={ArrowRight:[1,0],ArrowLeft:[-1,0],ArrowUp:[0,-1],ArrowDown:[0,1]};" +
+    "/* Screen-space direction: an ancestor flip/scale/rotate" +
+    "   (mirrored scene, scaled wrapper) would otherwise turn" +
+    "   ArrowRight into leftward or diagonal drift on screen." +
+    "   Convert the desired screen delta through the inverse of" +
+    "   the ancestors' cumulative linear transform. */" +
+    "function parseMat(t){var m=String(t||'').match(/matrix\\(([^)]+)\\)/);" +
+    "if(!m)return null;var v=m[1].split(',').map(parseFloat);" +
+    "return v.length>=4&&v.every(isFinite)?[v[0],v[1],v[2],v[3]]:null;}" +
+    "function ancestorMat(el){var m=[1,0,0,1],n=el.parentElement;" +
+    "while(n){var cm=parseMat(computedTransform(n));" +
+    "if(cm)m=[cm[0]*m[0]+cm[2]*m[1],cm[1]*m[0]+cm[3]*m[1]," +
+    "cm[0]*m[2]+cm[2]*m[3],cm[1]*m[2]+cm[3]*m[3]];" +
+    "n=n.parentElement;}return m;}" +
+    "function screenToLocal(sx,sy){var m=nudgeMat||[1,0,0,1];" +
+    "var det=m[0]*m[3]-m[1]*m[2];if(Math.abs(det)<1e-6)return[sx,sy];" +
+    "return[(m[3]*sx-m[2]*sy)/det,(-m[1]*sx+m[0]*sy)/det];}" +
     "function ensureNudge(){if(nudgeEl===selected)return true;" +
-    "flushNudge();" +
+    "flushNudge();nudgeMat=ancestorMat(selected);" +
     "if(nudgeCache&&nudgeCache.el===selected&&" +
     "(selected.style.transform||'')===nudgeCache.transform){" +
     "nudgeEl=selected;nudgeChain=nudgeCache.chain;nudgeFreeze=nudgeCache.freeze;" +
@@ -1974,7 +2002,9 @@
     "function applyNudgeVisual(){setTranslate(selected,nudgeDx,nudgeDy,nudgeBase);" +
     "/* Handles from cached geometry: no layout read per frame," +
     "   so a held arrow glides instead of stuttering. */" +
-    "if(nudgeRect){var ox=nudgeDx-nudgeStartDx,oy=nudgeDy-nudgeStartDy;" +
+    "if(nudgeRect){var ldx=nudgeDx-nudgeStartDx,ldy=nudgeDy-nudgeStartDy;" +
+    "var mm=nudgeMat||[1,0,0,1];" +
+    "var ox=mm[0]*ldx+mm[2]*ldy,oy=mm[1]*ldx+mm[3]*ldy;" +
     "placeHandles({left:nudgeRect.left+ox,top:nudgeRect.top+oy," +
     "right:nudgeRect.right+ox,bottom:nudgeRect.bottom+oy," +
     "width:nudgeRect.width,height:nudgeRect.height});}" +
@@ -1998,11 +2028,15 @@
     "var now=(typeof ts==='number'&&ts)?ts:nowMs();" +
     "var dt=Math.min(50,Math.max(0,now-nudgeLastTick));nudgeLastTick=now;" +
     "var heldMs=Math.max(0,now-nudgeHoldStart);" +
-    "var vx=0,vy=0;for(var k in nudgeHeld){vx+=NUDGE_DIRS[k][0];vy+=NUDGE_DIRS[k][1];}" +
+    "/* Latest arrow wins, single axis only: two held arrows" +
+    "   never combine into unwanted diagonal drift. */" +
+    "var topKey=nudgeStack[nudgeStack.length-1];" +
+    "var vx=topKey?NUDGE_DIRS[topKey][0]:0,vy=topKey?NUDGE_DIRS[topKey][1]:0;" +
     "if((vx||vy)&&dt>0){var len=Math.sqrt(vx*vx+vy*vy);" +
     "var ramp=Math.min(1,heldMs/180);ramp=ramp*ramp*(3-2*ramp);" +
     "var speed=(nudgeShift?1100:280)*(0.45+0.55*ramp);" +
-    "nudgeDx+=vx/len*speed*dt/1000;nudgeDy+=vy/len*speed*dt/1000;" +
+    "var loc=screenToLocal(vx/len*speed*dt/1000,vy/len*speed*dt/1000);" +
+    "nudgeDx+=loc[0];nudgeDy+=loc[1];" +
     "applyNudgeVisual();}" +
     "nudgeLoop=window.requestAnimationFrame?requestAnimationFrame(nudgeTick):" +
     "setTimeout(function(){nudgeTick(nowMs());},16);}" +
@@ -2014,9 +2048,10 @@
     "ensureNudge();nudgeShift=!!shift;armNudgeSafety();" +
     "if(nudgeHeld[key])return true; /* key repeat: loop drives it */" +
     "var first=!Object.keys(nudgeHeld).length;" +
-    "nudgeHeld[key]=true;" +
+    "nudgeHeld[key]=true;nudgeStack.push(key);" +
     "var step=shift?50:5;" +
-    "nudgeDx+=NUDGE_DIRS[key][0]*step;nudgeDy+=NUDGE_DIRS[key][1]*step;" +
+    "var sloc=screenToLocal(NUDGE_DIRS[key][0]*step,NUDGE_DIRS[key][1]*step);" +
+    "nudgeDx+=sloc[0];nudgeDy+=sloc[1];" +
     "applyNudgeVisual();" +
     "if(first){nudgeHoldStart=nowMs();nudgeLastTick=nudgeHoldStart;" +
     "postNudgeActive(true);" +
@@ -2024,7 +2059,9 @@
     "requestAnimationFrame(nudgeTick):" +
     "setTimeout(function(){nudgeTick(nowMs());},16);}" +
     "return true;}" +
-    "function endNudgeHold(key){if(key)delete nudgeHeld[key];else nudgeHeld={};" +
+    "function endNudgeHold(key){if(key){delete nudgeHeld[key];" +
+    "nudgeStack=nudgeStack.filter(function(k){return k!==key;});}" +
+    "else{nudgeHeld={};nudgeStack=[];}" +
     "if(!Object.keys(nudgeHeld).length)flushNudge();}" +
     "window.addEventListener('message',function(e){var d=e.data||{};" +
     "if(d.type==='ps-nudge')startNudgeHold(d.key,!!d.shift,!!d.repeat);" +

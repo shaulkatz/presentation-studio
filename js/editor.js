@@ -7,6 +7,7 @@
      postMessage) so text editing and step state are not reset by
      every renderAll; thumbnails are reused the same way. */
   var stageFrame = null, stageFrameHtml = null, scratchSelected = false;
+  var pendingStageFrame = null;
   /* Undo/redo replaces the deck: force the stage iframe to reload
      from the restored HTML even when the string compares equal
      to what the stage last showed (e.g. a drag the model could
@@ -192,6 +193,21 @@
         });
         return;
       }
+      if (wrap.children.length === PS.state.deck.slides.length &&
+          wrap.children.length &&
+          Array.prototype.every.call(wrap.children, function (thumb) {
+            return thumb.querySelector(".thumb-scratch-frame");
+          })) {
+        /* Undo/redo / deck replace with the same slide count:
+           refresh each preview double-buffered behind the old
+           one instead of blanking the whole rail. */
+        markThumbsCurrent();
+        Array.prototype.forEach.call(wrap.children, function (thumb, i) {
+          thumb.classList.toggle("active", i === PS.state.slideIndex);
+          refreshThumbSeamless(i);
+        });
+        return;
+      }
       markThumbsCurrent();
     } else thumbHtmlRef = null;
     wrap.innerHTML = "";
@@ -342,30 +358,61 @@
          pushed left out of view, which was the black canvas. */
       if (!stageFrame || stageFrameHtml !== PS.state.deck.html ||
           stageFrame.parentNode !== stage) {
-        stage.innerHTML = "";
-        stageFrame = document.createElement("iframe");
-        stageFrame.className = "scratch-frame";
+        /* Double-buffered reload (undo/redo, AI edit): the new
+           iframe loads hidden BEHIND the current view and swaps
+           in only once loaded and painted, so there is never a
+           blank/white stage in between. The old frame stays
+           visible and untouched until the swap. */
+        var oldFrame = (stageFrame && stageFrame.parentNode === stage)
+          ? stageFrame : null;
+        if (pendingStageFrame && pendingStageFrame !== oldFrame &&
+            pendingStageFrame.parentNode === stage)
+          stage.removeChild(pendingStageFrame);
+        var newFrame = document.createElement("iframe");
+        newFrame.className = "scratch-frame";
         if (PS.scratchDeckBackground)
-          stageFrame.style.background =
+          newFrame.style.background =
             PS.scratchDeckBackground(PS.state.deck.html);
-        stageFrame.setAttribute("sandbox", "allow-scripts");
-        stageFrame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
-        stageFrame.srcdoc = PS.scratchDisplayHtml(
+        newFrame.setAttribute("sandbox", "allow-scripts");
+        newFrame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
+        newFrame.srcdoc = PS.scratchDisplayHtml(
           PS.state.deck, PS.state.slideIndex, { editable: true });
-        stageFrame.style.width = PS.W + "px";
-        stageFrame.style.height = PS.H + "px";
-        stage.appendChild(stageFrame);
+        newFrame.style.width = PS.W + "px";
+        newFrame.style.height = PS.H + "px";
+        newFrame.style.transform = "scale(" + stageScale + ")";
+        if (oldFrame) newFrame.style.visibility = "hidden";
+        stage.appendChild(newFrame);
+        stageFrame = newFrame;
+        pendingStageFrame = oldFrame ? newFrame : null;
         stageFrameHtml = PS.state.deck.html;
         /* Belt and braces on reload (undo/redo): re-assert the
            editor's slide once the iframe loads, so the restored
-           deck opens exactly where the user was. */
-        (function (frame, idx) {
+           deck opens exactly where the user was; then swap. */
+        (function (frame, old, idx) {
+          var swapped = false;
+          function swap() {
+            if (swapped) return;
+            swapped = true;
+            if (pendingStageFrame === frame) pendingStageFrame = null;
+            if (frame.parentNode !== stage) return;
+            frame.style.visibility = "";
+            if (old && old.parentNode === stage) stage.removeChild(old);
+          }
           frame.onload = function () {
             if (frame.contentWindow)
               frame.contentWindow.postMessage(
                 { type: "ps-goto", index: idx }, "*");
+            /* two frames: the restored slide has painted behind
+               the old view before it becomes visible */
+            requestAnimationFrame(function () {
+              requestAnimationFrame(swap);
+            });
           };
-        })(stageFrame, PS.state.slideIndex);
+          /* never leave the new deck hidden if onload is lost */
+          setTimeout(swap, 2500);
+        })(newFrame, oldFrame, PS.state.slideIndex);
+        if (oldFrame)
+          oldFrame.style.transform = "scale(" + stageScale + ")";
       } else if (stageFrame.contentWindow) {
         stageFrame.contentWindow.postMessage(
           { type: "ps-goto", index: PS.state.slideIndex }, "*");

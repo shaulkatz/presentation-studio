@@ -1014,17 +1014,65 @@ function geminiText(text) {
     tickNudge(500);
     assert.ok(img.style.transform.includes("translate(-55px,25px)"),
       "late repeat does not restart glide, got " + img.style.transform);
+    /* Single axis, latest arrow wins: holding Right then Down
+       moves only down (no diagonal drift); releasing Down
+       resumes Right while it is still held. */
+    fireD("keydown", { target: body, key: "ArrowRight" });
+    fireD("keydown", { target: body, key: "ArrowDown" });
+    tickNudge(320);
+    const diagM = img.style.transform
+      .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
+    assert.ok(Math.abs(+diagM[1] - (-50)) < 0.01 && +diagM[2] > 40,
+      "latest arrow only, no diagonal, got " + img.style.transform);
+    fireD("keyup", { target: body, key: "ArrowDown" });
+    const resumeY = +diagM[2];
+    tickNudge(320);
+    const resumeM = img.style.transform
+      .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
+    assert.ok(+resumeM[1] > -30 && Math.abs(+resumeM[2] - resumeY) < 0.01,
+      "releasing latest resumes still-held arrow on its axis only, got " +
+      img.style.transform);
+    fireD("keyup", { target: body, key: "ArrowRight" });
+    /* Screen-space direction under a flipped ancestor: ArrowRight
+       must move right on screen, so the local translate decreases
+       when an ancestor mirrors X. */
+    const beforeFlip = img.style.transform
+      .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
+    slide._computedTransform = "matrix(-1, 0, 0, 1, 1280, 0)";
+    fireD("keydown", { target: body, key: "ArrowRight" });
+    fireD("keyup", { target: body, key: "ArrowRight" });
+    const flipM = img.style.transform
+      .match(/translate\((-?[\d.]+)px,(-?[\d.]+)px\)/);
+    assert.ok(Math.abs(+flipM[1] - (+beforeFlip[1] - 5)) < 0.01 &&
+      Math.abs(+flipM[2] - +beforeFlip[2]) < 0.01,
+      "ArrowRight is screen-right under flipped ancestor, got " +
+      img.style.transform);
+    slide._computedTransform = null;
+    fireD("keydown", { target: body, key: "ArrowRight" });
+    fireD("keyup", { target: body, key: "ArrowRight" });
+    assert.ok(img.style.transform.includes(
+      "translate(" + beforeFlip[1] + "px," + beforeFlip[2] + "px)"),
+      "unflipped ArrowRight returns local translate, got " +
+      img.style.transform);
+    /* Editor nav bridge must not change slide while an element
+       is selected or text is being edited: that double-handling
+       made arrow movement look unrelated to the key. */
+    assert.ok(editHtmlD.includes("__PS_EDIT_SELECTED__") &&
+      editHtmlD.includes("__PS_TEXT_EDITING__") &&
+      editHtmlD.includes("editingKeys"),
+      "nav bridge yields arrows to editor selection/text editing");
     /* arrows never steal the caret while editing text */
     docD.activeElement = { isContentEditable: true, closest: () => null };
+    const beforeCaret = img.style.transform;
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+    assert.strictEqual(img.style.transform, beforeCaret,
       "no nudge while editing text");
     docD.activeElement = body;
     /* Esc mid-drag reverts */
     fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 2 });
     fireD("pointermove", { target: img, clientX: 650, clientY: 350, altKey: true });
     fireD("keydown", { target: body, key: "Escape" });
-    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+    assert.strictEqual(img.style.transform, beforeCaret,
       "Esc reverts drag, got " + img.style.transform);
     /* visible labeled undo/redo buttons + edit-bridge history
        forwarding + empty-history feedback */
@@ -1115,6 +1163,12 @@ function geminiText(text) {
         "parent editor matches physical key and can force stage reload");
       assert.ok(modelSrcU.includes("PS.invalidateScratchStage()"),
         "undo/redo path invalidates scratch stage before render");
+      assert.ok(editorSrcU.includes("pendingStageFrame") &&
+        editorSrcU.includes('newFrame.style.visibility = "hidden"') &&
+        editorSrcU.includes("requestAnimationFrame(swap)"),
+        "undo reload is double-buffered behind the old view, no blank stage");
+      assert.ok(editorSrcU.includes("refreshThumbSeamless(i)"),
+        "thumbnails refresh behind old previews on undo, rail never blanks");
     }
     /* parent-forwarded nudge (focus in parent, element selected) */
     const beforeNudge = img.style.transform;
