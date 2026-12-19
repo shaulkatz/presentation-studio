@@ -668,7 +668,7 @@ function geminiText(text) {
         document: {
           body,
           querySelectorAll: (sel) => body.querySelectorAll(sel),
-          addEventListener: (t, fn) => handlers[t].push(fn)
+          addEventListener: (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); }
         },
         getComputedStyle: (el) => ({
           display: el.style.display || "block",
@@ -680,7 +680,7 @@ function geminiText(text) {
       ctx.innerWidth = 1280;
       ctx.__PS_PRESENTER__ = true;
       ctx.__PS_START__ = 0;
-      ctx.addEventListener = (t, fn) => handlers[t].push(fn);
+      ctx.addEventListener = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); };
       vm.createContext(ctx);
       vm.runInContext(m[1], ctx, { filename: "bridge.js" });
       const send = (d) => handlers.message.forEach((fn) => fn({ data: d }));
@@ -742,6 +742,286 @@ function geminiText(text) {
       (upgraded.match(/data-ps-bridge/g) || []).length, 1,
       "exactly one bridge after upgrade");
     console.log("✓ חשיפה הדרגתית במציג: שלבים בתוך השקף לפני מעבר, גם במצגות ישנות");
+  }
+
+
+  /* 16. Filled illustrations are saved in the deck and never
+        regenerated: fill touches only empty placeholders, sanitize
+        preserves filled/Wikimedia srcs, failures leave a labelled
+        box instead of a blank hole, AI-edit empties are restored. */
+  {
+    const filledSrc = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB";
+    const html = scratchHtml(4).replace("</section>",
+      '<img data-illustration="red car at night" src="' + filledSrc +
+      '" alt="רכב אדום">' +
+      '<img data-illustration="engine piston cutaway" alt="בוכנה">' +
+      '<img src="https://upload.wikimedia.org/wikipedia/commons/a/ab/Car.jpg" alt="מכונית">' +
+      "</section>");
+    let genCalls = 0;
+    const origGen = PS.generateCodexIllustration;
+    PS.generateCodexIllustration = async () => {
+      genCalls++;
+      return "data:image/png;base64,NEWILLUSTRATION";
+    };
+    const once = await PS.fillScratchIllustrations(html,
+      { visualMode: "free-ai", companionAvailable: true }, () => {});
+    assert.strictEqual(genCalls, 1, "only the empty placeholder is generated");
+    assert.ok(once.html.includes(filledSrc), "filled illustration kept byte-for-byte");
+    assert.ok(once.html.includes("upload.wikimedia.org"),
+      "wikimedia fill kept");
+    assert.ok(!once.html.includes("data-illustration"),
+      "no placeholder attribute survives filling");
+    assert.ok(once.html.includes('data-ps-filled="kept"') &&
+      once.html.includes('data-ps-filled="codex"') &&
+      once.html.includes('data-ps-filled="wikimedia"'),
+      "filled illustrations are marked");
+    const twice = await PS.fillScratchIllustrations(once.html,
+      { visualMode: "free-ai", companionAvailable: true }, () => {});
+    assert.strictEqual(genCalls, 1, "second fill (refresh) regenerates nothing");
+    assert.strictEqual(twice.html, once.html, "refill is a no-op");
+    const clean = PS.sanitizeScratchHtml(once.html).html;
+    assert.ok(clean.includes(filledSrc) &&
+      clean.includes("upload.wikimedia.org"),
+      "sanitize preserves filled illustrations");
+    PS.generateCodexIllustration = origGen;
+
+    /* src-less / external img becomes a labelled box, not a hole */
+    const boxed = PS.sanitizeScratchHtml(scratchHtml(4).replace(
+      "</section>",
+      '<img src="https://evil.example/x.png" alt="תרשים מנוע">' +
+      '<img alt="חתך בוכנה"></section>')).html;
+    assert.ok(!boxed.includes("evil.example"), "external src stripped");
+    assert.ok(boxed.includes("ps-illustration-missing") &&
+      boxed.includes("תרשים מנוע") && boxed.includes("חתך בוכנה"),
+      "labelled placeholder boxes carry the missing information");
+
+    /* failed fill leaves a labelled box */
+    const origFind = PS.findFreeImage;
+    PS.findFreeImage = async () => null;
+    const failed = await PS.fillScratchIllustrations(
+      scratchHtml(4, { illustration: true }),
+      { visualMode: "free" }, () => {});
+    assert.ok(failed.html.includes("ps-illustration-missing") &&
+      failed.html.includes("סליל נחושת"),
+      "failed illustration fill leaves a labelled box");
+    assert.ok(!failed.html.includes("data-illustration"));
+
+    /* wikimedia fill is embedded into the deck as a data URI */
+    PS.findFreeImage = async () => ({
+      url: "https://upload.wikimedia.org/wikipedia/commons/a/ab/Car.jpg",
+      title: "Car" });
+    const origFetch = context.fetch;
+    context.fetch = async () => ({
+      ok: true,
+      headers: { get: () => "image/jpeg" },
+      arrayBuffer: async () => new Uint8Array([255, 216, 255, 224]).buffer
+    });
+    const embedded = await PS.fillScratchIllustrations(
+      scratchHtml(4, { illustration: true }),
+      { visualMode: "free" }, () => {});
+    assert.ok(embedded.html.includes("data:image/jpeg;base64,"),
+      "wikimedia image embedded in the deck");
+    assert.ok(embedded.html.includes('data-ps-filled="wikimedia"'));
+    context.fetch = origFetch;
+    PS.findFreeImage = origFind;
+
+    /* AI edit that emptied a filled illustration gets it restored,
+       not regenerated */
+    const original = scratchHtml(4).replace("</section>",
+      '<img data-ps-filled="codex" src="' + filledSrc +
+      '" alt="רכב אדום"></section>');
+    const emptied = scratchHtml(4).replace("</section>",
+      '<img data-illustration="red car at night" alt="רכב אדום"></section>');
+    const restored = PS.restoreFilledIllustrations(original, emptied);
+    assert.ok(restored.includes(filledSrc) &&
+      !restored.includes("data-illustration"),
+      "emptied filled illustration restored from the original deck");
+    console.log("✓ איורים מלאים נשמרים במצגת ולא נוצרים מחדש ברענון או בעריכה");
+  }
+
+  /* 17+18. Empty-looking slides + every navigation route:
+        unmarked hidden content reveals as steps, a slide with
+        only step content opens non-blank, the end state is full
+        however content was hidden, and click / space / arrows /
+        wheel / touch all advance one step at a time. */
+  {
+    class El2 {
+      constructor(tag, cls, attrs, text) {
+        this.tagName = tag.toUpperCase();
+        this.className = cls || "";
+        this.attrs = attrs || {};
+        this.textContent = text || "";
+        this.children = [];
+        this.parentElement = null;
+        this.style = {};
+        const self = this;
+        this.classList = {
+          add(c) { if (!self.hasClass(c)) self.className += " " + c; },
+          remove(c) {
+            self.className = self.className.split(/\s+/)
+              .filter((x) => x && x !== c).join(" ");
+          },
+          contains(c) { return self.hasClass(c); }
+        };
+      }
+      hasClass(c) { return this.className.split(/\s+/).includes(c); }
+      getAttribute(n) { return n in this.attrs ? this.attrs[n] : null; }
+      hasAttribute(n) { return n in this.attrs; }
+      setAttribute(n, v) { this.attrs[n] = v; }
+      removeAttribute(n) { delete this.attrs[n]; }
+      append(el) { el.parentElement = this; this.children.push(el); return el; }
+      descendants() {
+        const out = [];
+        for (const c of this.children) { out.push(c); out.push(...c.descendants()); }
+        return out;
+      }
+      matchesOne(sel) {
+        sel = sel.trim();
+        if (sel === "*") return true;
+        const m = sel.match(/^([a-z]+)?((?:\.[a-z-]+|\[[a-z-]+\])*)$/i);
+        if (!m) return false;
+        if (m[1] && this.tagName !== m[1].toUpperCase()) return false;
+        for (const part of (m[2] || "").match(/\.[a-z-]+|\[[a-z-]+\]/gi) || []) {
+          if (part[0] === ".") { if (!this.hasClass(part.slice(1))) return false; }
+          else if (!(part.slice(1, -1) in this.attrs)) return false;
+        }
+        return true;
+      }
+      querySelectorAll(sel) {
+        const sels = sel.split(",");
+        return this.descendants().filter((el) =>
+          sels.some((s) => el.matchesOne(s)));
+      }
+      closest(sel) {
+        let n = this;
+        while (n) { if (n.matchesOne && n.matchesOne(sel)) return n; n = n.parentElement; }
+        return null;
+      }
+    }
+    function runBridge2(slides) {
+      const finalized = PS.finalizeScratchHtml(scratchHtml(3));
+      const m = finalized.match(/<script data-ps-bridge>([\s\S]*?)<\/script>/);
+      const posted = [];
+      const handlers = {};
+      const body = new El2("body");
+      slides.forEach((s) => body.append(s));
+      const ctx = {
+        console, setTimeout: (fn) => { fn(); return 0; },
+        setInterval: () => 0, Date,
+        parent: { postMessage: (d) => posted.push(d) },
+        document: {
+          body,
+          querySelectorAll: (sel) => body.querySelectorAll(sel),
+          addEventListener: (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); }
+        },
+        getComputedStyle: (el) => ({
+          display: el.style.display || "block",
+          visibility: el.style.visibility || "visible",
+          opacity: el.style.opacity == null ? "1" : String(el.style.opacity),
+          clipPath: el.style.clipPath || "none",
+          transform: el.style.transform || "none",
+          color: el.style.color || "rgb(0,0,0)",
+          maxHeight: el.style.maxHeight || "none",
+          fontSize: el.style.fontSize || "20px",
+          contentVisibility: el.style.contentVisibility || "visible",
+          overflow: el.style.overflow || "visible"
+        })
+      };
+      ctx.window = ctx;
+      ctx.innerWidth = 1280;
+      ctx.__PS_PRESENTER__ = true;
+      ctx.__PS_START__ = 0;
+      ctx.addEventListener = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); };
+      vm.createContext(ctx);
+      vm.runInContext(m[1], ctx, { filename: "bridge2.js" });
+      const fire = (type, ev) => (handlers[type] || []).forEach(
+        (fn) => fn(Object.assign(
+          { preventDefault() {}, stopPropagation() {} }, ev)));
+      const state = () => posted.filter((d) => d.type === "ps-state").pop();
+      return { posted, handlers, fire, state };
+    }
+    /* slide 1: marked step + unmarked hidden panel/card/hidden-attr;
+       slide 2: only step content; slide 3: clip/scale hidden */
+    const s1 = new El2("section", "slide", { "data-slide": "" });
+    s1.append(new El2("h1", "", {}, "איך דלק מסובב גלגלים"));
+    const marked = s1.append(new El2("div", "step",
+      { "data-step": "1" }, "שלב מסומן"));
+    const panel = s1.append(new El2("div", "panel", {}, "מידע בפאנל מוסתר"));
+    panel.style.display = "none";
+    const card = s1.append(new El2("div", "card", {}, "כרטיס שקוף"));
+    card.style.opacity = "0";
+    const hattr = s1.append(new El2("div", "", { hidden: "" }, "מוסתר במאפיין"));
+    s1.append(new El2("aside", "notes", {}, "הערות"));
+    const s2 = new El2("section", "slide", { "data-slide": "" });
+    const only1 = s2.append(new El2("div", "step",
+      { "data-step": "1" }, "תוכן ראשון"));
+    const only2 = s2.append(new El2("div", "step",
+      { "data-step": "2" }, "תוכן שני"));
+    const s3 = new El2("section", "slide", { "data-slide": "" });
+    s3.append(new El2("h1", "", {}, "שקף אחרון"));
+    const clipped = s3.append(new El2("div", "diagram", {}, "תרשים חתוך"));
+    clipped.style.clipPath = "inset(100% 0 0 0)";
+    const scaled = s3.append(new El2("div", "diagram", {}, "תרשים מכווץ"));
+    scaled.style.transform = "scale(0)";
+
+    const b = runBridge2([s1, s2, s3]);
+    assert.strictEqual(b.state().steps, 4,
+      "marked step + 3 unmarked hidden contents are all steps");
+    assert.strictEqual(b.state().step, 0);
+    /* wheel advances one step, throttled, never skips the slide */
+    b.fire("wheel", { deltaY: 120 });
+    assert.deepStrictEqual([b.state().index, b.state().step], [0, 1],
+      "wheel reveals one step");
+    assert.strictEqual(marked.style.opacity, "1");
+    b.fire("wheel", { deltaY: 120 });
+    assert.strictEqual(b.state().step, 1,
+      "second wheel tick in the same gesture is throttled");
+    /* space advances one step */
+    b.fire("keydown", { key: " " });
+    assert.deepStrictEqual([b.state().index, b.state().step], [0, 2],
+      "space reveals one step, no slide skip");
+    assert.notStrictEqual(panel.style.display, "none",
+      "display:none panel is shown at its step");
+    /* arrow advances; hidden-attr content appears by the end */
+    b.fire("keydown", { key: "ArrowLeft" });
+    b.fire("keydown", { key: "Enter" });
+    assert.deepStrictEqual([b.state().index, b.state().step,
+      b.state().remaining], [0, 4, 0], "all steps revealed on slide 1");
+    [marked, panel, card, hattr].forEach((el) => {
+      assert.strictEqual(el.style.opacity, "1", "end state visible");
+      assert.strictEqual(el.style.visibility, "visible");
+      assert.notStrictEqual(el.style.display, "none");
+    });
+    assert.ok(!hattr.hasAttribute("hidden"), "hidden attribute removed");
+    /* next click moves to slide 2, which opens non-blank */
+    b.fire("click", { clientX: 900 });
+    assert.strictEqual(b.state().index, 1);
+    assert.ok(b.state().step >= 1, "step-only slide opens with content");
+    assert.strictEqual(only1.style.opacity, "1",
+      "first group shown on entry, slide is not empty");
+    /* touch swipe up advances one step */
+    b.fire("touchstart", { touches: [{ clientX: 600, clientY: 600 }] });
+    b.fire("touchend", { changedTouches: [{ clientX: 600, clientY: 420 }] });
+    assert.deepStrictEqual([b.state().index, b.state().step], [1, 2],
+      "swipe reveals the next step");
+    assert.strictEqual(only2.style.opacity, "1");
+    /* slide 3: clip/scale-hidden content is full at the end */
+    b.fire("keydown", { key: "PageDown" });
+    assert.strictEqual(b.state().index, 2);
+    let guard = 0;
+    while (b.state().remaining > 0 && guard++ < 10)
+      b.fire("keydown", { key: " " });
+    assert.strictEqual(clipped.style.clipPath, "none",
+      "clipped diagram unclipped at end state");
+    assert.strictEqual(scaled.style.transform, "none",
+      "scale(0) diagram restored at end state");
+    /* presenter parent also routes wheel/space/arrows via go() */
+    const presenterSrc = fs.readFileSync(
+      path.join(root, "js/presenter.js"), "utf8");
+    assert.ok(presenterSrc.includes('addEventListener("wheel"') &&
+      presenterSrc.includes('"ps-next"'),
+      "presenter wheel routes through the step mechanism");
+    console.log("✓ שקף מלא בסוף החשיפה, לא ריק בפתיחה, וכל הניווט עובר בשלבים");
   }
 
   console.log("All scratch mock tests passed.");

@@ -97,6 +97,43 @@
     return html.trim();
   };
 
+  /* ---- filled illustrations are part of the deck, forever ----
+     Once an illustration placeholder has been filled, its src is
+     saved inside deck.html (IndexedDB) and must never be
+     regenerated on load, refresh, display, export or AI edit.
+     Filling runs only for placeholders that are still empty.
+     A filled tag is marked data-ps-filled="<provider>" and its
+     data-illustration attribute is removed, so no later pass can
+     mistake it for an empty placeholder. Models sometimes return
+     an <img> carrying BOTH an existing src and data-illustration
+     (especially on AI edit); that src wins and the placeholder
+     attribute is dropped. Free Wikimedia fills used to stay an
+     external URL, which sanitize then stripped as "external
+     image", leaving an empty img that a later edit refilled with
+     a different picture; filled/Wikimedia srcs are now preserved
+     by sanitize, and Wikimedia fills are embedded as data URIs
+     when the browser can fetch them. */
+  function imgAttr(tag, name) {
+    var m = String(tag).match(new RegExp(
+      "\\s" + name + "\\s*=\\s*([\"'])([\\s\\S]*?)\\1", "i"));
+    return m ? m[2] : "";
+  }
+  function imgHasFilledSrc(tag) {
+    var src = imgAttr(tag, "src").trim();
+    return !!src && src !== "#" && !/^javascript:/i.test(src);
+  }
+  function stripIllustrationAttr(tag) {
+    return String(tag).replace(
+      /\sdata-illustration\s*=\s*(["'])[\s\S]*?\1/i, "");
+  }
+  function markFilled(tag, provider) {
+    var out = stripIllustrationAttr(tag);
+    if (/\sdata-ps-filled\s*=/i.test(out)) return out;
+    return out.replace(/<img\b/i,
+      '<img data-ps-filled="' + (provider || "kept") + '"');
+  }
+  PS.scratchImgHasFilledSrc = imgHasFilledSrc;
+
   /* Basic safety: the deck runs in a sandboxed iframe in the studio
      and as a standalone file on export, so strip anything that
      reaches outside the document or executes from markup. Inline
@@ -129,16 +166,42 @@
     strip(/\son\w+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "מאפיין אירוע");
     out = out.replace(/(href|src|action)\s*=\s*(["'])\s*(?:javascript:|data:text\/html)[^"']*\2/gi,
       function (m, attr) { removed.push("קישור מסוכן"); return attr + '="#"'; });
-    /* external images/scripts via url() or src=http: keep data: and
-       illustration placeholders, drop the rest of the reference */
+    /* external images/scripts via url() or src=http: keep data:,
+       already-filled illustrations (data-ps-filled, including free
+       Wikimedia fills) and empty illustration placeholders, drop
+       the rest of the reference. An img that already has a src is
+       filled even if a stray data-illustration survived on it:
+       drop the placeholder attribute so it can never be refilled
+       with a different picture. An img left with no src at all
+       becomes a labelled placeholder box instead of a blank hole
+       in the slide. */
     out = out.replace(/<img\b([^>]*)>/gi, function (m, attrs) {
-      if (/data-illustration/i.test(attrs)) return m;
       var src = attrs.match(/\ssrc\s*=\s*(["'])(.*?)\1/i);
-      if (src && !/^data:image\//i.test(src[2])) {
+      var srcVal = src ? src[2].trim() : "";
+      var filled = !!srcVal && srcVal !== "#" &&
+        !/^javascript:/i.test(srcVal);
+      if (filled && /data-illustration/i.test(attrs))
+        return markFilled(m, imgAttr(m, "data-ps-filled") || "kept");
+      if (/data-illustration/i.test(attrs)) return m;
+      if (filled && (/^data:image\//i.test(srcVal) ||
+          /\sdata-ps-filled\s*=/i.test(attrs) ||
+          /^https?:\/\/upload\.wikimedia\.org\//i.test(srcVal)))
+        return markFilled(m, imgAttr(m, "data-ps-filled") ||
+          (/wikimedia/i.test(srcVal) ? "wikimedia" : "kept"));
+      if (srcVal) {
         removed.push("תמונה חיצונית");
-        return m.replace(/\ssrc\s*=\s*(["']).*?\1/i, "");
+        m = m.replace(/\ssrc\s*=\s*(["']).*?\1/i, "");
       }
-      return m;
+      var alt = imgAttr(m, "alt").trim();
+      if (!alt) return "";
+      removed.push("תמונה בלי מקור הוחלפה בתיבה מתויגת");
+      return '<div class="ps-illustration-missing" role="img" ' +
+        'aria-label="' + alt.replace(/"/g, "&quot;") + '" ' +
+        'style="min-height:180px;display:flex;align-items:center;' +
+        'justify-content:center;border:2px dashed currentColor;' +
+        'border-radius:16px;padding:24px;text-align:center;' +
+        'font-size:20px;line-height:1.5">' +
+        alt.replace(/</g, "&lt;") + "</div>";
     });
     out = out.replace(/url\(\s*(["']?)(https?:)?\/\/[^)]*\)/gi, function () {
       removed.push("משאב חיצוני ב־CSS");
@@ -286,9 +349,16 @@
      when nothing is left does it move to the next slide; backward
      mirrors that, landing on the previous slide fully built.
      Steps are [data-step] / .step / .reveal / [data-reveal] /
-     .fragment groups (same data-step reveals together); a slide
-     with no marked steps falls back to its hidden content
-     elements. Clicks and nav keys inside the iframe are captured
+     .fragment groups (same data-step reveals together) PLUS any
+     unmarked hidden content (plain CSS classes, display:none
+     panels, clip/scale/transparent hiding), even when marked
+     steps exist: the bridge capture blocks the deck's own click
+     handlers, so unmarked hidden content would otherwise never
+     appear and the slide would stay empty. A slide whose only
+     content sits in steps opens with the first group shown, and
+     at the end of the reveal a final sweep force-shows every
+     remaining hidden content element, so the finished slide is
+     always full. Clicks and nav keys inside the iframe are captured
      here so the deck's own navigation cannot skip the steps.
      State is reported to the presenter as
      {type:'ps-state', index, step, steps, remaining}. */
@@ -300,47 +370,150 @@
     "function visibleIndex(){for(var i=0;i<slides.length;i++){var s=slides[i];",
     "var cs=getComputedStyle(s);if(cs.display!=='none'&&cs.visibility!=='hidden'&&+cs.opacity>0.05)return i;}return 0;}",
     "function inNotes(el){return !!(el.closest&&el.closest('aside.notes'));}",
+    "function isContent(el){",
+    "if(inNotes(el))return false;",
+    "if(/^(SCRIPT|STYLE|ASIDE|BR|LINK|META)$/.test(el.tagName))return false;",
+    "if(/^(IMG|SVG|CANVAS|VIDEO|PICTURE)$/.test(el.tagName))return true;",
+    "return !!String(el.textContent||'').replace(/\\s+/g,' ').trim();}",
+    "function csOf(el){try{return getComputedStyle(el);}catch(e){return {};}}",
+    "function transparent(c){return !!c&&(/transparent/i.test(c)||/rgba\\([^)]*,\\s*0\\s*\\)/.test(c));}",
+    "function hiddenReason(el){",
+    "if(el.hasAttribute&&el.hasAttribute('hidden'))return true;",
+    "var cs=csOf(el);",
+    "if(cs.display==='none')return true;",
+    "if(cs.visibility==='hidden'||cs.visibility==='collapse')return true;",
+    "if(cs.opacity!=null&&cs.opacity!==''&&+cs.opacity<=0.05)return true;",
+    "if(cs.contentVisibility==='hidden')return true;",
+    "if(cs.clipPath&&/inset\\(\\s*(9[0-9]|100)%/.test(cs.clipPath))return true;",
+    "if(cs.clipPath&&/circle\\(\\s*0/.test(cs.clipPath))return true;",
+    "if(cs.transform&&/scale\\(\\s*0(\\.0+)?\\s*[,)]/.test(cs.transform))return true;",
+    "if(cs.transform&&/matrix\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0/.test(cs.transform))return true;",
+    "if(transparent(cs.color)&&transparent(cs.webkitTextFillColor||cs.color))return true;",
+    "if(cs.fontSize&&parseFloat(cs.fontSize)===0)return true;",
+    "if(cs.maxHeight&&parseFloat(cs.maxHeight)===0&&cs.overflow==='hidden')return true;",
+    "return false;}",
     "function outermost(list){return list.filter(function(el){",
     "var p=el.parentElement;while(p){if(list.indexOf(p)>=0)return false;p=p.parentElement;}return true;});}",
+    "function ancestorsIn(el,slide){var out=[],p=el.parentElement;",
+    "while(p&&p!==slide){out.push(p);p=p.parentElement;}return out;}",
     "var groupCache=[];",
     "function groups(slide){",
     "var hit=groupCache.filter(function(g){return g.slide===slide;})[0];",
     "if(hit)return hit.groups;",
+    "var all=[].slice.call(slide.querySelectorAll('*'));",
+    "function ordOf(el){return all.indexOf(el);}",
     "var marked=outermost([].slice.call(slide.querySelectorAll(STEP_SEL))",
-    ".filter(function(el){return !inNotes(el);}));",
+    ".filter(isContent));",
+    "var markedSet=marked.slice();",
+    "function insideMarked(el){var p=el.parentElement;",
+    "while(p&&p!==slide){if(markedSet.indexOf(p)>=0)return true;p=p.parentElement;}return false;}",
+    "function containsMarked(el){return marked.some(function(m){",
+    "var p=m.parentElement;while(p&&p!==slide){if(p===el)return true;p=p.parentElement;}return false;});}",
+    "/* Unmarked hidden content is a step too, even when marked steps",
+    "   exist: models hide cards/diagrams with plain CSS classes and",
+    "   their own click handlers, which the bridge capture blocks, so",
+    "   without this that information never appears and the slide",
+    "   stays empty. A hidden ancestor of a marked step joins that",
+    "   step instead of blocking it. */",
+    "var hidden=all.filter(function(el){",
+    "return isContent(el)&&markedSet.indexOf(el)<0&&!insideMarked(el)&&hiddenReason(el);});",
+    "hidden=outermost(hidden);",
     "var items=marked.map(function(el,i){",
     "var raw=el.getAttribute&&el.getAttribute('data-step');",
     "var n=raw==null?NaN:parseFloat(raw);",
-    "return {el:el,key:isNaN(n)?i+1:n};});",
-    "if(!items.length){",
-    "var hidden=outermost([].slice.call(slide.querySelectorAll('*'))",
-    ".filter(function(el){",
-    "if(inNotes(el))return false;",
-    "if(/^(SCRIPT|STYLE|ASIDE|BR)$/.test(el.tagName))return false;",
-    "var media=/^(IMG|SVG|CANVAS|VIDEO)$/.test(el.tagName);",
-    "if(!media&&!String(el.textContent||'').replace(/\\s+/g,' ').trim())return false;",
-    "var cs=getComputedStyle(el);",
-    "return +cs.opacity<=0.05||cs.visibility==='hidden';})).slice(0,12);",
-    "items=hidden.map(function(el,i){return {el:el,key:i+1};});}",
+    "return {el:el,key:isNaN(n)?i+1:n,ord:ordOf(el)};});",
+    "var maxKey=items.reduce(function(m,it){return Math.max(m,it.key);},0);",
+    "hidden.forEach(function(el){",
+    "if(containsMarked(el)){",
+    "var inner=items.filter(function(it){",
+    "var p=it.el.parentElement;while(p&&p!==slide){if(p===el)return true;p=p.parentElement;}return false;});",
+    "var k=inner.length?Math.min.apply(null,inner.map(function(it){return it.key;})):++maxKey;",
+    "items.push({el:el,key:k,ord:ordOf(el)});",
+    "}else{",
+    "items.push({el:el,key:++maxKey,ord:ordOf(el)});}});",
+    "items.sort(function(a,b){return a.key-b.key||a.ord-b.ord;});",
     "var keys=[];items.forEach(function(it){if(keys.indexOf(it.key)<0)keys.push(it.key);});",
     "keys.sort(function(a,b){return a-b;});",
     "var gs=keys.map(function(k){return items.filter(function(it){return it.key===k;})",
     ".map(function(it){return it.el;});});",
     "gs.initial=keys.filter(function(k){return k<=0;}).length;",
+    "/* A slide whose only content sits in steps must not open blank:",
+    "   show the first group on entry. */",
+    "if(!gs.initial&&gs.length){",
+    "var inGroups=all.filter(function(el){",
+    "return gs.some(function(g){return g.indexOf(el)>=0;});});",
+    "var visibleOutside=all.some(function(el){",
+    "return isContent(el)&&inGroups.indexOf(el)<0&&!insideMarked(el)&&",
+    "!hiddenReason(el)&&ancestorsIn(el,slide).every(function(a){return !hiddenReason(a);});});",
+    "if(!visibleOutside)gs.initial=1;}",
     "groupCache.push({slide:slide,groups:gs});return gs;}",
+    "var origStore=[];",
+    "function origOf(el){",
+    "var hit=origStore.filter(function(o){return o.el===el;})[0];",
+    "if(hit)return hit;",
+    "var rec={el:el,display:el.style.display||'',opacity:el.style.opacity||'',",
+    "visibility:el.style.visibility||'',transform:el.style.transform||'',",
+    "clipPath:el.style.clipPath||'',color:el.style.color||'',",
+    "maxHeight:el.style.maxHeight||'',",
+    "hiddenAttr:!!(el.hasAttribute&&el.hasAttribute('hidden')),",
+    "hiddenClass:!!(el.classList&&el.classList.contains&&el.classList.contains('hidden'))};",
+    "origStore.push(rec);return rec;}",
+    "function blockDisplay(el){",
+    "return /^(SPAN|A|B|STRONG|EM|I|SMALL|LABEL|IMG|SVG)$/.test(el.tagName)?'inline-block':'block';}",
+    "function showEl(el){",
+    "var o=origOf(el);",
+    "if(el.removeAttribute)el.removeAttribute('hidden');",
+    "if(el.classList){el.classList.remove('hidden');",
+    "['ps-revealed','visible','on','active','revealed','show','in']",
+    ".forEach(function(c){el.classList.add(c);});}",
+    "el.style.opacity='1';el.style.visibility='visible';",
+    "if(csOf(el).display==='none')",
+    "el.style.display=(o.display&&o.display!=='none')?o.display:blockDisplay(el);",
+    "if(el.style.clipPath&&/inset\\(\\s*(9[0-9]|100)%|circle\\(\\s*0/.test(el.style.clipPath))",
+    "el.style.clipPath='none';",
+    "else if(csOf(el).clipPath&&/inset\\(\\s*(9[0-9]|100)%|circle\\(\\s*0/.test(csOf(el).clipPath))",
+    "el.style.clipPath='none';",
+    "if(csOf(el).transform&&/scale\\(\\s*0(\\.0+)?\\s*[,)]|matrix\\(\\s*0\\s*,\\s*0\\s*,\\s*0\\s*,\\s*0/.test(csOf(el).transform))",
+    "el.style.transform='none';",
+    "if(transparent(csOf(el).color))el.style.color='inherit';",
+    "if(csOf(el).maxHeight&&parseFloat(csOf(el).maxHeight)===0)",
+    "el.style.maxHeight='none';",
+    "if(csOf(el).contentVisibility==='hidden')el.style.contentVisibility='visible';}",
+    "function hideEl(el){",
+    "var o=origOf(el);",
+    "if(el.classList){['ps-revealed','visible','on','active','revealed','show','in']",
+    ".forEach(function(c){el.classList.remove(c);});",
+    "if(o.hiddenClass)el.classList.add('hidden');}",
+    "if(o.hiddenAttr&&el.setAttribute)el.setAttribute('hidden','');",
+    "el.style.display=o.display;el.style.transform=o.transform;",
+    "el.style.clipPath=o.clipPath;el.style.color=o.color;",
+    "el.style.maxHeight=o.maxHeight;",
+    "el.style.opacity='0';el.style.visibility='hidden';}",
     "function applyOne(el,show){",
     "var all=[el].concat([].slice.call(el.querySelectorAll(STEP_SEL)));",
-    "all.forEach(function(n){",
-    "n.style.opacity=show?'1':'0';",
-    "n.style.visibility=show?'visible':'hidden';",
-    "if(n.classList){['ps-revealed','visible','on','active','revealed','show','in']",
-    ".forEach(function(c){if(show)n.classList.add(c);else n.classList.remove(c);});}});}",
+    "all.forEach(function(n){if(show)showEl(n);else hideEl(n);});",
+    "if(show)ancestorsIn(el,slides[cur]).forEach(function(a){",
+    "if(hiddenReason(a))showEl(a);});}",
+    "/* Final-state guarantee: at the end of the reveal every piece of",
+    "   content on the slide is visible, however the model hid it",
+    "   (unmarked classes, display:none panels, clip, scale, colour).",
+    "   Swept elements are re-hidden when stepping back from the end. */",
+    "var swept=[];",
+    "function sweep(slide){",
+    "swept=[];",
+    "[].slice.call(slide.querySelectorAll('*')).forEach(function(el){",
+    "if(!isContent(el))return;",
+    "if(hiddenReason(el)||ancestorsIn(el,slide).some(hiddenReason)){",
+    "swept.push(el);showEl(el);",
+    "ancestorsIn(el,slide).forEach(function(a){if(hiddenReason(a))showEl(a);});}});}",
+    "function unsweep(){swept.forEach(function(el){hideEl(el);});swept=[];}",
     "var cur=0,revealed=0;",
     "function total(){return slides[cur]?groups(slides[cur]).length:0;}",
     "function initial(){return slides[cur]?(groups(slides[cur]).initial||0):0;}",
     "function setRevealed(n){revealed=Math.max(initial(),Math.min(total(),n));",
     "groups(slides[cur]).forEach(function(g,i){",
-    "g.forEach(function(el){applyOne(el,i<revealed);});});}",
+    "g.forEach(function(el){applyOne(el,i<revealed);});});",
+    "if(revealed>=total())sweep(slides[cur]);else if(swept.length)unsweep();}",
     "var lastState='';",
     "function announce(){",
     "var st={type:'ps-state',index:cur,step:revealed,steps:total(),",
@@ -366,16 +539,53 @@
     "else if(d.type==='ps-next')next();",
     "else if(d.type==='ps-prev')prev();",
     "else if(d.type==='ps-state-request'){lastState='';announce();}});",
+    "/* Every navigation route goes through next()/prev(), so no",
+    "   input can skip reveal steps: click, space, arrows, Enter,",
+    "   PageUp/PageDown, mouse wheel and touch swipe. Capture phase",
+    "   + stopPropagation keeps the deck's own handlers (which jump",
+    "   straight to the next slide) from ever seeing the event. */",
     "document.addEventListener('keydown',function(e){",
     "if(e.key==='Escape'){try{parent.postMessage({type:'ps-escape'},'*');}catch(_){}}",
     "if(e.key&&e.key.toLowerCase()==='n'){try{parent.postMessage({type:'ps-notes'},'*');}catch(_){}}",
-    "var fwd=e.key==='ArrowLeft'||e.key===' '||e.key==='PageDown';",
-    "var back=e.key==='ArrowRight'||e.key==='PageUp';",
+    "var fwd=e.key==='ArrowLeft'||e.key==='ArrowDown'||e.key===' '||",
+    "e.key==='Spacebar'||e.key==='Enter'||e.key==='PageDown';",
+    "var back=e.key==='ArrowRight'||e.key==='ArrowUp'||e.key==='PageUp';",
     "if(PRES&&(fwd||back)){e.preventDefault();e.stopPropagation();",
     "if(fwd)next();else prev();return;}",
+    "if(PRES&&(e.key==='Home'||e.key==='End')){e.preventDefault();",
+    "e.stopPropagation();gotoSlide(e.key==='Home'?0:slides.length-1,",
+    "e.key==='End'?'end':null);return;}",
     "if(!PRES&&typeof window.__PS_GOTO__!=='function'){",
     "if(fwd)gotoSlide(visibleIndex()+1);",
     "if(back)gotoSlide(visibleIndex()-1);}},true);",
+    "document.addEventListener('keyup',function(e){",
+    "if(PRES&&(e.key===' '||e.key==='Spacebar'||e.key==='Enter')){",
+    "e.preventDefault();e.stopPropagation();}},true);",
+    "var wheelAt=0,wheelAcc=0;",
+    "document.addEventListener('wheel',function(e){",
+    "if(!PRES)return;",
+    "e.preventDefault();e.stopPropagation();",
+    "var now=Date.now();",
+    "if(now-wheelAt<420)return;",
+    "wheelAcc+=e.deltaY||0;",
+    "if(Math.abs(wheelAcc)<24)return;",
+    "wheelAt=now;var dir=wheelAcc>0?1:-1;wheelAcc=0;",
+    "if(dir>0)next();else prev();},{capture:true,passive:false});",
+    "var touchY=null,touchX=null;",
+    "document.addEventListener('touchstart',function(e){",
+    "if(!PRES||!e.touches||!e.touches[0])return;",
+    "touchY=e.touches[0].clientY;touchX=e.touches[0].clientX;},",
+    "{capture:true,passive:true});",
+    "document.addEventListener('touchend',function(e){",
+    "if(!PRES||touchY==null||!e.changedTouches||!e.changedTouches[0])return;",
+    "var dy=touchY-e.changedTouches[0].clientY;",
+    "var dx=touchX-e.changedTouches[0].clientX;",
+    "touchY=null;touchX=null;",
+    "if(Math.max(Math.abs(dy),Math.abs(dx))<48)return;",
+    "e.preventDefault();e.stopPropagation();",
+    "/* swipe up or left (RTL forward) advances one step */",
+    "if(Math.abs(dy)>=Math.abs(dx)){if(dy>0)next();else prev();}",
+    "else{if(dx>0)next();else prev();}},{capture:true,passive:false});",
     "if(PRES)document.addEventListener('click',function(e){",
     "e.preventDefault();e.stopPropagation();",
     "if(e.clientX<window.innerWidth*0.22)prev();else next();},true);",
@@ -866,49 +1076,153 @@
     return deck;
   };
 
-  /* Fill <img data-illustration="..."> placeholders through the
-     existing chain: Codex local, Cloudflare free, Wikimedia/icon
-     fallback. Sequential, capped, with progress. */
+  /* A labelled box instead of a blank hole when an illustration
+     cannot be created: the slide still carries the information
+     the picture was meant to show (its alt text). */
+  function illustrationPlaceholderBox(tag) {
+    var alt = imgAttr(tag, "alt").trim() ||
+      imgAttr(tag, "data-illustration").trim();
+    if (!alt) return "";
+    return '<div class="ps-illustration-missing" role="img" ' +
+      'aria-label="' + alt.replace(/"/g, "&quot;") + '" ' +
+      'style="min-height:180px;display:flex;align-items:center;' +
+      'justify-content:center;border:2px dashed currentColor;' +
+      'border-radius:16px;padding:24px;text-align:center;' +
+      'font-size:20px;line-height:1.5">' +
+      alt.replace(/</g, "&lt;") + "</div>";
+  }
+  PS.illustrationPlaceholderBox = illustrationPlaceholderBox;
+
+  /* Embed a free Wikimedia image as a data URI so it is saved
+     inside the deck like Codex/Cloudflare fills and can never be
+     stripped as "external" or refilled with a different picture.
+     Falls back to the URL (marked data-ps-filled, which sanitize
+     preserves) when the fetch fails or the file is huge. */
+  function embedRemoteImage(url) {
+    if (typeof fetch !== "function" || !/^https?:\/\//i.test(url))
+      return Promise.resolve(url);
+    var controller = (typeof AbortController !== "undefined")
+      ? new AbortController() : null;
+    var timer = controller
+      ? setTimeout(function () { controller.abort(); }, 8000) : null;
+    return fetch(url, controller ? { signal: controller.signal } : {})
+      .then(function (res) {
+        if (timer) clearTimeout(timer);
+        if (!res.ok || !res.arrayBuffer) return url;
+        var type = (res.headers && res.headers.get &&
+          res.headers.get("content-type")) || "image/jpeg";
+        if (!/^image\//i.test(type)) return url;
+        return res.arrayBuffer().then(function (buf) {
+          if (!buf || !buf.byteLength || buf.byteLength > 4 * 1024 * 1024)
+            return url;
+          var bytes = new Uint8Array(buf), bin = "";
+          for (var i = 0; i < bytes.length; i += 0x8000)
+            bin += String.fromCharCode.apply(null,
+              bytes.subarray(i, i + 0x8000));
+          var b64 = typeof btoa === "function" ? btoa(bin)
+            : (function () {
+                var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZ" +
+                  "abcdefghijklmnopqrstuvwxyz0123456789+/";
+                var out64 = "";
+                for (var j = 0; j < bin.length; j += 3) {
+                  var a = bin.charCodeAt(j);
+                  var b = j + 1 < bin.length ? bin.charCodeAt(j + 1) : 0;
+                  var c = j + 2 < bin.length ? bin.charCodeAt(j + 2) : 0;
+                  out64 += chars[a >> 2] +
+                    chars[((a & 3) << 4) | (b >> 4)] +
+                    (j + 1 < bin.length
+                      ? chars[((b & 15) << 2) | (c >> 6)] : "=") +
+                    (j + 2 < bin.length ? chars[c & 63] : "=");
+                }
+                return out64;
+              })();
+          return "data:" + type.split(";")[0] + ";base64," + b64;
+        });
+      })
+      .catch(function () { if (timer) clearTimeout(timer); return url; });
+  }
+
+  /* Fill ONLY empty <img data-illustration="..."> placeholders
+     through the existing chain: Codex local, Cloudflare free,
+     Wikimedia fallback. An img that already has a src is a filled
+     illustration saved in the deck: it is kept byte-for-byte and
+     never regenerated, on load, refresh or AI edit. Sequential,
+     capped, with progress. Failures leave a labelled box, never
+     a blank hole. */
   function fillIllustrations(html, opts, onStatus) {
+    opts = opts || {};
+    onStatus = typeof onStatus === "function" ? onStatus : function () {};
     var visualMode = opts.visualMode || "free-ai";
+    var out = String(html || "");
+    var kept = 0;
+    /* mark illustrations already embedded/free-filled in the deck
+       so sanitize and later edits preserve them as filled */
+    out = out.replace(/<img\b[^>]*>/gi, function (tag) {
+      var src = imgAttr(tag, "src").trim();
+      if (/^data:image\//i.test(src) ||
+          /^https?:\/\/upload\.wikimedia\.org\//i.test(src))
+        return markFilled(tag, imgAttr(tag, "data-ps-filled") ||
+          (/wikimedia/i.test(src) ? "wikimedia" : "kept"));
+      return tag;
+    });
+    /* already-filled tags that still carry the placeholder attr:
+       keep the picture, drop the attribute, mark as filled */
+    out = out.replace(/<img\b[^>]*data-illustration\s*=\s*(["'])[\s\S]*?\1[^>]*>/gi,
+      function (tag) {
+        if (!imgHasFilledSrc(tag)) return tag;
+        kept++;
+        return markFilled(tag, imgAttr(tag, "data-ps-filled") || "kept");
+      });
     var matches = [];
     var re = /<img\b[^>]*data-illustration\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi;
     var m;
-    while ((m = re.exec(html)) !== null) matches.push(m[0]);
-    if (!matches.length) return Promise.resolve({ html: html, summary: "" });
+    while ((m = re.exec(out)) !== null) matches.push(m[0]);
+    if (!matches.length)
+      return Promise.resolve({ html: out,
+        summary: kept ? kept + " איורים קיימים נשמרו כמו שהם" : "" });
     if (visualMode === "none") {
       return Promise.resolve({
-        html: html.replace(re, ""),
-        summary: "מקומות האיור הוסרו כי נבחרה בנייה בלי ויזואליה." });
+        html: out.replace(re, function (tag) {
+          return illustrationPlaceholderBox(tag);
+        }),
+        summary: "מקומות האיור הוחלפו בתיבות מתויגות כי נבחרה בנייה בלי ויזואליה." });
     }
     var settings = opts.freeIllustration ||
       (PS.loadFreeIllustrationSettings ? PS.loadFreeIllustrationSettings() : {});
     var used = { codex: 0, cloudflare: 0, wikimedia: 0, failed: 0 };
-    var out = html;
     var chain = Promise.resolve();
-    matches.slice(0, 16).forEach(function (tag, i) {
+    var todo = matches.slice(0, 16);
+    todo.forEach(function (tag, i) {
       chain = chain.then(function () {
-        var promptMatch = tag.match(/data-illustration\s*=\s*(["'])([\s\S]*?)\1/i);
-        var prompt = promptMatch ? promptMatch[2] : "presentation illustration";
+        var prompt = imgAttr(tag, "data-illustration") ||
+          "presentation illustration";
         if (typeof opts.onProgress === "function")
-          opts.onProgress(i + 1, Math.min(matches.length, 16));
-        onStatus("יוצר איור " + (i + 1) + " מתוך " +
-          Math.min(matches.length, 16) + " למצגת מאפס…");
+          opts.onProgress(i + 1, todo.length);
+        onStatus("יוצר איור " + (i + 1) + " מתוך " + todo.length +
+          " למצגת מאפס…");
         function place(src, provider) {
           used[provider]++;
-          var filled = tag.replace(/\sdata-illustration\s*=\s*(["'])[\s\S]*?\1/i, "");
+          var filled = markFilled(tag, provider);
           filled = /\ssrc\s*=/.test(filled)
-            ? filled.replace(/\ssrc\s*=\s*(["'])[\s\S]*?\1/i, ' src="' + src + '"')
+            ? filled.replace(/\ssrc\s*=\s*(["'])[\s\S]*?\1/i,
+                ' src="' + src + '"')
             : filled.replace(/<img\b/i, '<img src="' + src + '"');
           out = out.replace(tag, filled);
         }
+        function fail() {
+          used.failed++;
+          out = out.replace(tag, illustrationPlaceholderBox(tag));
+        }
         function wikimedia() {
-          if (!PS.findFreeImage) { used.failed++; out = out.replace(tag, ""); return null; }
+          if (!PS.findFreeImage) { fail(); return null; }
           var query = prompt.split(/[,.;]/)[0].split(/\s+/).slice(0, 4).join(" ");
           return PS.findFreeImage(query).then(function (img) {
-            if (img && img.url) place(img.url, "wikimedia");
-            else { used.failed++; out = out.replace(tag, ""); }
-          }).catch(function () { used.failed++; out = out.replace(tag, ""); });
+            if (img && img.url)
+              return embedRemoteImage(img.url).then(function (src) {
+                place(src, "wikimedia");
+              });
+            fail();
+          }).catch(fail);
         }
         if (visualMode === "ai" && PS.aiGenerateImage) {
           return PS.aiGenerateImage({ apiKey: opts.imageApiKey || opts.apiKey,
@@ -937,16 +1251,58 @@
       });
     });
     return chain.then(function () {
-      /* placeholders beyond the cap are removed, never left broken */
-      out = out.replace(/<img\b[^>]*data-illustration[^>]*>/gi, "");
+      /* placeholders beyond the cap become labelled boxes, and no
+         empty placeholder is ever left broken in the saved deck */
+      out = out.replace(/<img\b[^>]*data-illustration[^>]*>/gi,
+        function (tag) {
+          return imgHasFilledSrc(tag)
+            ? markFilled(tag, imgAttr(tag, "data-ps-filled") || "kept")
+            : illustrationPlaceholderBox(tag);
+        });
       var parts = [];
       if (used.codex) parts.push(used.codex + " איורים מ־Codex מקומי");
       if (used.cloudflare) parts.push(used.cloudflare + " איורים מ־Cloudflare");
       if (used.wikimedia) parts.push(used.wikimedia + " תמונות חינמיות");
-      if (used.failed) parts.push(used.failed + " מקומות איור הוסרו כי היצירה נכשלה");
+      if (kept) parts.push(kept + " איורים קיימים נשמרו כמו שהם");
+      if (used.failed) parts.push(used.failed +
+        " מקומות איור הוחלפו בתיבה מתויגת כי היצירה נכשלה");
       return { html: out, summary: parts.join(", ") };
     });
   }
+
+  /* AI edit guard: if the model dropped or emptied an illustration
+     that was already filled in the original deck (same alt text,
+     now a placeholder or src-less img), restore the original
+     picture instead of generating a different one. A genuinely
+     new filled src from the model is left alone. */
+  PS.restoreFilledIllustrations = function (originalHtml, editedHtml) {
+    var originals = [];
+    String(originalHtml || "").replace(/<img\b[^>]*>/gi, function (tag) {
+      if (imgHasFilledSrc(tag))
+        originals.push({ alt: imgAttr(tag, "alt").trim(),
+          src: imgAttr(tag, "src"),
+          provider: imgAttr(tag, "data-ps-filled") || "kept" });
+      return tag;
+    });
+    if (!originals.length) return editedHtml;
+    var usedIdx = {};
+    return String(editedHtml || "").replace(/<img\b[^>]*>/gi,
+      function (tag) {
+        if (imgHasFilledSrc(tag)) return tag;
+        var alt = imgAttr(tag, "alt").trim();
+        for (var i = 0; i < originals.length; i++) {
+          if (usedIdx[i] || !alt || originals[i].alt !== alt) continue;
+          usedIdx[i] = true;
+          var restored = markFilled(tag, originals[i].provider);
+          return /\ssrc\s*=/.test(restored)
+            ? restored.replace(/\ssrc\s*=\s*(["'])[\s\S]*?\1/i,
+                ' src="' + originals[i].src + '"')
+            : restored.replace(/<img\b/i,
+                '<img src="' + originals[i].src + '"');
+        }
+        return tag;
+      });
+  };
   PS.fillScratchIllustrations = fillIllustrations;
 
   /* Main scratch build. opts mirror aiBuildDeck; deps are resolved
@@ -1222,7 +1578,7 @@
       "- בדיוק " + count + " שקופיות section.slide בסוף, לא יותר ולא פחות, אלא אם הבקשה עצמה מבקשת במפורש להוסיף או למחוק שקופיות, ואז שנה בדיוק כפי שהתבקש.",
       "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות וקומפוזיציות. אל תהפוך את המצגת לתבנית ואל תאחד את כל השקפים למבנה אחד.",
       "- שמור על החוזה הטכני: section.slide עם data-slide, שלבי class=\"step\" data-step, הערות aside.notes, window.__PS_GOTO__, postMessage ps-slide, בלי קבצים חיצוניים חוץ מ־Google Fonts, בלי fetch/iframe/טפסים/onclick.",
-      "- תמונות קיימות עם src של data:image נשארות כמו שהן. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
+      "- תמונות קיימות (data-ps-filled או src של data:image) נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
       "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
@@ -1333,6 +1689,9 @@
       if (cancelled()) throw cancelError();
       var fillOpts = Object.assign({}, opts, {
         companionAvailable: companionAvailable });
+      /* illustrations already filled in the original deck are
+         restored if the model emptied them, never regenerated */
+      html = PS.restoreFilledIllustrations(deck.html, html);
       return fillIllustrations(html, fillOpts, onStatus);
     }).then(function (filled) {
       if (cancelled()) throw cancelError();

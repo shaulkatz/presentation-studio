@@ -133,6 +133,10 @@
 
   PS.startPresenter = function () {
     active = true;
+    /* a focused toolbar button would turn Space/Enter into a
+       button click instead of a reveal step */
+    if (document.activeElement && document.activeElement.blur)
+      document.activeElement.blur();
     idx = PS.state.slideIndex;
     step = 0;
     htmlSteps = 1;
@@ -176,11 +180,32 @@
       if (e.target.id === "presenterNotes") return;
       go(e.clientX < window.innerWidth * 0.22 ? -1 : 1);
     });
+    /* Mouse wheel over the presenter (outside the iframe, whose
+       bridge handles its own wheel) advances one reveal step at
+       a time, throttled so one scroll gesture is one step. */
+    var wheelAt = 0, wheelAcc = 0;
+    $("presenter").addEventListener("wheel", function (e) {
+      if (!active) return;
+      e.preventDefault();
+      var now = Date.now();
+      if (now - wheelAt < 420) return;
+      wheelAcc += e.deltaY || 0;
+      if (Math.abs(wheelAcc) < 24) return;
+      wheelAt = now;
+      var dir = wheelAcc > 0 ? 1 : -1;
+      wheelAcc = 0;
+      go(dir);
+    }, { passive: false });
     document.addEventListener("keydown", function (e) {
       if (!active) return;
       if (e.key === "Escape") PS.stopPresenter();
-      else if (e.key === "ArrowLeft" || e.key === " " || e.key === "PageDown") { e.preventDefault(); go(1); }
-      else if (e.key === "ArrowRight" || e.key === "PageUp") { e.preventDefault(); go(-1); }
+      else if (e.key === "ArrowLeft" || e.key === "ArrowDown" ||
+               e.key === " " || e.key === "Spacebar" ||
+               e.key === "Enter" || e.key === "PageDown") {
+        e.preventDefault(); go(1);
+      }
+      else if (e.key === "ArrowRight" || e.key === "ArrowUp" ||
+               e.key === "PageUp") { e.preventDefault(); go(-1); }
       else if (e.key === "Home") {
         idx = 0; step = 0;
         if (isHtml() && htmlFrame && htmlFrame.contentWindow)
