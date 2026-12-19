@@ -778,7 +778,11 @@
       layers.push(last);
     });
     visual.layers = layers.filter(Boolean);
-    if (credit) visual.credit = credit;
+    if (credit) {
+      visual.credit = credit;
+      if (PS.appendSourceCreditToNotes)
+        PS.appendSourceCreditToNotes(slide, credit);
+    }
     return visual.layers.length > 0;
   };
 

@@ -126,42 +126,98 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
   assert(/מקור חזק/.test(relLines) && /מקור חלש/.test(relLines));
   assert(/data-source-ref/.test(relLines) && /ללא עוגן מקור/.test(relLines));
   assert(/אל תמציא/.test(relLines) && /רק ממקורות אמינים/.test(relLines));
+  assert(/המצגת עצמה נקייה/.test(relLines) &&
+    /רק בהערות הדובר/.test(relLines) &&
+    !/ציטוט מקור גלוי/.test(relLines),
+    "citations live in speaker notes only");
   const noSrc = PS.reliabilityPromptLines([], "beyond").join("\n");
   assert(/לא הועלו מקורות/.test(noSrc) && /אל תמציא ציטוט/.test(noSrc));
+  assert(/בהערות הדובר בלבד/.test(noSrc));
 
+  /* slide 1: anchor correctly in notes. Slide 2: bare claim.
+     Slide 3: invented citation in notes. Slide 4: a real citation
+     wrongly visible on the slide, which must not count as an
+     anchor and must be moved into the notes. */
   const deckHtml = "<html><body>" +
     '<section class="slide" data-slide><h1>אנטומיה של העין</h1>' +
     "<p>הקרנית בעובי 0.5 מ״מ במרכז.</p>" +
-    '<cite class="source-cite" data-source-ref="S1">מקור: guideline</cite>' +
-    '<aside class="notes">n</aside></section>' +
+    '<aside class="notes">הסבר. <cite class="source-cite" ' +
+    'data-source-ref="S1">מקור: [S1] guideline, עובי הקרנית</cite></aside></section>' +
     '<section class="slide" data-slide><h1>מספרים</h1>' +
     "<p>70% מהחולים משתפרים תוך 3 ימים. מחקרים מראים שזה עובד.</p>" +
     '<aside class="notes">n</aside></section>' +
     '<section class="slide" data-slide><h1>ציטוט מומצא</h1>' +
     "<p>המינון 10 מ״ג ליום.</p>" +
-    '<cite class="source-cite" data-source-ref="S9">מקור: בדוי</cite>' +
-    '<aside class="notes">n</aside></section>' +
+    '<aside class="notes"><cite class="source-cite" ' +
+    'data-source-ref="S9">מקור: בדוי</cite></aside></section>' +
+    '<section class="slide" data-slide><h1>ציטוט גלוי</h1>' +
+    '<p data-source-ref="S1">70% מהמדידות תקינות תוך 3 ימים.</p>' +
+    '<cite class="source-cite" data-source-ref="S1">מקור: guideline</cite>' +
+    '<div class="ps-unanchored" data-ps-unanchored="1">⚠ טענה ללא עוגן מקור, לבדיקה</div>' +
+    '<aside class="notes">הסבר בלבד</aside></section>' +
     "</body></html>";
   const audit = PS.auditSourceAnchors(deckHtml, [journal], "only");
-  assert.strictEqual(audit.citedSlides, 1, "only slide 1 truly cited");
-  assert.strictEqual(audit.unanchored.length, 2,
-    "bare claim and invented-cite claim are both unanchored");
-  assert.strictEqual(audit.unanchored[0].slideIndex, 1);
-  assert.strictEqual(audit.unanchored[1].slideIndex, 2);
+  assert.strictEqual(audit.citedSlides, 1,
+    "only the notes citation on slide 1 anchors");
+  assert.strictEqual(audit.unanchored.length, 3,
+    "bare, invented-cite and visible-cite claims are all unanchored");
+  assert.strictEqual(
+    audit.unanchored.map((u) => u.slideIndex).join(","), "1,2,3");
   assert.strictEqual(audit.invalidRefs.length, 1);
+  assert.strictEqual(audit.visibleMarks.length, 1);
+  assert.strictEqual(audit.visibleMarks[0].slideIndex, 3);
   assert(audit.issues.some((i) => i.code === "unanchored-claim"));
   assert(audit.issues.some((i) => i.code === "invented-citation"));
+  assert(audit.issues.some((i) => i.code === "visible-source-mark"));
   const marked = PS.markUnanchoredClaims(deckHtml, [journal], "only");
-  assert.strictEqual(marked.marked, 2);
+  assert.strictEqual(marked.marked, 2,
+    "bare and invented claims warned in notes; visible cite moved");
+  assert(marked.moved >= 2, "visible cite and badge moved to notes");
+  const visiblePart = marked.html.replace(
+    /<aside\b[^>]*class=["'][^"']*notes[^"']*["'][\s\S]*?<\/aside>/gi, " ");
+  assert(!/source-cite|data-source-ref|data-ps-unanchored|מקור:|טענה ללא עוגן/.test(visiblePart),
+    "visible slides are clean: " + visiblePart);
   assert(/data-ps-unanchored/.test(marked.html));
   assert(/טענה ללא עוגן מקור/.test(marked.html));
+  assert(/<aside class="notes">[\s\S]*data-source-ref="S1"/.test(marked.html),
+    "moved citation preserved in notes");
   const marked2 = PS.markUnanchoredClaims(marked.html, [journal], "only");
   assert.strictEqual(marked2.marked, 0, "marking is idempotent");
+  assert.strictEqual(marked2.moved, 0, "cleaning is idempotent");
+  /* finalize cleans an older deck the same way */
+  const finalized = PS.finalizeScratchHtml(deckHtml);
+  const finVisible = finalized.replace(
+    /<aside\b[^>]*class=["'][^"']*notes[^"']*["'][\s\S]*?<\/aside>/gi, " ")
+    .replace(/<script[\s\S]*?<\/script>/gi, " ");
+  assert(!/source-cite|data-ps-unanchored|מקור:/.test(finVisible),
+    "finalize leaves visible slides clean");
+  /* reliability is reported in the summary, not on the slide */
+  const summary = PS.reliabilitySummary(marked.audit, [journal],
+    marked.moved, marked.marked);
+  assert(/בקרת אמינות/.test(summary) && /הערות הדובר בלבד/.test(summary) &&
+    /מקור חזק/.test(summary));
+  /* structured/template items: source lines move to notes */
+  const item = { heading: "לחץ תוך־עיני [S1]",
+    bullets: ["הלחץ התקין עד 21 מ״מ כספית [S1]", "מקור: [S1] guideline",
+      "מדד אמינות: מקור חזק"],
+    notes: "הסבר לדובר" };
+  PS.cleanStructuredSourceMarks(item);
+  assert(!/\[S1\]|מקור:|אמינות/.test(
+    item.heading + " " + item.bullets.join(" ")),
+    "structured visible fields clean");
+  assert(/מקור: \[S1\]/.test(item.notes), "anchor preserved in notes");
+  /* image credit lives in presenter notes, not on the slide */
+  const creditSlide = { notes: "הסבר", elements: [
+    { type: "image", credit: "Wikimedia Commons · CC BY" },
+    { type: "text", role: "credit", text: "Wikimedia Commons · CC BY" }] };
+  assert.strictEqual(PS.slideNotesWithCredits(creditSlide),
+    "הסבר\nמקור תמונה: Wikimedia Commons · CC BY");
   /* review surfaces the same issues for the repair pass */
-  const review = PS.reviewScratchHtml(deckHtml, 3,
+  const review = PS.reviewScratchHtml(deckHtml, 4,
     { sources: [journal], sourceScope: "only" });
   assert(review.issues.some((i) => i.code === "unanchored-claim"));
   assert(review.issues.some((i) => i.code === "invented-citation"));
+  assert(review.issues.some((i) => i.code === "visible-source-mark"));
 
   /* topic focus + reliability in the build prompt, with and
      without uploaded sources */
@@ -171,6 +227,8 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     /אנטומיה של העין/.test(focusPrompt) &&
     /לא בורחת למחלות/.test(focusPrompt));
   assert(/אמינות, דיוק וציטוט מקורות/.test(focusPrompt));
+  assert(/המצגת עצמה נקייה/.test(focusPrompt) &&
+    !/ציטוט מקור גלוי/.test(focusPrompt));
   assert(/לא הועלו מקורות/.test(focusPrompt));
   const srcPrompt = PS.buildScratchPrompt({
     request: "אנטומיה של העין", slideCount: 8,

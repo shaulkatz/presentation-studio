@@ -104,7 +104,9 @@
     $("presenterCounter").textContent = (idx + 1) + " / " + deck.slides.length +
       (stepCount() > 1 ? " · שלב " + (step + 1) + "/" + stepCount() : "");
     $("presenterProgressFill").style.width = ((idx + 1) / deck.slides.length * 100) + "%";
-    var notes = deck.slides[idx].notes || "";
+    var notes = PS.slideNotesWithCredits
+      ? PS.slideNotesWithCredits(deck.slides[idx])
+      : deck.slides[idx].notes || "";
     $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
   }
 

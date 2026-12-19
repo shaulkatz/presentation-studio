@@ -128,7 +128,7 @@
       lines = lines.concat(PS.reliabilityPromptLines(
         [], styleOpts.sourceScope));
     lines.push("מיקוד תוכן, מחייב: המצגת עוסקת בדיוק בנושא שביקש המשתמש ומתמקדת בו בכל שקף. אם ביקש אנטומיה של העין, התוכן הוא אנטומיה של העין ולא בורח למחלות, לטיפול או לנושא סמוך; נושא סמוך רק כהקשר קצר שהנושא צריך, וחוזרים מיד לנושא. עומק בתוך הנושא עדיף על רוחב מחוצה לו.");
-    lines.push("ציטוט מקור על השקף: בכל שקף עובדתי, ובמיוחד עם מספר או המלצה, הוסף שורת מקור קצרה וגלויה בתוכן השקף עצמו, למשל \"מקור: [S1] שם המקור\" או \"מקור: WHO\", ובהערות הדובר פרט את העוגן של כל טענה. טענה בלי עוגן מקור אמין מושמטת או מסומנת \"ללא עוגן מקור, לבדיקה\", ואין ציטוט מומצא.");
+    lines.push("מקורות רק בהערות הדובר: השקף הנראה נקי ממקור, ממדד אמינות, מ־[S1], משורת \"מקור:\" ומתג ללא עוגן. בכל שקף עובדתי, ובמיוחד עם מספר או המלצה, כתוב בשדה notes בלבד את העוגן המדויק של כל טענה, למשל \"מקור: [S1] שם המקור, הטענה שממנו הגיעה\" או \"מקור: WHO\". טענה בלי עוגן מקור אמין מושמטת או מסומנת ב־notes בלבד \"ללא עוגן מקור, לבדיקה\", ואין ציטוט מומצא. רשימת מקורות מלאה רק ב־notes של שקף הסיום.");
     if (styleMode === "free" && PS.freeStylePromptLines) {
       if (first) lines = lines.concat(
         PS.freeStylePromptLines(styleOpts.audience, compact));
@@ -600,8 +600,10 @@
   /* Photography as architecture: a full-height bleed panel on the
      left, text composed against it on the grid. On the panel
      variant of bullets the image simply takes the panel's place.
-     Credit sits on a scrim strip over the image, top-left. */
+     Source credit goes to the speaker notes, never on the slide. */
   function addPhotoToSlide(slide, th, img, kind) {
+    if (img && img.credit && PS.appendSourceCreditToNotes)
+      PS.appendSourceCreditToNotes(slide, img.credit);
     var maxZ = Math.max.apply(null, slide.elements.map(function (e) { return e.z; }).concat([0])) + 1;
     var panelW = kind === "cover" || kind === "section" ? 520
       : kind === "twoCol" ? 360 : 448;
@@ -625,12 +627,6 @@
           fill: th.scrim, z: panel.z + 0.5,
           anim: { type: "fade", delay: 240, duration: 850 }
         }));
-        if (img.credit) slide.elements.push(PS.newElement("text", {
-          text: img.credit, role: "credit", x: panel.x + 24, y: panel.y + panel.h - 38,
-          w: panel.w - 48, h: 24, fontSize: 13, fontWeight: 500,
-          color: "rgba(255,255,255,.85)", align: "left", fontFamily: th.bodyFont,
-          z: maxZ + 3, anim: { type: "fade", delay: 520, duration: 700 }
-        }));
         return;
       }
       reflowRightOf(slide, panelW);
@@ -647,18 +643,6 @@
       shape: "rect", x: panelW, y: 0, w: 6, h: 720, fill: th.accent, z: maxZ + 1,
       anim: { type: "fade", delay: 260, duration: 800 }
     }));
-    if (img.credit) {
-      slide.elements.push(PS.newElement("shape", {
-        shape: "rect", x: 0, y: 0, w: panelW, h: 46, fill: "rgba(0,0,0,.42)",
-        z: maxZ + 2, anim: { type: "fade", delay: 500, duration: 700 }
-      }));
-      slide.elements.push(PS.newElement("text", {
-        text: img.credit, role: "credit", x: 24, y: 13, w: panelW - 48, h: 24,
-        fontSize: 13, fontWeight: 500, color: "rgba(255,255,255,.88)",
-        align: "left", fontFamily: th.bodyFont, z: maxZ + 3,
-        anim: { type: "fade", delay: 520, duration: 700 }
-      }));
-    }
   }
   function illustrationPromptFor(item, data, th) {
     data = data || {};
@@ -1183,6 +1167,11 @@
     if (brief) deck.styleBrief = brief;
     var contentCount = Math.max(1, slideCount - 2);
     var items = PS.completeStructuredSlides(data, contentCount);
+    /* Visible fields stay clean: source/reliability lines that a
+       model put in bullets or captions move into the item notes. */
+    if (PS.cleanStructuredSourceMarks)
+      items.forEach(function (item) {
+        PS.cleanStructuredSourceMarks(item); });
     var sectionIdx = 0, variant = 0, colVariant = 0, lastKind = "", prevComposition = "";
 
     var cover = L.cover(th, title, clean(data.subtitle || ""));
@@ -1503,6 +1492,9 @@
       modelSlideCount = data.slides.length;
       locallyCompleted = Math.max(0, contentCount - modelSlideCount);
       var items = PS.completeStructuredSlides(data, contentCount);
+      if (PS.cleanStructuredSourceMarks)
+        items.forEach(function (item) {
+          PS.cleanStructuredSourceMarks(item); });
       data.slides = items;
       onStatus(styleMode === "free"
         ? "המתווה מוכן: " + slideCount + " שקופיות. מעצב בכיוון חופשי שהומצא למצגת…"
@@ -1559,6 +1551,22 @@
           return finished;
         });
       }).then(function (finished) {
+        /* Reliability control is reported in the summary; citations
+           and anchors themselves live in the speaker notes only. */
+        if (PS.reliabilitySummary) {
+          var noteAnchors = items.filter(function (item) {
+            return /(מקור\s*:|\[S\d+\]|ללא עוגן מקור)/i.test(
+              String(item.notes || "")); }).length;
+          var noteWarnings = items.filter(function (item) {
+            return /ללא עוגן מקור/i.test(String(item.notes || "")); }).length;
+          finished.reliabilitySummary = PS.reliabilitySummary(
+            { factualSlides: 0, citedSlides: noteAnchors,
+              unanchored: [], invalidRefs: [] },
+            opts.sources || [], 0, noteWarnings);
+          finished.reviewSummary = (finished.reviewSummary
+            ? finished.reviewSummary + " " : "") +
+            finished.reliabilitySummary;
+        }
         onStatus("נוצרו " + finished.slides.length + " שקופיות" +
           (finished.planner ? ". מתכנן: " + finished.planner : "") +
           (finished.styleBrief ? ". סגנון יד חופשית: " + finished.styleBrief.name : "") +

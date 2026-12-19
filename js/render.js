@@ -165,12 +165,6 @@
     }
     canvas.appendChild(labelNodes(el, labels, currentStep));
     layoutLeaders(canvas, el, labels, el.w, el.h);
-    if (el.credit) {
-      var credit = document.createElement("div");
-      credit.className = "visual-credit";
-      credit.textContent = el.credit;
-      wrap.appendChild(credit);
-    }
     return wrap;
   }
 
@@ -201,6 +195,7 @@
     var els = slide.elements.slice().sort(function (a, b) { return a.z - b.z; });
     els.forEach(function (el) {
       if (el.role === "visualLabel" && visual) return; /* drawn in canvas */
+      if (el.role === "credit") return; /* source credit: notes only */
       var node = document.createElement("div");
       node.className = "el el-" + el.type;
       node.dataset.id = el.id;

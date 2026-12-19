@@ -124,6 +124,12 @@
         });
     }
     var deck = PS.clone(PS.state.deck);
+    (deck.slides || []).forEach(function (slide) {
+      if (PS.slideNotesWithCredits)
+        slide.notes = PS.slideNotesWithCredits(slide);
+      slide.elements = (slide.elements || []).filter(function (el) {
+        return el.role !== "credit"; });
+    });
     var theme = PS.THEMES[deck.theme];
     if (theme && theme.freeStyle && PS.freeThemeCssVars)
       deck.freeVars = PS.freeThemeCssVars(theme);
@@ -186,7 +192,6 @@
     ".visual-seam.is-visible{opacity:.9}",
     ".visual-empty{position:absolute;inset:18%;opacity:.5}.visual-empty svg{width:100%;height:100%}",
     ".visual-chart{width:100%;height:100%;padding:10px 18px;box-sizing:border-box}.visual-chart svg{width:100%;height:100%}",
-    ".visual-credit{position:absolute;left:0;right:0;bottom:0;padding:8px 16px;font-size:13px;color:rgba(255,255,255,.9);background:rgba(0,0,0,.45);z-index:5}",
     ".visual-label-chip{position:absolute;transform:translate(-50%,-50%);display:flex;align-items:center;justify-content:center;text-align:center;border-radius:10px;padding:7px 14px;box-sizing:border-box;line-height:1.2;box-shadow:0 12px 26px -12px rgba(0,0,0,.55);border:1.5px solid rgba(255,255,255,.4);z-index:6}",
     ".visual-label-chip.reveal-hidden{transform:translate(-50%,-38%)}",
     ".visual-leaders{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:5}",
@@ -265,7 +270,6 @@
     "  labels.forEach(function(l){var rc=l.revealStep>cur?'reveal-hidden':l.revealStep===cur?'reveal-active':'reveal-past';",
     "   h+='<div class=\"visual-label-chip reveal-item '+rc+'\" data-reveal-step=\"'+l.revealStep+'\" data-label-id=\"'+l.id+'\" dir=\"'+dir(l.text)+'\" style=\"left:'+(l.visualRelX*100)+'%;top:'+(l.visualRelY*100)+'%;width:'+l.w+'px;min-height:'+l.h+'px;font-size:'+(l.fontSize||24)+'px;font-weight:'+(l.fontWeight||800)+';color:'+(l.color||el.labelInk||'#fff')+';background:'+(l.fill||el.labelFill||'#1b2130')+';border-radius:'+(l.radius||10)+'px\">'+escHtml(l.text)+'</div>'});}",
     " h+='</div>';",
-    " if(el.credit)h+='<div class=\"visual-credit\">'+escHtml(el.credit)+'</div>';",
     " return h+'</div>'}",
     "function layoutLeaders(canvas,el,labels,cw,ch){labels.forEach(function(l){var ax=l.anchorX*cw,ay=l.anchorY*ch,cx=l.visualRelX*cw,cy=l.visualRelY*ch;",
     " var edgeX=cx+(ax>=cx?l.w/2:-l.w/2);",
