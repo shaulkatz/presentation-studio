@@ -14,6 +14,16 @@
      while presenting ends the presentation too, unless we are
      the ones leaving it (stopPresenter). */
   var enteredFullscreen = false, stoppingPresenter = false;
+  var hudTimer = null;
+  function showHud() {
+    var hud = $("presenterHud");
+    if (!hud) return;
+    hud.classList.remove("hud-hidden");
+    clearTimeout(hudTimer);
+    hudTimer = setTimeout(function () {
+      hud.classList.add("hud-hidden");
+    }, 2600);
+  }
   function isHtml() {
     return PS.isHtmlDeck && PS.isHtmlDeck(PS.state.deck);
   }
@@ -129,6 +139,7 @@
      Backward mirrors that, landing on the previous slide's
      final, fully built state. */
   function go(delta) {
+    showHud();
     var n = PS.state.deck.slides.length;
     if (isHtml()) {
       /* Staged reveal first: the bridge inside the deck reveals
@@ -188,6 +199,7 @@
     $("presenter").classList.remove("hidden");
     $("presenterNotes").classList.add("hidden");
     show();
+    showHud();
     var el = document.documentElement;
     if (el.requestFullscreen) el.requestFullscreen().catch(function () { /* overlay still works */ });
   };
@@ -222,6 +234,9 @@
         $("presenterNotes").textContent = notes || "אין הערות דובר לשקף הזה.";
       } else if (d.type === "ps-escape") PS.stopPresenter();
       else if (d.type === "ps-notes") $("presenterNotes").classList.toggle("hidden");
+    });
+    $("presenter").addEventListener("mousemove", function () {
+      if (active) showHud();
     });
     $("presenter").addEventListener("click", function (e) {
       if (e.target.id === "presenterNotes") return;

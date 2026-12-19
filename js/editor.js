@@ -7,6 +7,17 @@
      postMessage) so text editing and step state are not reset by
      every renderAll; thumbnails are reused the same way. */
   var stageFrame = null, stageFrameHtml = null, scratchSelected = false;
+  /* Presenter-identical preview: the editor stage normally shows
+     the slide's final state frozen (every step visible, every
+     animation at its end) so all of it can be selected and
+     edited. That is not how the slide opens in presentation,
+     and the animation-preview button did nothing at all on a
+     from-scratch deck. Preview mode loads the exact presenter
+     display HTML in the stage, same 1280x720, same opening
+     state, same reveal steps, so what is checked here is what
+     presenting shows. Toggling back returns to editing. */
+  var stagePreview = false, stageFrameMode = null, stageFrameIndex = -1;
+  PS.stagePreviewMode = function () { return stagePreview; };
   /* Element selected inside the scratch iframe (address +
      descriptor from the edit bridge). AI edit sends only this
      element; without a selection it edits one slide, and only an
@@ -810,11 +821,13 @@
 
     var slide = PS.currentSlide();
     if (isHtml()) {
+      var frameMode = stagePreview ? "presenter" : "editable";
       /* The iframe is 1280x720 and scaled to the frame, anchored
          absolute left:0/top:0 (see .scratch-frame): in this RTL
          layout a static 1280px iframe inside the smaller stage is
          pushed left out of view, which was the black canvas. */
       if (!stageFrame || stageFrameHtml !== PS.state.deck.html ||
+          stageFrameMode !== frameMode ||
           stageFrame.parentNode !== stage) {
         /* Double-buffered reload (undo/redo, AI edit): the new
            iframe loads hidden BEHIND the current view and swaps
@@ -834,7 +847,10 @@
         newFrame.setAttribute("sandbox", "allow-scripts");
         newFrame.setAttribute("title", PS.state.deck.title || "מצגת מאפס");
         newFrame.srcdoc = PS.scratchDisplayHtml(
-          PS.state.deck, PS.state.slideIndex, { editable: true });
+          PS.state.deck, PS.state.slideIndex,
+          frameMode === "presenter"
+            ? { presenter: true, startStep: 0 }
+            : { editable: true });
         newFrame.style.width = PS.W + "px";
         newFrame.style.height = PS.H + "px";
         newFrame.style.transform = "scale(" + stageScale + ")";
@@ -843,6 +859,8 @@
         stageFrame = newFrame;
         pendingStageFrame = oldFrame ? newFrame : null;
         stageFrameHtml = PS.state.deck.html;
+        stageFrameMode = frameMode;
+        stageFrameIndex = PS.state.slideIndex;
         /* Belt and braces on reload (undo/redo): re-assert the
            editor's slide once the iframe loads, so the restored
            deck opens exactly where the user was; then swap. */
@@ -869,7 +887,12 @@
         })(newFrame, oldFrame, PS.state.slideIndex);
         if (oldFrame)
           oldFrame.style.transform = "scale(" + stageScale + ")";
-      } else if (stageFrame.contentWindow) {
+      } else if (stageFrame.contentWindow &&
+          PS.state.slideIndex !== stageFrameIndex) {
+        /* goto only on a real slide change: re-sending it on
+           every render reset reveal steps and animations, which
+           is exactly the editor/presenter mismatch */
+        stageFrameIndex = PS.state.slideIndex;
         stageFrame.contentWindow.postMessage(
           { type: "ps-goto", index: PS.state.slideIndex }, "*");
       }
@@ -1796,6 +1819,24 @@
       return;
     }
     if (!stageFrame || e.source !== stageFrame.contentWindow) return;
+    if ((d.type === "ps-state" || d.type === "ps-slide") &&
+        typeof d.index === "number") {
+      /* the stage navigated itself (presenter preview clicks, or
+         arrows in the editor): keep editor state on the same
+         slide the stage shows, without re-sending goto */
+      stageFrameIndex = d.index;
+      if (d.index !== PS.state.slideIndex) {
+        PS.state.slideIndex = Math.max(0, Math.min(
+          PS.state.deck.slides.length - 1, d.index));
+        scratchSelected = false;
+        scratchAiSelection = null;
+        PS.renderThumbs();
+        PS.renderProps();
+        var s = PS.currentSlide();
+        if ($("notesInput")) $("notesInput").value = s ? s.notes || "" : "";
+      }
+      return;
+    }
     if (d.type === "ps-layers") {
       scratchLayers = { slideIndex: d.slideIndex || 0,
         html: PS.state.deck ? PS.state.deck.html : null,
@@ -1961,8 +2002,32 @@
       else PS.toast("עריכת AI זמינה במצגת מאפס");
     });
     $("previewAnimBtn").addEventListener("click", function () {
-      PS.renderStage(true);
-      setTimeout(function () { PS.renderStage(false); }, 3400);
+      if (!isHtml()) {
+        PS.renderStage(true);
+        setTimeout(function () { PS.renderStage(false); }, 3400);
+        return;
+      }
+      /* Toggle presenter-identical preview in the stage: same
+         display HTML, opening state and reveal steps as
+         presenting, click/space/arrows advance inside it.
+         Toggling off returns to the frozen final-state editor
+         where every element is selectable. */
+      stagePreview = !stagePreview;
+      scratchSelected = false;
+      scratchAiSelection = null;
+      var btn = $("previewAnimBtn");
+      btn.textContent = stagePreview
+        ? "✎ חזרה לעריכה" : "✨ כמו בהצגה";
+      btn.title = stagePreview
+        ? "חזרה למצב עריכה, כל האלמנטים גלויים וניתנים לבחירה"
+        : "השקף בדיוק כמו בהצגה: מצב פתיחה, אנימציות וחשיפה";
+      btn.classList.toggle("on", stagePreview);
+      var rail = $("railAnimBtn");
+      if (rail) rail.classList.toggle("on", stagePreview);
+      PS.renderStage();
+      PS.toast(stagePreview
+        ? "תצוגה כמו בהצגה: לחיצה או חצים מתקדמים בשלבים"
+        : "מצב עריכה: כל האלמנטים גלויים במצב הסופי");
     });
     document.querySelectorAll("[data-add]").forEach(function (btn) {
       btn.addEventListener("click", function () {

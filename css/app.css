@@ -266,7 +266,12 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
   padding: 14px 22px; color: rgba(255,255,255,.75);
   font-size: 13px; pointer-events: none;
   background: linear-gradient(0deg, rgba(0,0,0,.55), transparent);
+  /* fades out when idle so the presented slide matches the
+     editor slide, footer included, instead of sitting under a
+     permanent gradient and counter */
+  opacity: 1; transition: opacity .5s ease;
 }
+#presenterHud.hud-hidden { opacity: 0; }
 #presenterProgress { flex: 1; height: 3px; background: rgba(255,255,255,.22); border-radius: 3px; overflow: hidden; }
 #presenterProgressFill { height: 100%; background: #d4a94e; transition: width .45s ease; }
 .hud-hint { opacity: .65; }
@@ -438,6 +443,9 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 }
 .rail-tool span { font-size: 18px; line-height: 1; }
 .rail-tool:hover { background: #232736; border-color: #31364c; }
+.tool-btn.on, .rail-tool.on {
+  background: #3a2f14; border-color: #d4a94e; color: #f0d48a;
+}
 #props { width: 320px; }
 
 /* New deck: audience chips, sources, style library */

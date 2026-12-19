@@ -898,6 +898,151 @@ function geminiText(text) {
     console.log("✓ עריכת AI: מיישמת בפועל או נכשלת בגלוי, קו מתמלא ככמות האחוזים");
   }
 
+  /* 11a2. Chart edit: raise the bars, keep proportions. The
+        model replaced them with marble columns unrelated to the
+        numbers. Element edit now carries slide + data context,
+        a chart never routes to illustrations, and verification
+        rejects material/image substitution, lost values, changed
+        bar count or proportions, and bars that did not grow. */
+  {
+    const chartSlide =
+      '<section class="slide" data-slide><h1>חמש הערכות מעקב לאורך 20 שנה</h1>' +
+      '<div class="chart" style="height:300px;display:flex;align-items:flex-end">' +
+      '<div class="bar" data-value="171" style="height:171px"></div>' +
+      '<div class="bar" data-value="136" style="height:136px"></div>' +
+      '<div class="bar" data-value="116" style="height:116px"></div>' +
+      '<div class="bar" data-value="80" style="height:80px"></div></div>' +
+      '<p>171 משתתפים בבסיס, 80 בביקור האחרון</p>' +
+      '<aside class="notes">הערות: 171, 136, 116, 80 משתתפים בחמש הערכות.</aside></section>';
+    const chartHtml = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head>" +
+      "<style>.slide{background:#eef6f3}.bar{background:#0f766e;width:60px}</style></head><body>" +
+      chartSlide +
+      '<section class="slide" data-slide><h1>שקופית שנייה</h1>' +
+      '<aside class="notes">הערות.</aside></section></body></html>';
+    const chartDeck = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(chartHtml), { slideCount: 2 });
+    const instruction =
+      "שהעמודות מראש יהיו גבוהות יותר וכך ההבדל יהיה יותר ניכר, " +
+      "שישמור על הפרופורציות לאחוזים";
+    /* context: slide text, notes and every number */
+    const ctx = PS.scratchSlideEditContext(chartDeck.html, 0);
+    assert.ok(ctx.slideText.includes("חמש הערכות") &&
+      ctx.notesText.includes("171") &&
+      [171, 136, 116, 80, 20].every((v) => ctx.numbers.includes(v)),
+      "element edit context carries slide text, notes and data: " +
+        JSON.stringify(ctx));
+    /* scope finds the chart element from the word עמודות */
+    const scope = PS.resolveScratchEditScope(chartDeck, instruction,
+      { slideIndex: 0 });
+    assert.strictEqual(scope.kind, "element",
+      "bars request scopes to the chart element: " + JSON.stringify(scope));
+    /* a chart is never an illustration, even in marble */
+    assert.strictEqual(PS.illustrationReplacementEdit(
+      "החלף את עמודות הגרף בעמודות שיש",
+      { tag: "DIV", className: "chart" }), null,
+      "chart bars never route to the illustration chain");
+    assert.strictEqual(PS.percentFillEdit(instruction, chartSlide), null,
+      "bar proportions are not a percent-fill line");
+    assert.strictEqual(PS.illustrationReplacementEdit(
+      "הגדל את הלב מראש, שישמור על הצורה",
+      { tag: "DIV", className: "scene-heart" }), null,
+      "שישמור is not marble and מראש is not made-of");
+    /* verification against the original fragment */
+    const frag = chartSlide.match(/<div class="chart"[\s\S]*?<\/div><p>/)[0]
+      .replace(/<p>$/, "");
+    const marble = '<div class="chart"><img data-illustration="marble columns" alt="עמודות שיש"></div>';
+    assert.strictEqual(
+      PS.verifyScratchEditApplied(instruction, frag, marble).code,
+      "chart-image-substituted", "marble image columns rejected");
+    const marbleCoded = frag.replace(/class="bar"/g, 'class="bar marble"')
+      .replace(/height:171px/, "height:260px");
+    assert.strictEqual(
+      PS.verifyScratchEditApplied(instruction, frag, marbleCoded).code,
+      "chart-material-substituted", "unrequested marble material rejected");
+    const taller = frag.replace("height:300px", "height:460px")
+      .replace("height:171px", "height:257px")
+      .replace("height:136px", "height:204px")
+      .replace("height:116px", "height:174px")
+      .replace("height:80px", "height:120px");
+    assert.ok(PS.verifyScratchEditApplied(instruction, frag, taller).ok,
+      "uniformly taller bars, same values and ratios, accepted");
+    const skewed = taller.replace("height:120px", "height:40px");
+    assert.strictEqual(
+      PS.verifyScratchEditApplied(instruction, frag, skewed).code,
+      "chart-proportions-changed", "skewed proportions rejected");
+    const lost = taller.replace('data-value="80"', 'data-value="55"');
+    assert.strictEqual(
+      PS.verifyScratchEditApplied(instruction, frag, lost).code,
+      "chart-data-changed", "changed value rejected");
+    assert.strictEqual(
+      PS.verifyScratchEditApplied(instruction, frag,
+        frag.replace("height:300px", "height:310px")).code,
+      "chart-not-taller", "bars that did not grow rejected");
+    /* end to end: marble first, repair with context, then faithful */
+    let calls = 0, promptSeen = "";
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        calls++;
+        promptSeen = JSON.parse(options.body).prompt;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: calls === 1 ? marble : taller }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedChart = await PS.aiEditScratchDeck({
+      deck: chartDeck, instruction, slideIndex: 0,
+      planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "none", onStatus: () => {} });
+    assert.strictEqual(calls, 2, "marble columns rejected, repair attempt");
+    assert.ok(promptSeen.includes("הקשר השקף") &&
+      promptSeen.includes("171") && promptSeen.includes("לא שיש") &&
+      promptSeen.includes("לא יישם את הבקשה"),
+      "repair prompt carries slide/data context and chart contract");
+    assert.ok(editedChart.html.includes('data-value="171"') &&
+      editedChart.html.includes("height:257px") &&
+      !/marble|שיש/.test(editedChart.html),
+      "faithful taller chart accepted, no marble");
+    assert.ok(editedChart.html.includes("שקופית שנייה"),
+      "other slide untouched");
+    console.log("✓ עריכת גרף: הקשר שקף ונתונים, רק מה שביקשו, נאמן למספרים");
+  }
+
+  /* 11a3. Editor/presenter alignment: animation preview loads
+        the exact presenter display HTML in the stage (it used to
+        do nothing on from-scratch decks), goto is not re-sent on
+        every render, and the presenter HUD fades instead of
+        covering the slide footer. */
+  {
+    const editorSrcP = fs.readFileSync(
+      path.join(root, "js/editor.js"), "utf8");
+    const presenterSrcP = fs.readFileSync(
+      path.join(root, "js/presenter.js"), "utf8");
+    const cssP = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
+    assert.ok(editorSrcP.includes('stagePreview ? "presenter" : "editable"') &&
+      editorSrcP.includes("{ presenter: true, startStep: 0 }") &&
+      editorSrcP.includes("כמו בהצגה"),
+      "stage preview is presenter-identical");
+    assert.ok(editorSrcP.includes(
+      "PS.state.slideIndex !== stageFrameIndex"),
+      "goto only on a real slide change, steps not reset");
+    assert.ok(presenterSrcP.includes("hud-hidden") &&
+      cssP.includes("#presenterHud.hud-hidden"),
+      "presenter HUD fades out, footer matches the editor");
+    const dispDeck = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(scratchHtml(2)), { slideCount: 2 });
+    const dispEditor = PS.scratchDisplayHtml(dispDeck, 0, { editable: true });
+    const dispPresenter = PS.scratchDisplayHtml(dispDeck, 0,
+      { presenter: true, startStep: 0 });
+    assert.ok(dispEditor.includes("data-ps-editor-final") &&
+      !dispPresenter.includes("data-ps-editor-final") &&
+      dispPresenter.includes("__PS_PRESENTER__"),
+      "editor final state vs presenter opening are distinct modes");
+    console.log("✓ עורך מול הצגה: תצוגה זהה למציג, HUD נעלם");
+  }
+
   /* 11b. AI edit state survives slide changes: renderProps
         rebuilds the panel on navigation, so instruction, status,
         elapsed clock and cancel must be restored from job state,

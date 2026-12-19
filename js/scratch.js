@@ -5576,7 +5576,9 @@
   var EDIT_SYNONYMS = {
     "לב": ["heart"], "רכב": ["car"], "מכונית": ["car"],
     "ירח": ["moon"], "כביש": ["road"], "עץ": ["tree"],
-    "תרשים": ["diagram", "chart"], "גרף": ["chart", "graph"],
+    "תרשים": ["diagram", "chart"], "גרף": ["chart", "graph", "plot"],
+    "עמודות": ["bars", "bar", "columns", "column"],
+    "עמודה": ["bars", "bar", "columns", "column"],
     "תמונה": ["image", "picture", "photo"], "איור": ["illustration"],
     "כותרת": ["title", "heading", "headline"],
     "רקע": ["background", "bg"], "בלון": ["balloon"],
@@ -5607,14 +5609,21 @@
       if (!EDIT_SYNONYM_OF[en]) EDIT_SYNONYM_OF[en] = he;
     });
   });
+  /* Chart words are one concept: "הגבה את העמודות" must find the
+     element classed chart, not widen to the slide (or worse, a
+     heading that mentions a number). */
+  var EDIT_ALIASES = { "תרשים": "גרף", "עמודות": "גרף", "עמודה": "גרף" };
+  ["chart", "graph", "plot", "bar", "bars", "column", "columns"]
+    .forEach(function (en) { EDIT_SYNONYM_OF[en] = "גרף"; });
   function editConcepts(text) {
     var raw = String(text || "").toLowerCase()
       .replace(/([a-z])([A-Z])/g, "$1 $2")
       .split(/[^a-z0-9\u0590-\u05FF]+/).filter(Boolean);
     var out = {};
+    function add(w) { out[EDIT_ALIASES[w] || w] = 1; }
     raw.forEach(function (w) {
-      if (EDIT_SYNONYM_OF[w]) { out[EDIT_SYNONYM_OF[w]] = 1; return; }
-      if (EDIT_SYNONYMS[w]) { out[w] = 1; return; }
+      if (EDIT_SYNONYM_OF[w]) { add(EDIT_SYNONYM_OF[w]); return; }
+      if (EDIT_SYNONYMS[w]) { add(w); return; }
       /* Hebrew clitic prefixes, only when stripping lands on a
          known object word: הלב / ללב / בלב -> לב. Stripping
          blindly invented junk tokens (תחליף -> חליף) that
@@ -5622,9 +5631,9 @@
       var v = w;
       while (v.length > 2 && /^[והלבמכש]/.test(v)) {
         v = v.slice(1);
-        if (EDIT_SYNONYMS[v]) { out[v] = 1; return; }
+        if (EDIT_SYNONYMS[v]) { add(v); return; }
       }
-      out[w] = 1;
+      add(w);
     });
     return out;
   }
@@ -5661,7 +5670,7 @@
              identifies the element when it is the only one of its
              kind; a tie falls back to slide scope below */
           if ((child.tag === "img" && wanted["תמונה"]) ||
-              (child.tag === "svg" && wanted["תרשים"]) ||
+              (child.tag === "svg" && wanted["גרף"]) ||
               (/^h[1-3]$/.test(child.tag) && wanted["כותרת"]))
             score += 5;
           var size = child.outerEnd - child.tagStart;
@@ -5673,13 +5682,20 @@
           if (media && score > 0) score += 3;
           if (/^h[1-6]$/.test(child.tag) && !wanted["כותרת"])
             score -= 4;
+          /* "הגבה את העמודות" names the chart as a whole: the
+             chart container beats its own bars, even when it
+             fills most of the slide */
+          var chartBox = !!wanted["גרף"] &&
+            /\b(chart|graph|plot|bar-chart|line-chart|forest-plot)\b/i
+              .test(d.className || "");
+          if (chartBox) score += 4;
           if (media && size < slideLen * 0.98)
             mediaNodes.push({ node: child, size: size, depth: depth });
           /* a wrapper covering (almost) the whole slide is the
              slide layout, not the named element */
-          if (score >= 5 && (media || size < slideLen * 0.85))
+          if (score >= 5 && (media || chartBox || size < slideLen * 0.85))
             candidates.push({ node: child, score: score,
-              depth: depth, size: size, media: media });
+              depth: depth, size: size, media: media || chartBox });
         }
         walk(child, depth + 1, svg, notes);
       });
@@ -5791,6 +5807,63 @@
   };
 
 
+  /* ---- slide context for a scoped element edit ----
+     An element edited alone used to arrive with only a heading,
+     a parent chain and CSS: no slide text, no labels, no data.
+     Asked to raise chart bars, the model had nothing to be
+     faithful TO, so it invented marble columns unrelated to the
+     numbers and the content. A scoped edit now carries the
+     slide around the element as read-only context: visible
+     text, speaker notes (where the data and sources live) and
+     every number on the slide. Context is never editable and
+     never returned; only the element comes back, so the rest
+     of the deck stays byte-for-byte identical. */
+  function numbersInText(text) {
+    var out = [], m;
+    var re = /-?\d[\d,]*(?:\.\d+)?/g;
+    var plain = String(text || "");
+    while ((m = re.exec(plain)) !== null) {
+      var v = parseFloat(m[0].replace(/,/g, ""));
+      if (isFinite(v)) out.push(v);
+    }
+    return out;
+  }
+  function numbersInHtml(html) {
+    var src = String(html || "")
+      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, " ")
+      .replace(/<style\b[\s\S]*?<\/style\s*>/gi, " ")
+      .replace(/data:[^\s"')]+/g, " ");
+    var out = numbersInText(normText(src));
+    /* data values may live only in attributes (data-value, aria) */
+    var m, re = /\b(?:data-value|data-percent|data-fill|aria-valuenow)\s*=\s*(["'])(-?[\d.]+)\1/gi;
+    while ((m = re.exec(src)) !== null) out.push(parseFloat(m[2]));
+    return out;
+  }
+  PS.scratchSlideEditContext = function (html, slideIndex) {
+    var src = String(html || "");
+    var root = parseTagTree(src);
+    var slides = collectSlides(root, []);
+    var slide = slides[slideIndex];
+    if (!slide) return null;
+    var outer = nodeOuter(src, slide);
+    var notes = "";
+    var visible = outer
+      .replace(/<aside\b[^>]*class\s*=\s*(["'])[^"']*\bnotes\b[^"']*\1[^>]*>([\s\S]*?)<\/aside\s*>/gi,
+        function (m, q, body) { notes += " " + normText(body); return " "; })
+      .replace(/<script\b[\s\S]*?<\/script\s*>/gi, " ")
+      .replace(/<style\b[\s\S]*?<\/style\s*>/gi, " ");
+    var slideText = normText(visible).slice(0, 4000);
+    var notesText = notes.replace(/\s+/g, " ").trim().slice(0, 3000);
+    var infos = PS.scratchSlideInfo(src);
+    var seen = {}, numbers = [];
+    numbersInHtml(outer).forEach(function (v) {
+      if (!seen[v]) { seen[v] = 1; numbers.push(v); }
+    });
+    return { heading: infos[slideIndex] ? infos[slideIndex].heading : "",
+      slideText: slideText, notesText: notesText,
+      numbers: numbers.slice(0, 60) };
+  };
+
   /* ---- edit verification: applied, or openly failed ----
      An edit that returns the element unchanged, or returns a
      cosmetic underline when the user asked for a line under the
@@ -5821,6 +5894,10 @@
   PS.percentFillEdit = function (instruction, originalHtml) {
     var t = String(instruction || "");
     var wantsPercent = /אחוז|אחוזים|%|percent/i.test(t);
+    /* chart bars keeping percent proportions are a chart edit,
+       not a percent-fill line under words */
+    if (/גרף|עמודות|עמודה|chart|graph|columns?/i.test(t) &&
+        !/קו מתחת למילים|underline/i.test(t)) return null;
     var wantsFill = /מלא|ממלא|מתמלא|מילוי|קו|פס|בר|מתחת|underline|fill|bar|progress/i.test(t);
     if (!wantsPercent || !wantsFill) return null;
     var fromRequest = percentsIn(t);
@@ -5850,7 +5927,174 @@
         /border-bottom|background\s*:\s*linear-gradient/i.test(src);
     });
   }
+  /* ---- chart edits: only what was asked, data stays faithful ----
+     "הגבה את העמודות, שישמור על הפרופורציות לאחוזים" came back
+     as marble columns unrelated to the numbers: the scoped
+     prompt carried no slide data, the generic illustration-slot
+     rule invited replacing the visual with a generated image,
+     and verification only checked "changed at all". A chart is
+     data, not a picture: it is never routed to the illustration
+     chain, its values/labels/bar count/ratios are verified
+     against the original, and a material or image substitution
+     the user did not ask for is rejected and repaired, then
+     fails openly with the deck untouched. */
+  var CHART_WORD = /גרף|עמודות|עמודה|תרשים נתונים|ציר|שנתות|forest\s*plot|chart|graph|plot|bars?|columns?/i;
+  var MATERIAL_WORDS = [
+    [/(^|[\s"'(\[])(מ|ב|ה|ל)?שיש(?=$|[\s"')\].,;:!?])|marble/i, "שיש"], [/פלסטלינה|plasticine|clay/i, "פלסטלינה"],
+    [/לגו|lego/i, "לגו"], [/צבעי מים|watercolou?r/i, "צבעי מים"],
+    [/אוריגמי|origami/i, "אוריגמי"], [/זכוכית|glass/i, "זכוכית"],
+    [/זהב|gold/i, "זהב"], [/קריסטל|crystal/i, "קריסטל"],
+    [/שוקולד|chocolate/i, "שוקולד"], [/קרח|ice sculpture/i, "קרח"],
+    [/ניאון|neon/i, "ניאון"], [/חימר|ceramic/i, "חימר"]
+  ];
+  PS.chartEditInfo = function (instruction, originalHtml) {
+    var t = String(instruction || "");
+    var before = String(originalHtml || "");
+    var chartInBefore = /data-chart|class\s*=\s*(["'])[^"']*\b(chart|graph|plot|bar-chart)\b/i
+      .test(before) || PS.countScratchCharts(before) > 0;
+    if (!CHART_WORD.test(t) && !chartInBefore) return null;
+    if (!CHART_WORD.test(t) &&
+        !/גובה|גבוה|הגבה|פרופורצי|ערכים|נתונים|ציר|height|taller|proportion|values/i.test(t))
+      return null;
+    return {
+      taller: /הגבה|גבוהות יותר|גבוה יותר|הגדל את הגובה|taller|raise|height/i.test(t),
+      shorter: /הנמך|נמוכות יותר|shorter|lower/i.test(t),
+      dataChange: /עדכן את הנתונים|שנה את הערכים|ערכים חדשים|הוסף עמודה|הסר עמודה|מחק עמודה|update the data|new values|add a bar|remove a bar/i.test(t),
+      materialAsked: MATERIAL_WORDS.some(function (w) { return w[0].test(t); }),
+      imageAsked: /איור|תמונה|illustration|image|picture/i.test(t)
+    };
+  };
+  function chartBarHeights(html) {
+    var src = String(html || ""), heights = [], m;
+    var tagRe = /<(div|span|rect|li)\b[^>]*>/gi;
+    while ((m = tagRe.exec(src)) !== null) {
+      var tag = m[0];
+      var cls = (tag.match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i) || [])[2] || "";
+      var isBar = /\b(bar|column|pillar)\b/i.test(cls) ||
+        /\bdata-value\s*=/.test(tag);
+      if (!isBar) continue;
+      var h = tag.match(/(?:^|[\s;"'])height\s*:\s*([\d.]+)\s*(px|%)/i) ||
+        tag.match(/\bheight\s*=\s*(["'])([\d.]+)\1/i) ||
+        tag.match(/--(?:h|height|bar-height|value|percent)\s*:\s*([\d.]+)/i);
+      if (h) heights.push(parseFloat(h[h.length - 1] === "%" ||
+        h[h.length - 1] === "px" ? h[1] : h[h.length - 1]));
+    }
+    if (heights.length >= 2) return heights;
+    /* plain SVG chart: rects that are not the background */
+    var svgRe = /<svg\b[\s\S]*?<\/svg\s*>/gi, rects = [];
+    while ((m = svgRe.exec(src)) !== null) {
+      var found = [], rm, rectRe = /<rect\b[^>]*>/gi;
+      while ((rm = rectRe.exec(m[0])) !== null) {
+        var w = parseFloat((rm[0].match(/\bwidth\s*=\s*(["'])([\d.]+)\1/i) || [])[2]);
+        var hh = parseFloat((rm[0].match(/\bheight\s*=\s*(["'])([\d.]+)\1/i) || [])[2]);
+        if (isFinite(w) && isFinite(hh) && w < 400 && hh > 0) found.push(hh);
+      }
+      if (found.length > rects.length) rects = found;
+    }
+    return rects.length >= 2 ? rects : heights;
+  }
+  function verifyChartEdit(info, instruction, before, after) {
+    var t = String(instruction || "");
+    if (!info.imageAsked) {
+      var imgBefore = (String(before).match(/<img\b|data-illustration/gi) || []).length;
+      var imgAfter = (String(after).match(/<img\b|data-illustration/gi) || []).length;
+      if (imgAfter > imgBefore)
+        return { ok: false, code: "chart-image-substituted",
+          reason: "הגרף הוחלף בתמונה או איור שלא התבקש. גרף נתונים נשאר גרף בקוד, עם אותם ערכים ותוויות" };
+    }
+    if (!info.materialAsked) {
+      for (var i = 0; i < MATERIAL_WORDS.length; i++) {
+        if (MATERIAL_WORDS[i][0].test(after) &&
+            !MATERIAL_WORDS[i][0].test(before) &&
+            !MATERIAL_WORDS[i][0].test(t))
+          return { ok: false, code: "chart-material-substituted",
+            reason: "העמודות הוחלפו בחומר שלא התבקש (" +
+              MATERIAL_WORDS[i][1] + "). שנה רק את מה שהתבקש, באותו חומר, צבע וסגנון של הגרף הקיים" };
+      }
+    }
+    if (!info.dataChange) {
+      var beforeNums = numbersInHtml(before);
+      if (beforeNums.length && beforeNums.length <= 60) {
+        var pool = numbersInHtml(after).slice(), missing = [];
+        beforeNums.forEach(function (v) {
+          var at = pool.indexOf(v);
+          if (at < 0) { if (missing.indexOf(v) < 0) missing.push(v); }
+          else pool.splice(at, 1);
+        });
+        if (missing.length)
+          return { ok: false, code: "chart-data-changed",
+            reason: "מספרים מהגרף והשקף נעלמו או השתנו: " +
+              missing.slice(0, 8).join(", ") +
+              ". כל ערך, תווית, שנתה ומספר נשארים בדיוק כפי שהיו" };
+      }
+      var hb = chartBarHeights(before), ha = chartBarHeights(after);
+      if (hb.length >= 2 && ha.length >= 2 && hb.length !== ha.length)
+        return { ok: false, code: "chart-bars-changed",
+          reason: "מספר העמודות השתנה מ־" + hb.length + " ל־" +
+            ha.length + ". אותן עמודות, באותו סדר, לאותם נתונים" };
+      if (hb.length >= 2 && ha.length === hb.length) {
+        var maxB = Math.max.apply(null, hb), maxA = Math.max.apply(null, ha);
+        if (maxB > 0 && maxA > 0) {
+          for (var j = 0; j < hb.length; j++) {
+            if (Math.abs(hb[j] / maxB - ha[j] / maxA) > 0.03)
+              return { ok: false, code: "chart-proportions-changed",
+                reason: "הפרופורציות בין העמודות השתנו. כל העמודות מוגבהות באותו מקדם בדיוק, כך שיחס הגבהים שווה ליחס הערכים" };
+          }
+          if (info.taller && maxA <= maxB * 1.05) {
+            /* a taller plot area in px around %-height bars also
+               counts: look for any larger height in the result */
+            var px = function (s) {
+              var vals = [], mm, re = /height\s*:\s*([\d.]+)px/gi;
+              while ((mm = re.exec(String(s))) !== null)
+                vals.push(parseFloat(mm[1]));
+              return vals.length ? Math.max.apply(null, vals) : 0;
+            };
+            if (px(after) <= px(before) * 1.05)
+              return { ok: false, code: "chart-not-taller",
+                reason: "העמודות לא הוגבהו בפועל. הגבה את שטח הגרף ואת כל העמודות באותו מקדם, בלי לשנות ערכים או פרופורציות" };
+          }
+          if (info.shorter && maxA >= maxB * 0.95)
+            return { ok: false, code: "chart-not-shorter",
+              reason: "העמודות לא הונמכו בפועל" };
+        }
+      }
+    }
+    return { ok: true };
+  }
+  function chartEditPromptLines(instruction, originalHtml, context) {
+    var info = PS.chartEditInfo(instruction, originalHtml);
+    if (!info) return [];
+    var numbers = [];
+    numbersInHtml(originalHtml).forEach(function (v) {
+      if (numbers.indexOf(v) < 0) numbers.push(v);
+    });
+    if (context && context.numbers)
+      context.numbers.forEach(function (v) {
+        if (numbers.indexOf(v) < 0) numbers.push(v);
+      });
+    return [
+      "- זה גרף נתונים, לא תמונה: שנה אך ורק את מה שהתבקש בגרף, והשאר את אותם אלמנטי עמודות בקוד. בלי איור, בלי תמונה מיוצרת, בלי החלפת חומר, צבע או סגנון שלא התבקשו (לא שיש, לא פלסטלינה, לא שום חומר אחר), ובלי עמודות דקורטיביות שלא קשורות לנתונים.",
+      "- נאמנות לנתונים ולהקשר השקף: אותם ערכים, תוויות קטגוריות, צירים, שנתות, יחידות ומספר עמודות בדיוק" +
+        (numbers.length && numbers.length <= 40
+          ? " (המספרים בהקשר: " + numbers.join(", ") + ")"
+          : "") +
+        ". אל תמציא ערך, אל תשמיט עמודה ואל תשנה מספר. מה שלא בהקשר, לא נכנס לגרף.",
+      info.taller
+        ? "- הגבהה: הגדל את גובה שטח הגרף והכפל את גובה כל עמודה באותו מקדם בדיוק, קו הבסיס משותף ומיושר, כך שההבדל בין העמודות ניכר יותר בגלל הגובה הכולל, והפרופורציות נשמרות בדיוק לפי הערכים והאחוזים. בלי לקטוע ציר ובלי להגזים הבדל מעבר לנתונים."
+        : "- פרופורציות: יחס גבהי העמודות שווה בדיוק ליחס הערכים, קו בסיס משותף, בלי ציר קטוע שמגזים הבדל בלי סימון."
+    ];
+  }
+
   PS.verifyScratchEditApplied = function (instruction, before, after) {
+    var chart = PS.chartEditInfo(instruction, before);
+    if (chart) {
+      if (normalizeEditHtml(before) === normalizeEditHtml(after))
+        return { ok: false, code: "unchanged",
+          reason: "המודל החזיר את התוכן בלי שום שינוי" };
+      var chartVerdict = verifyChartEdit(chart, instruction, before, after);
+      if (!chartVerdict.ok) return chartVerdict;
+      return { ok: true };
+    }
     var pf = PS.percentFillEdit(instruction, before);
     if (pf) {
       if (percentFillPresent(after, pf.percent))
@@ -5903,9 +6147,19 @@
       "כללים מחייבים:",
       "- החזר אך ורק את האלמנט החלופי אחד, באותו מקום ובאותו גודל ומיקום כלליים, כך שייכנס בדיוק במקום האלמנט הקיים בלי לשבור את הפריסה. אפשר להקדים <style> אחד ממוקד לאלמנט. בלי section.slide, בלי מסמך HTML, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על ה־class, ה־id, ה־style, ה־data-step והממדים הקיימים של האלמנט, אלא אם השינוי עצמו מחייב לשנות אותם. המערכת ממזגת אותם בחזרה אם שכחת, אבל אל תסמוך על זה.",
-      "- אם הבקשה היא החלפה לאיור בכל חומר או סגנון (ריאליסטי, פלסטלינה, צבעי מים, לגו וכל סגנון אחר), ההחלפה היא תמונה, אז החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית כולל החומר והסגנון, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור בשרשרת האיורים ותשבץ אותו.",
+      "- אם הבקשה היא החלפה לאיור בכל חומר או סגנון (ריאליסטי, פלסטלינה, צבעי מים, לגו וכל סגנון אחר), ההחלפה היא תמונה, אז החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית כולל החומר והסגנון, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור בשרשרת האיורים ותשבץ אותו. יוצא מן הכלל: גרף נתונים ועמודותיו לעולם אינם מוחלפים באיור או תמונה, גם אם הוזכר חומר; הם נשארים בקוד, נאמנים לנתונים.",
     ].concat(SCOPED_EDIT_RULES)
+      .concat(chartEditPromptLines(instruction, elementHtml, context))
       .concat(percentFillPromptLines(instruction, elementHtml)).concat([
+      "",
+      context.slideText || context.notesText
+        ? "הקשר השקף שסביב האלמנט, לקריאה בלבד כדי שהשינוי יהיה קשור לתוכן ולנתונים. זה לא לעריכה ולא להחזרה, ואסור להמציא מעבר למה שכתוב כאן:"
+        : "",
+      context.slideText ? "טקסט גלוי בשקף: " + context.slideText : "",
+      context.notesText
+        ? "הערות דובר ונתוני השקף: " + context.notesText : "",
+      context.numbers && context.numbers.length
+        ? "כל המספרים בשקף: " + context.numbers.join(", ") : "",
       "",
       "CSS קיים שרלוונטי לאלמנט הזה בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
       relevantCss || "(אין)",
@@ -5928,6 +6182,7 @@
       "- החזר אך ורק את השקופית החלופית אחת, <section class=\"slide\" data-slide>...</section>, בלי מסמך HTML, בלי שקופיות נוספות, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על מבנה, קומפוזיציה, טקסטים, הערות aside.notes ושלבי חשיפה שלא התבקש לשנות, מילה במילה ככל האפשר. שכבת רקע אחת בלבד לשקף.",
     ].concat(SCOPED_EDIT_RULES)
+      .concat(chartEditPromptLines(instruction, slideHtml, null))
       .concat(percentFillPromptLines(instruction, slideHtml)).concat([
       "",
       "CSS קיים שרלוונטי לשקופית הזו בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
@@ -5965,6 +6220,7 @@
       LAYERED_SCENE_LINES.join("\n"),
       "- תמונות קיימות נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. שימו לב: איורים מוטמעים הוחלפו במצייני מקום קצרים מהצורה data:image/svg+xml,ps-asset-N כדי שהבקשה תהיה קטנה; כל מציין כזה הוא תמונה אמיתית במצגת, שמרו את ה־src שלו בדיוק כפי שהוא, אל תשנו, אל תמחקו ואל תמציאו מציינים חדשים, והמערכת תחזיר את התמונה המקורית אחרי העריכה. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
       "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
+      chartEditPromptLines(instruction, deck.html, null).join("\n"),
       percentFillPromptLines(instruction, deck.html).join("\n"),
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
@@ -6015,7 +6271,7 @@
       "ברישום עיפרון", "רישום עיפרון"],
     [/פחם|charcoal/i, "charcoal drawing, deep blacks, smudged shading",
       "בפחם", "פחם"],
-    [/דיו|ink drawing/i, "ink drawing, fine cross-hatching",
+    [/(^|[\s"'(\[])(מ|ב|ה|ל)?דיו(?=$|[\s"')\].,;:!?])|ink drawing/i, "ink drawing, fine cross-hatching",
       "בדיו", "דיו"],
     [/אוריגמי|origami/i,
       "origami paper sculpture, crisp folded paper facets",
@@ -6023,10 +6279,10 @@
     [/נייר|קרטון|paper.?craft|papercraft|cardboard/i,
       "layered paper-craft sculpture, cut paper edges, handmade depth",
       "מנייר", "נייר"],
-    [/עץ|wooden|wood carving/i,
+    [/(^|[\s"'(\[])(מ|ב|ה|ל)?עץ(?=$|[\s"')\].,;:!?])|wooden|wood carving/i,
       "carved wooden sculpture, visible wood grain, warm timber tones",
       "מעץ", "עץ"],
-    [/שיש|marble/i, "polished marble sculpture, subtle stone veining",
+    [/(^|[\s"'(\[])(מ|ב|ה|ל)?שיש(?=$|[\s"')\].,;:!?])|marble/i, "polished marble sculpture, subtle stone veining",
       "משיש", "שיש"],
     [/אבן|stone sculpture/i, "carved stone sculpture, rough rock texture",
       "מאבן", "אבן"],
@@ -6048,7 +6304,7 @@
     [/צמר|wool|knitted|סרוג/i,
       "knitted wool craft, soft yarn texture, handmade stitches",
       "מצמר", "צמר"],
-    [/בד|fabric|textile/i, "sewn fabric craft, visible stitching and cloth texture",
+    [/(^|[\s"'(\[])(מ|ב|ה|ל)?בד(?=$|[\s"')\].,;:!?])|fabric|textile/i, "sewn fabric craft, visible stitching and cloth texture",
       "מבד", "בד"],
     [/פלסטיק|plastic toy/i, "glossy plastic toy model, smooth molded surface",
       "מפלסטיק", "פלסטיק"],
@@ -6101,6 +6357,14 @@
     var t = String(instruction || "").trim();
     if (!t) return null;
     var d = descriptor || {};
+    /* A data chart is never an illustration replacement, even
+       when a material is named ("עמודות שיש"): generated columns
+       cannot carry the values, labels and proportions. It stays
+       a coded chart edit, faithful to the slide data. */
+    if (/גרף|עמודות|עמודה|chart|graph|plot|bars?|columns?/i.test(t) ||
+        /chart|graph|plot|bar-chart/i.test(
+          [d.className, d.id, d.alt, d.label].join(" ")))
+      return null;
     var style = null;
     for (var i = 0; i < ILLUSTRATION_STYLES.length; i++) {
       if (ILLUSTRATION_STYLES[i][0].test(t)) {
@@ -6111,7 +6375,13 @@
     var replace = REPLACE_VERB.test(t);
     var styleChange = /(סגנון|חומר|מראה|סטייל|style|material|look)/i.test(t) &&
       /(שנה|תשנה|החלף|תחליף|הפוך|תהפוך|change|make|turn)/i.test(t);
-    var madeOf = /(^|\s)(מ|עשוי מ|עשויה מ|בסגנון|made of|in the style)/i.test(t);
+    /* "מראש" is not "made of", and "שישמור" is not marble:
+       the מ/ב prefix counts only attached to the material word
+       itself ("מפלסטלינה", "בצבעי מים"), never any מ-word. */
+    var madeOf = /(עשוי מ|עשויה מ|בסגנון|made of|in the style)/i.test(t) ||
+      !!(style && new RegExp("(^|\\s)[מב]" +
+        String(style[3]).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+        .test(t));
     /* Text/font/colour-only edits stay text edits, even when a
        material word rides along ("שנה את צבע הלב לזהב"). */
     var textOnly = TEXT_REQUEST.test(t) && !hasNoun && !madeOf;
@@ -6500,6 +6770,14 @@
         var infos = PS.scratchSlideInfo(src);
         context.heading = infos[scope.slideIndex]
           ? infos[scope.slideIndex].heading : "";
+        /* slide + data context, read-only: without it the model
+           invents something unrelated to the numbers/content */
+        var slideCtx = PS.scratchSlideEditContext(src, scope.slideIndex);
+        if (slideCtx) {
+          context.slideText = slideCtx.slideText;
+          context.notesText = slideCtx.notesText;
+          context.numbers = slideCtx.numbers;
+        }
         scopeLabel = "האלמנט " + descriptorLabel(scope.descriptor) +
           " בשקופית " + (scope.slideIndex + 1) + " בלבד";
       } else {
@@ -6526,8 +6804,20 @@
             bgColor + ")."
           : "לאלמנט המקורי לא היה רקע, האיור החדש יהיה בלי רקע, " +
             "מבודד מעל השקף בלי מלבן זר.");
+        var illCtx = PS.scratchSlideEditContext(src, scope.slideIndex);
+        var illPrompt = illustrationEdit.prompt + (illCtx &&
+          (illCtx.slideText || illCtx.notesText)
+          ? "\nSLIDE CONTEXT (the slide this element sits on; the " +
+            "image must belong to this content, same subject and " +
+            "meaning, invent nothing beyond it): " +
+            (illCtx.heading ? illCtx.heading + ". " : "") +
+            illCtx.slideText.slice(0, 1200) +
+            (illCtx.notesText
+              ? " Speaker notes/data: " + illCtx.notesText.slice(0, 800)
+              : "")
+          : "");
         var slot = '<img data-illustration="' +
-          illustrationEdit.prompt.replace(/"/g, "&quot;") +
+          illPrompt.replace(/"/g, "&quot;") +
           '" alt="' + illustrationEdit.alt.replace(/"/g, "&quot;") +
           '" style="object-fit:contain' +
           (elementBg.mode === "match" && bgColor
