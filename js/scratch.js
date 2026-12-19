@@ -1371,6 +1371,7 @@
     ".ps-drag-handle{position:fixed;width:14px;height:14px;background:#fff;" +
     "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none}" +
     ".ps-drag-guide{position:fixed;background:#ff2e88;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.9),0 0 6px rgba(255,46,136,.8)}" +
+    ".ps-drag-center-marker{width:26px;height:26px;border:3px solid #ff2e88;border-radius:50%;background:rgba(255,255,255,.25);box-sizing:border-box;box-shadow:0 0 0 2px rgba(255,255,255,.95),0 0 12px rgba(255,46,136,.95)}" +
     "</style>";
   var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
     "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
@@ -1478,23 +1479,33 @@
     "handles.forEach(function(h,i){h.style.left=(pts[i][0]-7)+'px';" +
     "h.style.top=(pts[i][1]-7)+'px';});}" +
     "function ensureGuides(){if(guides.length)return;" +
-    "['v','h'].forEach(function(){var g=document.createElement('div');" +
-    "g.className='ps-drag-guide';g.style.display='none';" +
+    "['v','h','c'].forEach(function(k){var g=document.createElement('div');" +
+    "g.className='ps-drag-guide'+(k==='c'?' ps-drag-center-marker':'');g.style.display='none';" +
     "(document.documentElement||document.body).appendChild(g);guides.push(g);});}" +
-    "function showGuides(gx,gy,slideRect){ensureGuides();" +
+    "function showGuides(gx,gy,slideRect,ccx,ccy){ensureGuides();" +
     "/* Guides live on <html>, fixed, max z-index: a transformed" +
     "   or overflow-hidden body/slide cannot clip or bury them." +
-    "   Slide-center guides stay faintly visible for the whole" +
-    "   drag so alignment is always readable; a snapped guide" +
-    "   goes solid and thicker. */" +
-    "var v=guides[0],h=guides[1];" +
+    "   Each axis speaks for itself: the vertical line shows" +
+    "   only when the element is snapped on X, the horizontal" +
+    "   only when snapped on Y. Centered lengthwise without" +
+    "   being centered widthwise shows exactly one line; both" +
+    "   lines together mean center exactly on slide center. */" +
+    "var v=guides[0],h=guides[1],m=guides[2];" +
     "var cx=slideRect.left+slideRect.width/2,cy=slideRect.top+slideRect.height/2;" +
-    "v.style.display='block';v.style.left=((gx!=null?gx:cx)-1.5)+'px';" +
-    "v.style.width=(gx!=null?'4px':'3px');" +
+    "v.style.display=gx!=null?'block':'none';" +
+    "v.style.left=((gx!=null?gx:cx)-1.5)+'px';" +
+    "v.style.width=(ccx?'5px':gx!=null?'4px':'3px');" +
     "v.style.height=(window.innerHeight||slideRect.height)+'px';v.style.top='0px';v.style.opacity=gx!=null?'1':'0.55';v.style.zIndex='2147483646';" +
-    "h.style.display='block';h.style.top=((gy!=null?gy:cy)-1.5)+'px';" +
-    "h.style.height=(gy!=null?'4px':'3px');" +
-    "h.style.width=(window.innerWidth||slideRect.width)+'px';h.style.left='0px';h.style.opacity=gy!=null?'1':'0.55';h.style.zIndex='2147483646';}" +
+    "h.style.display=gy!=null?'block':'none';" +
+    "h.style.top=((gy!=null?gy:cy)-1.5)+'px';" +
+    "h.style.height=(ccy?'5px':gy!=null?'4px':'3px');" +
+    "h.style.width=(window.innerWidth||slideRect.width)+'px';h.style.left='0px';h.style.opacity=gy!=null?'1':'0.55';h.style.zIndex='2147483646';" +
+    "/* Center-on-center: a ring marks the exact slide center" +
+    "   when the element center coincides with it on both axes. */" +
+    "if(m){if(ccx&&ccy){m.style.display='block';" +
+    "m.style.left=(cx-13)+'px';m.style.top=(cy-13)+'px';" +
+    "m.style.width='26px';m.style.height='26px';m.style.opacity='1';" +
+    "m.style.zIndex='2147483647';}else m.style.display='none';}}" +
     "function hideGuides(){guides.forEach(function(g){g.style.display='none';});}" +
     "function post(el,freeze,nudge){var addr=address(el);if(!addr)return;" +
     "var t=parseTranslate(el);" +
@@ -1538,29 +1549,38 @@
     "if(r.width>=slideRect.width*0.98&&r.height>=slideRect.height*0.98)continue;" +
     "tx.push(r.left,r.left+r.width/2,r.right);" +
     "ty.push(r.top,r.top+r.height/2,r.bottom);}" +
-    "return {x:tx,y:ty};}" +
+    "return {x:tx,y:ty,cx:slideRect.left+slideRect.width/2," +
+    "cy:slideRect.top+slideRect.height/2};}" +
     "function snapMove(dx,dy){var r=drag.rect,bestX=null,bestY=null;" +
+    "/* feature index 1 is the element center; a center landing" +
+    "   on the slide center outranks any edge snap, so dragging" +
+    "   an image to the middle always catches center-on-center. */" +
     "var fx=[r.left+dx,r.left+r.width/2+dx,r.right+dx];" +
     "var fy=[r.top+dy,r.top+r.height/2+dy,r.bottom+dy];" +
-    "fx.forEach(function(f){drag.snap.x.forEach(function(t){var adj=t-f;" +
-    "if(Math.abs(adj)<=SNAP&&(!bestX||Math.abs(adj)<Math.abs(bestX.adj)))" +
-    "bestX={adj:adj,guide:t};});});" +
-    "fy.forEach(function(f){drag.snap.y.forEach(function(t){var adj=t-f;" +
-    "if(Math.abs(adj)<=SNAP&&(!bestY||Math.abs(adj)<Math.abs(bestY.adj)))" +
-    "bestY={adj:adj,guide:t};});});" +
+    "fx.forEach(function(f,fi){drag.snap.x.forEach(function(t){var adj=t-f;" +
+    "var cc=fi===1&&t===drag.snap.cx;" +
+    "if(Math.abs(adj)<=SNAP&&(!bestX||(cc&&!bestX.cc)||" +
+    "(cc===!!bestX.cc&&Math.abs(adj)<Math.abs(bestX.adj))))" +
+    "bestX={adj:adj,guide:t,cc:cc};});});" +
+    "fy.forEach(function(f,fi){drag.snap.y.forEach(function(t){var adj=t-f;" +
+    "var cc=fi===1&&t===drag.snap.cy;" +
+    "if(Math.abs(adj)<=SNAP&&(!bestY||(cc&&!bestY.cc)||" +
+    "(cc===!!bestY.cc&&Math.abs(adj)<Math.abs(bestY.adj))))" +
+    "bestY={adj:adj,guide:t,cc:cc};});});" +
     "return {dx:dx+(bestX?bestX.adj:0),dy:dy+(bestY?bestY.adj:0)," +
-    "gx:bestX?bestX.guide:null,gy:bestY?bestY.guide:null};}" +
+    "gx:bestX?bestX.guide:null,gy:bestY?bestY.guide:null," +
+    "ccx:!!(bestX&&bestX.cc),ccy:!!(bestY&&bestY.cc)};}" +
     "function applyMove(){if(!drag)return;" +
     "var p=drag.pending;if(!p)return;drag.pending=null;" +
     "var dx=p.x-drag.sx,dy=p.y-drag.sy;" +
     "if(drag.mode==='move'){" +
-    "var s=p.alt?{dx:dx,dy:dy,gx:null,gy:null}:snapMove(dx,dy);" +
+    "var s=p.alt?{dx:dx,dy:dy,gx:null,gy:null,ccx:false,ccy:false}:snapMove(dx,dy);" +
     "setTranslate(drag.el,drag.t.x+s.dx,drag.t.y+s.dy,drag.base);" +
     "drag.moved=Math.abs(s.dx)+Math.abs(s.dy)>0;" +
     "placeHandles({left:drag.rect.left+s.dx,top:drag.rect.top+s.dy," +
     "right:drag.rect.right+s.dx,bottom:drag.rect.bottom+s.dy," +
     "width:drag.rect.width,height:drag.rect.height});" +
-    "showGuides(s.gx,s.gy,drag.slideRect);return;}" +
+    "showGuides(s.gx,s.gy,drag.slideRect,s.ccx,s.ccy);return;}" +
     "var dir=drag.dir,w=drag.rect.width,h=drag.rect.height;" +
     "if(dir.indexOf('e')>=0)w=Math.max(24,drag.rect.width+dx);" +
     "if(dir.indexOf('w')>=0)w=Math.max(24,drag.rect.width-dx);" +

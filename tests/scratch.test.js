@@ -753,15 +753,42 @@ function geminiText(text) {
       "snapped to slide center, got " + img.style.transform);
     const guides = body.descendants().filter((el) => el.classList.contains("ps-drag-guide"));
     assert.ok(guides[0].style.display === "block" && guides[0].style.left === "638.5px" &&
-      guides[0].style.opacity === "1" && guides[0].style.width === "4px",
-      "vertical smart guide solid at slide center");
+      guides[0].style.opacity === "1" && guides[0].style.width === "5px",
+      "vertical center-on-center guide emphasized at slide center");
+    /* center-on-center on both axes: image center catches the
+       slide center vertically too, ring marker at exact center */
+    fireD("pointermove", { target: img, clientX: 545, clientY: 305 });
+    assert.ok(img.style.transform.includes("translate(-60px,10px)"),
+      "snapped center-on-center both axes, got " + img.style.transform);
+    assert.ok(guides[1].style.display === "block" &&
+      guides[1].style.top === "358.5px" && guides[1].style.height === "5px",
+      "horizontal center-on-center guide emphasized");
+    assert.ok(guides[2].classList.contains("ps-drag-center-marker") &&
+      guides[2].style.display === "block" &&
+      guides[2].style.left === "627px" && guides[2].style.top === "347px",
+      "ring marker at exact slide center when centers coincide");
     /* Alt disables snapping: exact 1:1 tracking */
     fireD("pointermove", { target: img, clientX: 563, clientY: 337, altKey: true });
     assert.ok(img.style.transform.includes("translate(-37px,37px)"),
       "exact pointer tracking with Alt, got " + img.style.transform);
+    assert.ok(guides[0].style.display === "none" &&
+      guides[1].style.display === "none" &&
+      guides[2].style.display === "none",
+      "no guide lines at all when nothing is aligned (Alt, off-center)");
+    /* one axis only: centered lengthwise, not widthwise, shows
+       exactly the vertical line and no horizontal line/marker */
+    fireD("pointermove", { target: img, clientX: 545, clientY: 320 });
     assert.ok(guides[0].style.display === "block" &&
-      guides[0].style.opacity === "0.55",
-      "center guide stays faintly visible during drag even with Alt");
+      guides[1].style.display === "none" &&
+      guides[2].style.display === "none",
+      "centered on X only: one vertical line, no horizontal, no ring");
+    /* and the mirror: centered widthwise only */
+    fireD("pointermove", { target: img, clientX: 600, clientY: 305 });
+    assert.ok(guides[0].style.display === "none" &&
+      guides[1].style.display === "block" &&
+      guides[2].style.display === "none",
+      "centered on Y only: one horizontal line, no vertical, no ring");
+    fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
     fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
     fireD("pointerup", { target: img, clientX: 545, clientY: 300 });
     const dragPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
