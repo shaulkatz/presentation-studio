@@ -814,18 +814,20 @@ async function buildHtmlWithCodex(body) {
   }
   const mode = ["element", "slide"].includes(body.mode)
     ? body.mode : "document";
-  const effort = ["low", "medium", "high"].includes(body.effort)
+  const effort = ["minimal", "low", "medium", "high"].includes(body.effort)
     ? body.effort
     : (process.env.PRESENTATION_STUDIO_BUILD_EFFORT || "medium");
   const instruction = mode === "document" ? [
     "Build a complete presentation as one standalone HTML document, exactly as the brief asks.",
     "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",
+    "Realistic or photographic replacement: NEVER hand-draw a detailed SVG. Return only an <img data-illustration=\"specific scene in English, no text in the image\" alt=\"...\"> placeholder with the original class and size; the studio fills it through its illustration chain. Keep every scoped edit as short as possible.",
     "Return ONLY the HTML document, from <!DOCTYPE html> to </html>, with no Markdown fences and no explanation before or after it.",
     "",
     prompt
   ].join("\n") : [
     "Apply the scoped edit in the brief exactly as asked. Change only what the brief asks; nothing else.",
     "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",
+    "Realistic or photographic replacement: NEVER hand-draw a detailed SVG. Return only an <img data-illustration=\"specific scene in English, no text in the image\" alt=\"...\"> placeholder with the original class and size; the studio fills it through its illustration chain. Keep every scoped edit as short as possible.",
     mode === "element"
       ? "Return ONLY the one replacement element (optionally preceded by one scoped <style>), with no HTML document, no section.slide, no Markdown fences and no explanation before or after it."
       : "Return ONLY the one replacement <section class=\"slide\" data-slide>...</section>, with no HTML document, no other slides, no Markdown fences and no explanation before or after it.",

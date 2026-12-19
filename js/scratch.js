@@ -2492,7 +2492,8 @@
     if (mergedClasses.length)
       opening = setAttr(opening, "class", mergedClasses.join(" "));
     ["id", "data-slide", "data-step", "role", "aria-label", "alt",
-     "viewBox", "width", "height"].forEach(function (name) {
+     "width", "height"].concat(main.tag === "svg" ? ["viewBox"] : [])
+      .forEach(function (name) {
       var orig = attrOf(originalNode, name);
       if (orig && !attrOf(main, name)) opening = setAttr(opening, name, orig);
     });
@@ -3661,7 +3662,7 @@
       "כללים מחייבים:",
       "- החזר אך ורק את האלמנט החלופי אחד, באותו מקום ובאותו גודל ומיקום כלליים, כך שייכנס בדיוק במקום האלמנט הקיים בלי לשבור את הפריסה. אפשר להקדים <style> אחד ממוקד לאלמנט. בלי section.slide, בלי מסמך HTML, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על ה־class, ה־id, ה־style, ה־data-step והממדים הקיימים של האלמנט, אלא אם השינוי עצמו מחייב לשנות אותם. המערכת ממזגת אותם בחזרה אם שכחת, אבל אל תסמוך על זה.",
-      "- אם הבקשה היא החלפה לאיור ריאליסטי או צילומי (למשל לב אנטומי ריאליסטי), אל תצייר SVG מפורט בקוד: החזר <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור ותשבץ אותו. זה מהיר וריאליסטי יותר מציור ידני בקוד.",
+      "- אם הבקשה היא החלפה לאיור ריאליסטי או צילומי (למשל לב אנטומי ריאליסטי), אסור להחזיר SVG ואסור לצייר את האובייקט בקוד, גם לא SVG קצר: החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור ותשבץ אותו. זה מהיר וריאליסטי יותר מציור ידני בקוד.",
     ].concat(SCOPED_EDIT_RULES).concat([
       "",
       "CSS קיים שרלוונטי לאלמנט הזה בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
@@ -3744,6 +3745,9 @@
        attribute change to the strong model: "שהמכונית לאורך כל
        המצגת תהיה אדומה" is a color change, and classifying it
        large sent it to overloaded Hydrogen and a 429. */
+    if (/ריאליסטי|מציאותי|צילומי|תמונה אמיתית|realistic|photorealistic/i.test(t) &&
+        /החלף|תחליף|שנה|הפוך|replace|swap|change|make/i.test(t))
+      return { size: "small", reason: "החלפה ריאליסטית במשבצת איור" };
     var hard = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|add a slide|new diagram/i.test(t);
     if (hard)
       return { size: "large", reason: "בקשה מבנית או מורכבת" };
@@ -3758,6 +3762,50 @@
     return { size: "small", reason: "שינוי קטן וממוקד" };
   };
   var FAST_EDIT_MODELS = { gemini: "gemini-3.8-flash", openai: "gpt-4o-mini" };
+
+  /* Realistic replacement of one element must never go through a
+     text model at all. Even a 7KB scoped prompt took 187s because
+     Codex ignored the placeholder instruction and hand-drew a
+     detailed anatomical SVG. The studio therefore builds the
+     <img data-illustration> slot itself and fills it through the
+     free illustration chain (local Codex image generation, then
+     Cloudflare, then Wikimedia): no text model, no SVG drawing,
+     tens of seconds instead of minutes. */
+  PS.realisticIllustrationEdit = function (instruction, descriptor) {
+    var t = String(instruction || "").trim();
+    if (!/ריאליסטי|מציאותי|צילומי|תמונה אמיתית|realistic|photorealistic|photo(?:graph)?\b/i.test(t))
+      return null;
+    if (!/החלף|תחליף|שנה|הפוך|שים|replace|swap|change|make|turn/i.test(t))
+      return null;
+    var d = descriptor || {};
+    var known = [
+      [/לב|heart/i, "anatomical human heart, front view, coronary arteries clearly visible, medical textbook quality", "לב אנטומי ריאליסטי"],
+      [/מוח|brain/i, "anatomical human brain, side view, medical textbook quality", "מוח אנטומי ריאליסטי"],
+      [/ריאה|ריאות|lung/i, "anatomical human lungs, front view, medical textbook quality", "ריאות אנטומיות ריאליסטיות"],
+      [/כבד|liver/i, "anatomical human liver, medical textbook quality", "כבד אנטומי ריאליסטי"],
+      [/כליה|כליות|kidney/i, "anatomical human kidney, medical textbook quality", "כליה אנטומית ריאליסטית"],
+      [/עין|eye/i, "anatomical human eye, detailed iris and retina context, medical textbook quality", "עין אנטומית ריאליסטית"],
+      [/מנוע|engine/i, "realistic car engine, detailed mechanical parts", "מנוע ריאליסטי"],
+      [/רכב|מכונית|car/i, "realistic car, three-quarter front view", "רכב ריאליסטי"],
+      [/מזגן|air.?condition/i, "realistic wall air conditioner unit", "מזגן ריאליסטי"]
+    ];
+    var hay = t + " " + (d.alt || "") + " " + (d.label || "") + " " +
+      (d.id || "") + " " + (d.className || "");
+    for (var i = 0; i < known.length; i++) {
+      if (known[i][0].test(hay))
+        return { prompt: "Realistic detailed " + known[i][1] +
+            ", centered, clean soft background, no text, no labels, no watermark",
+          alt: known[i][2] };
+    }
+    var english = [d.alt, d.label, d.id, d.className].join(" ")
+      .replace(/scene[-_]/gi, " ").replace(/[-_]/g, " ")
+      .replace(/[^A-Za-z ]+/g, " ").replace(/\s+/g, " ").trim();
+    var subject = english || t;
+    return { prompt: "Realistic detailed illustration of " + subject +
+        ", anatomically and physically accurate where relevant, centered, " +
+        "clean soft background, no text, no labels, no watermark",
+      alt: (d.alt || d.label || t).slice(0, 80) };
+  };
 
   PS.aiEditScratchDeck = function (opts) {
     opts = opts || {};
@@ -3784,6 +3832,8 @@
     /* Scope first: element > slide > deck. A focused edit never
        sends or returns the whole deck, however it is routed. */
     var scope = PS.resolveScratchEditScope(deck, instruction, opts);
+    var realisticEdit = scope.kind === "element"
+      ? PS.realisticIllustrationEdit(instruction, scope.descriptor) : null;
     /* Say the scope and the size BEFORE any provider check, so
        the first thing on screen proves whether this edit is
        element / slide / whole deck. A user who watched a
@@ -3836,7 +3886,7 @@
           companionUrl: opts.companionUrl,
           mode: callOpts.mode || "document",
           effort: callOpts.effort ||
-            (editSize.size === "small" ? "low" : "medium") })
+            (editSize.size === "small" ? "minimal" : "medium") })
         .then(function (text) {
           if (typeof validate === "function" && !validate(text)) {
             var err = new Error("Codex מקומי החזיר פלט לא תקין, המצגת לא שונתה.");
@@ -3975,6 +4025,31 @@
         fragment = nodeOuter(src, slide);
         scopeLabel = "שקופית " + (scope.slideIndex + 1) + " בלבד";
       }
+      if (realisticEdit) {
+        if (cancelled()) return Promise.reject(cancelError());
+        onStatus("החלפה ריאליסטית ב" + scopeLabel +
+          ": בלי מודל טקסט ובלי ציור SVG בקוד. נוצרת משבצת איור " +
+          "והיא מתמלאת בשרשרת האיורים החינמית (Codex מקומי, " +
+          "אחר כך Cloudflare, אחר כך Wikimedia)…");
+        var slot = '<img data-illustration="' +
+          realisticEdit.prompt.replace(/"/g, "&quot;") +
+          '" alt="' + realisticEdit.alt.replace(/"/g, "&quot;") +
+          '" style="object-fit:contain">';
+        var fillOptsFast = Object.assign({}, opts, {
+          companionAvailable: true });
+        return fillIllustrations(slot, fillOptsFast, onStatus)
+          .then(function (filled) {
+            if (cancelled()) throw cancelError();
+            var mergedFast = PS.replaceScratchElementHtml(
+              src, scope.address, filled.html);
+            if (!mergedFast ||
+                PS.countScratchSlides(mergedFast) !== originalCount)
+              throw new Error("החלפת האלמנט באיור ריאליסטי נכשלה, " +
+                "המצגת לא שונתה.");
+            return { html: mergedFast, summary: filled.summary,
+              scoped: true };
+          });
+      }
       var relevantCss = PS.scratchRelevantCss(src, fragment,
         context.parentChain + " " + (context.slideOpening || ""));
       /* compact embedded assets inside fragment+CSS together, so
@@ -4008,7 +4083,7 @@
       return providerCall(prompt, function (text) {
         return !!extract(text);
       }, { mode: scope.kind,
-           effort: editSize.size === "small" ? "low" : "medium" })
+           effort: editSize.size === "small" ? "minimal" : "medium" })
       .then(function (text) {
         if (cancelled()) throw cancelError();
         var replacement = extract(text);
@@ -4077,7 +4152,11 @@
           summary: filled.summary, scoped: false };
       });
     }
-    return chooseProvider().then(function () {
+    var ready = realisticEdit
+      ? (plannerLabel = "שרשרת האיורים החינמית",
+         companionAvailable = true, Promise.resolve())
+      : chooseProvider();
+    return ready.then(function () {
       return scope.kind === "deck" ? deckEdit() : scopedEdit();
     }).then(function (filled) {
       if (cancelled()) throw cancelError();

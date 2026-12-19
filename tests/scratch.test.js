@@ -569,7 +569,7 @@ function geminiText(text) {
     assert.ok(!promptSeen.includes("שקופית 2 על מזגן"),
       "other slides are not sent");
     assert.strictEqual(bodySeen.mode, "element", "fragment mode to companion");
-    assert.strictEqual(bodySeen.effort, "low", "small edit, low effort");
+    assert.strictEqual(bodySeen.effort, "minimal", "small edit, minimal effort");
     assert.strictEqual(
       edited.html.replace("כותרת שהוחלפה בעריכת AI", "שקופית 1 על מזגן"),
       deck.html, "rest of deck byte-for-byte identical");
@@ -1688,37 +1688,40 @@ function geminiText(text) {
     assert.strictEqual(scopeHeart.kind, "element", "heart = element scope");
     assert.strictEqual(scopeHeart.slideIndex, 0, "opening slide");
     assert.strictEqual(scopeHeart.descriptor.className, "heart");
-    let bodyS = null;
+    let bodyS = null, illustratePrompt = null;
     context.fetch = async (url, options) => {
       const u = String(url);
-      if (u.endsWith("/health")) return healthV3();
-      if (u.endsWith("/build-html")) {
-        bodyS = JSON.parse(options.body);
+      if (u.endsWith("/illustrate")) {
+        illustratePrompt = JSON.parse(options.body).prompt;
         return { ok: true, status: 200, json: async () => ({
-          ok: true, provider: "codex",
-          html: '<svg aria-label="anatomical heart">' +
-            '<path d="M9 9" fill="#8c2f39"/></svg>' }) };
+          ok: true, mime: "image/png",
+          image: "QUJD".repeat(400) }) };
       }
+      if (u.endsWith("/build-html"))
+        throw new Error("realistic edit must not call a text model");
       throw new Error("unexpected fetch " + u);
     };
     const editedS = await PS.aiEditScratchDeck({
       deck: deckS,
       instruction: "תחליף את הלב בשקף פתיחה ללב אנטומי ריאליסטי",
       slideIndex: 3, planner: "codex", provider: "gemini", apiKey: "",
-      visualMode: "none", onStatus: () => {} });
-    assert.strictEqual(bodyS.mode, "element");
-    assert.ok(bodyS.prompt.includes('class="heart"'), "only heart sent");
-    assert.ok(!bodyS.prompt.includes("שקופית 2 על מזגן"),
-      "no other slide in prompt");
-    assert.ok(bodyS.prompt.length < deckS.html.length / 2,
-      "prompt far smaller than deck");
-    assert.ok(editedS.html.includes("anatomical heart"), "heart replaced");
+      visualMode: "free-ai", onStatus: () => {} });
+    assert.ok(illustratePrompt &&
+      illustratePrompt.includes("anatomical human heart"),
+      "illustration chain got a realistic heart brief");
+    assert.ok(!editedS.html.includes("data-illustration"),
+      "placeholder filled, not left empty");
+    assert.ok(editedS.html.includes('alt="לב אנטומי ריאליסטי"'),
+      "heart replaced by a realistic illustration");
     assert.ok(editedS.html.includes('class="heart"'),
       "original class preserved by merge");
     assert.ok(editedS.html.includes("width:300px"),
       "original size preserved by merge");
     const originalHeart = PS.scratchElementHtml(deckS.html, scopeHeart.address);
-    const mergedHeart = PS.scratchElementHtml(editedS.html, scopeHeart.address);
+    const mergedHeart = (editedS.html.match(
+      /<img[^>]*class="heart"[^>]*>/) || [""])[0];
+    assert.ok(mergedHeart.includes("data:image/png"),
+      "filled image embedded in the deck");
     assert.strictEqual(
       editedS.html.replace(mergedHeart, originalHeart), deckS.html,
       "outside the element: byte-for-byte identical");
@@ -1827,23 +1830,23 @@ function geminiText(text) {
     const statuses = [];
     context.fetch = async (url) => {
       const u = String(url);
-      if (u.endsWith("/health")) return healthV3();
-      if (u.endsWith("/build-html"))
+      if (u.endsWith("/illustrate"))
         return { ok: true, status: 200, json: async () => ({
-          ok: true, provider: "codex",
-          html: '<svg class="scene-heart" aria-label="anatomical">' +
-            '<path d="M9 9"/></svg>' }) };
+          ok: true, mime: "image/png", image: "QUJD".repeat(400) }) };
+      if (u.endsWith("/build-html"))
+        throw new Error("realistic edit must not call a text model");
       throw new Error("unexpected fetch " + u);
     };
     await PS.aiEditScratchDeck({
       deck: deckH, instruction: instr, slideIndex: 0,
       planner: "codex", provider: "gemini", apiKey: "",
-      visualMode: "none", onStatus: (t) => statuses.push(t) });
+      visualMode: "free-ai", onStatus: (t) => statuses.push(t) });
     assert.ok(statuses[0].includes("עריכה ממוקדת באלמנט אחד בלבד") &&
       statuses[0].includes("KB"),
       "first status proves element scope + size: " + statuses[0]);
-    assert.ok(statuses.some((t) => t.includes("מצב פרגמנט פעיל")),
-      "status confirms fragment mode on the companion");
+    assert.ok(statuses.some((t) =>
+      t.includes("בלי מודל טקסט ובלי ציור SVG")),
+      "status proves realistic edit skips the text model");
     /* old companion instance (no fragmentEdit) + API key:
        scoped edit routes to the fast API model, not slow Codex */
     let apiPrompt = null, codexBuildCalled = false;
@@ -1869,7 +1872,8 @@ function geminiText(text) {
     };
     const statusesOld = [];
     const editedOld = await PS.aiEditScratchDeck({
-      deck: deckH, instruction: instr, slideIndex: 0,
+      deck: deckH, instruction: "בשקף פתיחה תחליף את הלב בלב אחר",
+      slideIndex: 0,
       planner: "codex", provider: "gemini", apiKey: "key",
       visualMode: "none", onStatus: (t) => statusesOld.push(t) });
     assert.strictEqual(codexBuildCalled, false,
