@@ -113,5 +113,69 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
   assert(/לב/.test(offline), "unreachable image became labelled placeholder");
   assert(/Segoe UI/.test(offline), "system font fallback added");
 
+  /* source reliability: assessment, citation rules, anchor audit */
+  const journal = { name: "glaucoma-guideline.pdf", chars: 5000,
+    text: "Abstract. Methods and results. ESC guideline 2024, " +
+      "doi: 10.1000/xyz, PMID 12345, et al. References." };
+  const blog = { name: "my-blog.txt", chars: 800,
+    text: "בלוג אישי, לדעתי זה עובד, ראיתי בפייסבוק, קנו עכשיו." };
+  assert.strictEqual(PS.assessSourceReliability(journal).level, "high");
+  assert.strictEqual(PS.assessSourceReliability(blog).level, "low");
+  const relLines = PS.sourcesPromptLines([journal, blog], "only").join("\n");
+  assert(/\[S1\]/.test(relLines) && /\[S2\]/.test(relLines));
+  assert(/מקור חזק/.test(relLines) && /מקור חלש/.test(relLines));
+  assert(/data-source-ref/.test(relLines) && /ללא עוגן מקור/.test(relLines));
+  assert(/אל תמציא/.test(relLines) && /רק ממקורות אמינים/.test(relLines));
+  const noSrc = PS.reliabilityPromptLines([], "beyond").join("\n");
+  assert(/לא הועלו מקורות/.test(noSrc) && /אל תמציא ציטוט/.test(noSrc));
+
+  const deckHtml = "<html><body>" +
+    '<section class="slide" data-slide><h1>אנטומיה של העין</h1>' +
+    "<p>הקרנית בעובי 0.5 מ״מ במרכז.</p>" +
+    '<cite class="source-cite" data-source-ref="S1">מקור: guideline</cite>' +
+    '<aside class="notes">n</aside></section>' +
+    '<section class="slide" data-slide><h1>מספרים</h1>' +
+    "<p>70% מהחולים משתפרים תוך 3 ימים. מחקרים מראים שזה עובד.</p>" +
+    '<aside class="notes">n</aside></section>' +
+    '<section class="slide" data-slide><h1>ציטוט מומצא</h1>' +
+    "<p>המינון 10 מ״ג ליום.</p>" +
+    '<cite class="source-cite" data-source-ref="S9">מקור: בדוי</cite>' +
+    '<aside class="notes">n</aside></section>' +
+    "</body></html>";
+  const audit = PS.auditSourceAnchors(deckHtml, [journal], "only");
+  assert.strictEqual(audit.citedSlides, 1, "only slide 1 truly cited");
+  assert.strictEqual(audit.unanchored.length, 2,
+    "bare claim and invented-cite claim are both unanchored");
+  assert.strictEqual(audit.unanchored[0].slideIndex, 1);
+  assert.strictEqual(audit.unanchored[1].slideIndex, 2);
+  assert.strictEqual(audit.invalidRefs.length, 1);
+  assert(audit.issues.some((i) => i.code === "unanchored-claim"));
+  assert(audit.issues.some((i) => i.code === "invented-citation"));
+  const marked = PS.markUnanchoredClaims(deckHtml, [journal], "only");
+  assert.strictEqual(marked.marked, 2);
+  assert(/data-ps-unanchored/.test(marked.html));
+  assert(/טענה ללא עוגן מקור/.test(marked.html));
+  const marked2 = PS.markUnanchoredClaims(marked.html, [journal], "only");
+  assert.strictEqual(marked2.marked, 0, "marking is idempotent");
+  /* review surfaces the same issues for the repair pass */
+  const review = PS.reviewScratchHtml(deckHtml, 3,
+    { sources: [journal], sourceScope: "only" });
+  assert(review.issues.some((i) => i.code === "unanchored-claim"));
+  assert(review.issues.some((i) => i.code === "invented-citation"));
+
+  /* topic focus + reliability in the build prompt, with and
+     without uploaded sources */
+  const focusPrompt = PS.buildScratchPrompt({
+    request: "אנטומיה של העין", slideCount: 8 });
+  assert(/מיקוד תוכן/.test(focusPrompt) &&
+    /אנטומיה של העין/.test(focusPrompt) &&
+    /לא בורחת למחלות/.test(focusPrompt));
+  assert(/אמינות, דיוק וציטוט מקורות/.test(focusPrompt));
+  assert(/לא הועלו מקורות/.test(focusPrompt));
+  const srcPrompt = PS.buildScratchPrompt({
+    request: "אנטומיה של העין", slideCount: 8,
+    sources: [journal], sourceScope: "only" });
+  assert(/\[S1\]/.test(srcPrompt) && /מיקוד תוכן/.test(srcPrompt));
+
   console.log("new-deck tests passed");
 })().catch((e) => { console.error(e); process.exit(1); });

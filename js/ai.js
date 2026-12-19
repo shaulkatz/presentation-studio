@@ -121,9 +121,14 @@
         ". התאם אליו את העומק, הדוגמאות והטון.");
     if (first && PS.styleDirectionLines)
       lines = lines.concat(PS.styleDirectionLines(styleOpts));
-    if (PS.sourcesPromptLines)
+    if (PS.sourcesPromptLines && (styleOpts.sources || []).length)
       lines = lines.concat(PS.sourcesPromptLines(
         styleOpts.sources, styleOpts.sourceScope));
+    else if (PS.reliabilityPromptLines)
+      lines = lines.concat(PS.reliabilityPromptLines(
+        [], styleOpts.sourceScope));
+    lines.push("מיקוד תוכן, מחייב: המצגת עוסקת בדיוק בנושא שביקש המשתמש ומתמקדת בו בכל שקף. אם ביקש אנטומיה של העין, התוכן הוא אנטומיה של העין ולא בורח למחלות, לטיפול או לנושא סמוך; נושא סמוך רק כהקשר קצר שהנושא צריך, וחוזרים מיד לנושא. עומק בתוך הנושא עדיף על רוחב מחוצה לו.");
+    lines.push("ציטוט מקור על השקף: בכל שקף עובדתי, ובמיוחד עם מספר או המלצה, הוסף שורת מקור קצרה וגלויה בתוכן השקף עצמו, למשל \"מקור: [S1] שם המקור\" או \"מקור: WHO\", ובהערות הדובר פרט את העוגן של כל טענה. טענה בלי עוגן מקור אמין מושמטת או מסומנת \"ללא עוגן מקור, לבדיקה\", ואין ציטוט מומצא.");
     if (styleMode === "free" && PS.freeStylePromptLines) {
       if (first) lines = lines.concat(
         PS.freeStylePromptLines(styleOpts.audience, compact));

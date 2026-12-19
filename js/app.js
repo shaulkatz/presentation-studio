@@ -287,9 +287,15 @@
       deckSources.forEach(function (src, i) {
         var row = document.createElement("div"); row.className = "source-row";
         var label = document.createElement("span");
-        label.textContent = "📄 " + src.name + " · " +
+        var rel = PS.assessSourceReliability
+          ? PS.assessSourceReliability(src) : null;
+        label.textContent = "📄 [" + (PS.sourceId ? PS.sourceId(i) : i + 1) +
+          "] " + src.name + " · " +
           Math.round(src.chars / 100) / 10 + " אלף תווים" +
-          (src.truncated ? " (נחתך)" : "");
+          (src.truncated ? " (נחתך)" : "") +
+          (rel ? " · " + rel.label : "");
+        if (rel) label.title = rel.label +
+          (rel.reasons.length ? ": " + rel.reasons.join(", ") : "");
         var del = document.createElement("button");
         del.type = "button"; del.className = "mini-btn"; del.textContent = "✕";
         del.title = "הסרת המקור";
@@ -304,7 +310,12 @@
       Array.prototype.forEach.call(files || [], function (file) {
         PS.extractSourceText(file).then(function (src) {
           deckSources.push(src); renderSources();
-          PS.toast("המקור נוסף: " + src.name);
+          var rel2 = PS.assessSourceReliability
+            ? PS.assessSourceReliability(src) : null;
+          PS.toast("המקור נוסף: " + src.name +
+            (rel2 ? " (" + rel2.label + ")" : "") +
+            (rel2 && (rel2.level === "low" || rel2.level === "unknown")
+              ? ". טענה שתישען רק עליו תסומן כלא מאומתת." : ""), 7000);
         }).catch(function (err) { PS.toast(err.message, 8000); });
       });
     }

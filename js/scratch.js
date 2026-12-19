@@ -131,7 +131,11 @@
       "בקשת המשתמש: \"" + request + "\"",
       audience ? "קהל יעד: " + audience + ". התאם אליו עומק, דוגמאות וטון." : "",
       (PS.styleDirectionLines ? PS.styleDirectionLines(opts).join("\n") : ""),
-      (PS.sourcesPromptLines ? PS.sourcesPromptLines(opts.sources, opts.sourceScope).join("\n") : ""),
+      (PS.sourcesPromptLines && (opts.sources || []).length
+        ? PS.sourcesPromptLines(opts.sources, opts.sourceScope).join("\n")
+        : (PS.reliabilityPromptLines
+            ? PS.reliabilityPromptLines([], opts.sourceScope).join("\n") : "")),
+      "מיקוד תוכן, מחייב: המצגת עוסקת בדיוק בנושא שביקש המשתמש, \"" + request + "\", ומתמקדת בו מהשקף הראשון עד האחרון. כל שקף משרת את הנושא הזה ישירות: אם ביקש אנטומיה של העין, המצגת היא אנטומיה של העין, מבנים, שכבות, חלקים ויחסים ביניהם, ולא בורחת למחלות, לטיפול, להיסטוריה או לנושא סמוך מעניין. נושא סמוך נכנס רק כהקשר קצר שהנושא עצמו צריך, במשפט אחד, וחוזרים מיד לנושא. לפני החזרה עבור שקף שקף: שקף שלא מקדם את הנושא המבוקש נכתב מחדש או מוחלף. עומק בתוך הנושא עדיף תמיד על רוחב מחוצה לו.",
       "בדיוק " + slideCount + " שקופיות, לא יותר ולא פחות. כתוב בשפת הבקשה (עברית: lang=\"he\" dir=\"rtl\").",
       "זרע יצירתי לבנייה הזו: " + seed + ". הוא רק תזכורת שהמצגת הזו נבנית עכשיו, לנושא הזה, ולא אמורה להיראות כמו מצגת קודמת. העולם החזותי נובע מהנושא ומהקהל, לא מרשימה מוכנה.",
       "",
@@ -167,7 +171,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת ומופיעה יחד איתו באותו שלב, בלי תווית שמצביעה על ריק, כל מונח מקצועי בצורה המקובלת בתחום, אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, בלי תרגום עברי נדיר לבדו, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, כל שקף עובדתי נושא ציטוט מקור גלוי עם data-source-ref תקף, אין טענה מספרית או רפואית בלי עוגן ואין ציטוט מומצא, כל שקף מתמקד בנושא המבוקש ולא בורח לנושא סמוך, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -896,7 +900,7 @@
      count, readability (tiny text, low contrast pairs), overlap
      risk (many absolutely positioned blocks, overlong slides),
      labels, missing notes/headings, external leftovers. */
-  PS.reviewScratchHtml = function (html, expectedCount) {
+  PS.reviewScratchHtml = function (html, expectedCount, reviewOpts) {
     var issues = [];
     var count = PS.countScratchSlides(html);
     if (expectedCount && count !== expectedCount)
@@ -1063,6 +1067,14 @@
           "(למשל \"" + underImage[0].text + "\" בשקופית " +
           (underImage[0].slideIndex + 1) + "). הזז את הטקסט או את האיור " +
           "כך ששום מילה לא מוסתרת מאחורי תמונה" });
+    /* source reliability: unanchored factual claims and invented
+       citations are review issues the model must repair */
+    if (PS.auditSourceAnchors) {
+      var audit = PS.auditSourceAnchors(html,
+        (reviewOpts && reviewOpts.sources) || [],
+        reviewOpts && reviewOpts.sourceScope);
+      audit.issues.forEach(function (issue) { issues.push(issue); });
+    }
     if (/<script[^>]*\ssrc\s*=|<iframe|javascript:/i.test(html))
       issues.push({ code: "external", msg: "נשארו משאבים חיצוניים או קישורים מסוכנים" });
     var placeholders = (String(html).match(/data-illustration/gi) || []).length;
@@ -4273,7 +4285,8 @@
           " טקסטים שישבו על תמונה בלי הגנת קריאות."
         : "";
       html = backdrop.html;
-      var review = PS.reviewScratchHtml(html, slideCount);
+      var review = PS.reviewScratchHtml(html, slideCount,
+        { sources: opts.sources, sourceScope: opts.sourceScope });
       if (!review.issues.length) {
         return Promise.resolve({ html: html,
           summary: "ביקורת עצמית: לא נמצאו ליקויים, " + slideCount +
@@ -4284,7 +4297,7 @@
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
         "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, קריאות בקלות על מה שמאחורי הטקסט, רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו,",
-        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
+        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. טענה עובדתית בלי עוגן מקבלת ציטוט מקור גלוי תקף או מושמטת או מסומנת כלא מאומתת, ציטוט מומצא מוסר, ושקף שברח מהנושא המבוקש חוזר להתמקד בו. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים. תווית מופיעה יחד עם החלק שהיא מתארת באותו שלב, בלי להצביע על ריק, ומונח מקצועי בצורה המקובלת בתחום: אנגלית כשהיא המקובלת, עברית עם אנגלית בסוגריים כשיש עברית מקובלת, למשל רשתית (retina), ובלי תרגום עברי נדיר לבדו כמו מדוכים וקנים בלי rods/cones.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")
@@ -4298,7 +4311,8 @@
              image; the deterministic backdrop pass runs again */
           var refixed = PS.fixScratchTextOnImageContrast(fixed);
           fixed = refixed.html;
-          var after = PS.reviewScratchHtml(fixed, slideCount);
+          var after = PS.reviewScratchHtml(fixed, slideCount,
+          { sources: opts.sources, sourceScope: opts.sourceScope });
           return { html: fixed, summary: "ביקורת עצמית מצאה ותיקנה: " +
             review.issues.map(function (i) { return i.msg; }).join("; ") +
             (after.issues.length
@@ -4333,6 +4347,17 @@
     }).then(function (html) {
       return selfReview(html);
     }).then(function (reviewed) {
+      /* reliability last line: claims still unanchored after the
+         repair pass get a visible badge, never silent fact */
+      if (PS.markUnanchoredClaims) {
+        var markedRes = PS.markUnanchoredClaims(reviewed.html,
+          opts.sources || [], opts.sourceScope);
+        if (markedRes.marked) {
+          reviewed = { html: markedRes.html,
+            summary: reviewed.summary + " סומנו " + markedRes.marked +
+              " שקופיות עם טענה ללא עוגן מקור, לבדיקה." };
+        }
+      }
       var fillOpts = Object.assign({}, opts, {
         companionAvailable: companionAvailable });
       return fillIllustrations(reviewed.html, fillOpts, onStatus)
