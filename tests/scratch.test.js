@@ -88,6 +88,10 @@ function geminiText(text) {
   assert.ok(prompt.includes("אותיות ענק"), "no ghost letters");
   assert.ok(prompt.includes("__PS_GOTO__"), "presenter contract");
   assert.ok(prompt.includes("data-illustration"), "illustration placeholders");
+  assert.ok(prompt.includes("אסור טקסט על תמונה") &&
+    prompt.includes("רקע כהה או בהיר חצי־אטום") &&
+    prompt.includes("גג רכב כחול בהיר"),
+    "no bare text over an image without a backdrop");
   assert.strictEqual(PS.normalizeBuildMode(undefined), "scratch", "default scratch");
   assert.strictEqual(PS.normalizeBuildMode("template"), "template");
   console.log("✓ פרומפט מאפס: בלי תבנית, מספר מדויק, חוזה טכני");
@@ -120,6 +124,56 @@ function geminiText(text) {
     const good = PS.reviewScratchHtml(scratchHtml(8), 8);
     assert.strictEqual(good.issues.length, 0, JSON.stringify(good.issues));
     console.log("✓ ביקורת עצמית דטרמיניסטית: ספירה, קריאות, הערות");
+  }
+
+  /* text over an image: white explanation line over a light-blue
+     car roof is flagged and fixed with a backdrop; protected
+     text, poster headings and normal-flow text are left alone */
+  {
+    const html = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head>" +
+      "<title>מנוע</title><style>.slide{width:1280px;height:720px}" +
+      ".caption{position:absolute;top:520px;color:#ffffff;font-size:20px}" +
+      ".shadowed{position:absolute;top:560px;color:#fff;font-size:20px;" +
+      "text-shadow:0 2px 6px rgba(0,0,0,.9),0 0 18px rgba(0,0,0,.8)}</style>" +
+      "</head><body>" +
+      '<section class="slide" data-slide style="background:#0b3d91;color:#fff">' +
+      '<svg class="scene" style="position:absolute;inset:0;width:100%;height:100%">' +
+      '<rect width="1280" height="720" fill="#7ec8f7"/></svg>' +
+      '<h1 style="position:absolute;top:60px;color:#fff;font-size:64px">איך דלק מסובב גלגלים?</h1>' +
+      '<p style="position:absolute;top:390px;color:#ffffff;font-size:22px">' +
+      "נפתח מכסה מנוע ונעקוב אחרי מה שקורה בפנים</p>" +
+      '<p style="position:absolute;top:450px;color:#10233f;font-size:20px">' +
+      "טקסט כהה על האיור בלי רקע</p>" +
+      '<p style="position:absolute;top:500px;color:#fff;font-size:20px;' +
+      'background:rgba(0,0,0,.6);padding:8px 14px">טקסט מוגן עם רקע</p>' +
+      '<aside class="notes">הערות דובר לשקופית.</aside></section>' +
+      '<section class="slide" data-slide style="background:#123;color:#fff">' +
+      "<h1>שקופית שנייה</h1>" +
+      '<img data-illustration="blue car side view, no text" alt="רכב כחול">' +
+      '<p class="caption">כיתוב לבן על התמונה בלי רקע</p>' +
+      '<p class="shadowed">טקסט עם צל חזק, קריא</p>' +
+      "<p>טקסט רגיל בזרימה, לא על תמונה</p>" +
+      '<aside class="notes">הערות דובר לשקופית.</aside></section>' +
+      "</body></html>";
+    const review = PS.reviewScratchHtml(html, 2);
+    assert.ok(review.issues.some((i) => i.code === "text-on-image"),
+      "bare text on image flagged: " + JSON.stringify(review.issues));
+    const fixed = PS.fixScratchTextOnImageContrast(html);
+    assert.strictEqual(fixed.fixed, 3,
+      "white line, dark line and class caption fixed, protected left alone");
+    assert.ok(fixed.html.includes("background:rgba(8,12,20,.62)"),
+      "dark backdrop behind light text");
+    assert.ok(fixed.html.includes("background:rgba(255,255,255,.86)"),
+      "light backdrop behind dark text");
+    assert.strictEqual(
+      (fixed.html.match(/data-ps-text-bg/g) || []).length, 3);
+    assert.ok(!PS.reviewScratchHtml(fixed.html, 2).issues
+      .some((i) => i.code === "text-on-image"),
+      "no text-on-image issue after the fix");
+    assert.strictEqual(
+      PS.fixScratchTextOnImageContrast(fixed.html).fixed, 0,
+      "fix is idempotent");
+    console.log("✓ טקסט על תמונה: נתפס בביקורת ומקבל רקע מאחוריו");
   }
 
   /* 1. Default mode + Codex available: Codex builds HTML from
@@ -870,6 +924,12 @@ function geminiText(text) {
       setAttribute(n, v) { this.attrs[n] = v; }
       removeAttribute(n) { delete this.attrs[n]; }
       append(el) { el.parentElement = this; this.children.push(el); return el; }
+      dispatchEvent(ev) {
+        /* bubble to the document handlers, like a real click */
+        const hs = (this._docHandlers && this._docHandlers[ev.type]) || [];
+        hs.slice().forEach((fn) => fn(ev));
+        return true;
+      }
       descendants() {
         const out = [];
         for (const c of this.children) { out.push(c); out.push(...c.descendants()); }
@@ -905,9 +965,25 @@ function geminiText(text) {
       const handlers = {};
       const body = new El2("body");
       slides.forEach((s) => body.append(s));
+      /* the deck's own click handler, registered before the
+         bridge like a real deck script: this is what animates
+         the car on the closing slide */
+      const deckClicks = [];
+      handlers.click = [(e) => deckClicks.push(e)];
+      [body, ...body.descendants()].forEach((el) => {
+        el._docHandlers = handlers;
+      });
+      class MockMouseEvent {
+        constructor(type, opts) {
+          this.type = type;
+          Object.assign(this, opts || {});
+        }
+        preventDefault() {}
+        stopPropagation() {}
+      }
       const ctx = {
         console, setTimeout: (fn) => { fn(); return 0; },
-        setInterval: () => 0, Date,
+        setInterval: () => 0, Date, MouseEvent: MockMouseEvent,
         parent: { postMessage: (d) => posted.push(d) },
         document: {
           body,
@@ -929,6 +1005,7 @@ function geminiText(text) {
       };
       ctx.window = ctx;
       ctx.innerWidth = 1280;
+      ctx.innerHeight = 720;
       ctx.__PS_PRESENTER__ = true;
       ctx.__PS_START__ = 0;
       ctx.addEventListener = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); };
@@ -938,7 +1015,7 @@ function geminiText(text) {
         (fn) => fn(Object.assign(
           { preventDefault() {}, stopPropagation() {} }, ev)));
       const state = () => posted.filter((d) => d.type === "ps-state").pop();
-      return { posted, handlers, fire, state };
+      return { posted, handlers, fire, state, deckClicks };
     }
     /* slide 1: marked step + unmarked hidden panel/card/hidden-attr;
        slide 2: only step content; slide 3: clip/scale hidden */
@@ -973,13 +1050,22 @@ function geminiText(text) {
     assert.deepStrictEqual([b.state().index, b.state().step], [0, 1],
       "wheel reveals one step");
     assert.strictEqual(marked.style.opacity, "1");
+    assert.strictEqual(b.deckClicks.length, 1,
+      "wheel also fires the deck's click animation");
+    assert.ok(b.deckClicks[0].__psSynthetic &&
+      b.deckClicks[0].clientX > 640,
+      "synthetic forward click on the right side");
     b.fire("wheel", { deltaY: 120 });
     assert.strictEqual(b.state().step, 1,
       "second wheel tick in the same gesture is throttled");
+    assert.strictEqual(b.deckClicks.length, 1,
+      "throttled wheel does not re-fire the click animation");
     /* space advances one step */
     b.fire("keydown", { key: " " });
     assert.deepStrictEqual([b.state().index, b.state().step], [0, 2],
       "space reveals one step, no slide skip");
+    assert.strictEqual(b.deckClicks.length, 2,
+      "space also fires the deck's click animation");
     assert.notStrictEqual(panel.style.display, "none",
       "display:none panel is shown at its step");
     /* arrow advances; hidden-attr content appears by the end */
@@ -993,9 +1079,14 @@ function geminiText(text) {
       assert.notStrictEqual(el.style.display, "none");
     });
     assert.ok(!hattr.hasAttribute("hidden"), "hidden attribute removed");
-    /* next click moves to slide 2, which opens non-blank */
+    assert.strictEqual(b.deckClicks.length, 4,
+      "arrow and Enter each fired the deck's click animation");
+    /* next click moves to slide 2, which opens non-blank; the
+       deck already saw the physical click, so no synthetic twin */
     b.fire("click", { clientX: 900 });
     assert.strictEqual(b.state().index, 1);
+    assert.strictEqual(b.deckClicks.length, 5,
+      "physical click reaches the deck exactly once, never doubled");
     assert.ok(b.state().step >= 1, "step-only slide opens with content");
     assert.strictEqual(only1.style.opacity, "1",
       "first group shown on entry, slide is not empty");
@@ -1005,6 +1096,8 @@ function geminiText(text) {
     assert.deepStrictEqual([b.state().index, b.state().step], [1, 2],
       "swipe reveals the next step");
     assert.strictEqual(only2.style.opacity, "1");
+    assert.strictEqual(b.deckClicks.length, 6,
+      "swipe also fires the deck's click animation");
     /* slide 3: clip/scale-hidden content is full at the end */
     b.fire("keydown", { key: "PageDown" });
     assert.strictEqual(b.state().index, 2);
@@ -1015,6 +1108,22 @@ function geminiText(text) {
       "clipped diagram unclipped at end state");
     assert.strictEqual(scaled.style.transform, "none",
       "scale(0) diagram restored at end state");
+    /* presenter message (parent arrows/space/wheel) at the very
+       end still fires the click animation, like a physical click */
+    const clicksBeforeMsg = b.deckClicks.length;
+    (b.handlers.message || []).forEach((fn) =>
+      fn({ data: { type: "ps-next" } }));
+    assert.strictEqual(b.deckClicks.length, clicksBeforeMsg + 1,
+      "ps-next fires the deck's click animation");
+    /* backward arrow fires a left-edge synthetic click, so a
+       deck click animation can run in reverse too */
+    const clicksBeforeBack = b.deckClicks.length;
+    b.fire("keydown", { key: "ArrowRight" });
+    assert.strictEqual(b.deckClicks.length, clicksBeforeBack + 1,
+      "backward arrow fires the deck's click handler");
+    assert.ok(b.deckClicks[b.deckClicks.length - 1].__psSynthetic &&
+      b.deckClicks[b.deckClicks.length - 1].clientX < 200,
+      "synthetic backward click on the left edge");
     /* presenter parent also routes wheel/space/arrows via go() */
     const presenterSrc = fs.readFileSync(
       path.join(root, "js/presenter.js"), "utf8");

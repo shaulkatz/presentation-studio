@@ -59,6 +59,7 @@
       "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. לא תמונה יפה ליד טקסט.",
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
+      "- אסור טקסט על תמונה, איור, SVG או אזור ויזואלי עמוס בלי הגנת קריאות. כל טקסט שיושב מעל תמונה או סצנה חייב רקע כהה או בהיר חצי־אטום מאחוריו (למשל background:rgba(0,0,0,.55) לטקסט בהיר או background:rgba(255,255,255,.85) לטקסט כהה, עם padding ו־border-radius) או צל טקסט חזק ורב־שכבתי. שורת הסבר לבנה על גג רכב כחול בהיר בלי רקע היא בדיוק מה שאסור: היא נעלמת בתוך התמונה. אם אין מקום לרקע מאחורי הטקסט, הזז את הטקסט לאזור שקט וחד־צבעי של השקף.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
@@ -75,7 +76,7 @@
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -282,6 +283,315 @@
     return (hi + 0.05) / (lo + 0.05);
   }
 
+
+  /* ---- text sitting on an image, unreadable ----
+     A white explanation line over a light-blue car roof vanished
+     into the picture: the model placed body text on top of a
+     busy visual with no backdrop. The build prompt now forbids
+     that, and this deterministic pass catches what still slips
+     through: body-size text that overlays an image / SVG scene /
+     background-image (absolute positioning, negative margins,
+     grid stacking, or a full-bleed visual under the whole slide)
+     without a translucent background or a strong text shadow
+     behind it. The fix adds a dark or light translucent backdrop
+     (by text colour) plus padding and a soft shadow, inline on
+     the element itself, so the rest of the design is untouched.
+     Headings at poster size and labels inside the SVG itself are
+     left to the prompt rule; this pass guards the text that
+     actually disappears. */
+  function parseDecls(text) {
+    var map = {};
+    String(text || "").split(";").forEach(function (part) {
+      var at = part.indexOf(":");
+      if (at < 0) return;
+      var prop = part.slice(0, at).trim().toLowerCase();
+      var val = part.slice(at + 1).trim().replace(/!important\s*$/i, "");
+      if (prop) map[prop] = val;
+    });
+    return map;
+  }
+  function cssRulesOf(html) {
+    var rules = [], vars = {};
+    var styles = String(html || "").match(
+      /<style\b[^>]*>([\s\S]*?)<\/style\s*>/gi) || [];
+    styles.forEach(function (block) {
+      var css = block.replace(/<style\b[^>]*>/i, "")
+        .replace(/<\/style\s*>$/i, "").replace(/\/\*[\s\S]*?\*\//g, "");
+      var re = /([^{}]+)\{([^{}]*)\}/g, m;
+      while ((m = re.exec(css)) !== null) {
+        var decls = parseDecls(m[2]);
+        m[1].split(",").forEach(function (sel) {
+          sel = sel.trim();
+          if (!sel || sel.charAt(0) === "@") return;
+          if (sel === ":root" || sel === "html" || sel === "body")
+            Object.keys(decls).forEach(function (k) {
+              if (k.indexOf("--") === 0) vars[k] = decls[k];
+            });
+          rules.push({ selector: sel, decls: decls });
+        });
+      }
+    });
+    return { rules: rules, vars: vars };
+  }
+  function selectorMatches(sel, el) {
+    var compound = sel.split(/[\s>+~]+/).filter(Boolean).pop() || "";
+    compound = compound.replace(/::?[a-z-]+(\([^)]*\))?/gi, "")
+      .replace(/\[[^\]]*\]/g, "");
+    if (!compound || compound === "*") return compound === "*";
+    var tag = compound.match(/^[a-zA-Z][\w-]*/);
+    if (tag && tag[0].toLowerCase() !== el.tag) return false;
+    var id = compound.match(/#([\w-]+)/);
+    if (id && id[1] !== el.id) return false;
+    var classes = compound.match(/\.([\w-]+)/g) || [];
+    return classes.every(function (c) {
+      return el.classes.indexOf(c.slice(1)) >= 0;
+    });
+  }
+  function effectiveDecls(el, css) {
+    if (el._decls) return el._decls;
+    var map = {};
+    css.rules.forEach(function (rule) {
+      if (selectorMatches(rule.selector, el))
+        Object.keys(rule.decls).forEach(function (k) {
+          map[k] = rule.decls[k];
+        });
+    });
+    var inline = parseDecls(el.style);
+    Object.keys(inline).forEach(function (k) { map[k] = inline[k]; });
+    el._decls = map;
+    return map;
+  }
+  var NAMED_COLORS = { white: "#ffffff", black: "#000000",
+    whitesmoke: "#f5f5f5", snow: "#fffafa", ivory: "#fffff0",
+    yellow: "#ffff00", cyan: "#00ffff", aqua: "#00ffff",
+    silver: "#c0c0c0", gray: "#808080", grey: "#808080",
+    navy: "#000080", blue: "#0000ff", red: "#ff0000" };
+  function colorLuminance(value, vars, depth) {
+    var v = String(value || "").trim().toLowerCase();
+    if (!v || v === "inherit" || v === "currentcolor") return null;
+    var varM = v.match(/^var\(\s*(--[\w-]+)\s*(?:,([\s\S]*))?\)$/);
+    if (varM && (depth || 0) < 4)
+      return colorLuminance(vars[varM[1]] || varM[2] || "", vars,
+        (depth || 0) + 1);
+    if (NAMED_COLORS[v]) v = NAMED_COLORS[v];
+    var short = v.match(/^#([0-9a-f]{3})$/);
+    if (short)
+      v = "#" + short[1].split("").map(function (c) { return c + c; }).join("");
+    var lum = hexLuminance(v);
+    if (lum != null) return lum;
+    var rgb = v.match(/^rgba?\(\s*(\d+)[,\s]+(\d+)[,\s]+(\d+)/);
+    if (rgb) {
+      var hex = "#" + [rgb[1], rgb[2], rgb[3]].map(function (n) {
+        var s = Math.min(255, parseInt(n, 10)).toString(16);
+        return s.length < 2 ? "0" + s : s;
+      }).join("");
+      return hexLuminance(hex);
+    }
+    var hsl = v.match(/^hsla?\(\s*[\d.]+(?:deg)?[,\s]+[\d.]+%[,\s]+([\d.]+)%/);
+    if (hsl) return Math.pow(parseFloat(hsl[1]) / 100, 2.2);
+    return null;
+  }
+  function backdropAlpha(decls) {
+    var bg = String(decls["background-color"] || "") + " " +
+      String(decls.background || "");
+    if (!bg.trim() || /transparent|none/i.test(bg) &&
+        !/rgba|#[0-9a-f]{3,8}\b/i.test(bg)) return 0;
+    var alphas = [], m, re = /rgba\([^)]*,\s*([\d.]+)\s*\)/gi;
+    while ((m = re.exec(bg)) !== null) alphas.push(parseFloat(m[1]));
+    if (alphas.length) return Math.max.apply(null, alphas);
+    if (/#[0-9a-f]{3,8}\b|\brgb\(|hsl\(/i.test(bg) ||
+        Object.keys(NAMED_COLORS).some(function (n) {
+          return new RegExp("\\b" + n + "\\b", "i").test(bg);
+        })) return 1;
+    return 0;
+  }
+  function hasTextProtection(decls) {
+    if (backdropAlpha(decls) >= 0.45) return true;
+    var shadow = String(decls["text-shadow"] || "");
+    if (shadow && shadow !== "none") {
+      var px = (shadow.match(/-?[\d.]+px/g) || []).map(parseFloat);
+      var layers = (shadow.match(/rgba\(|#[0-9a-f]{3,8}\b/gi) || []).length;
+      if (layers >= 2 || Math.max.apply(null, px.concat([0])) >= 10)
+        return true;
+    }
+    var stroke = parseFloat(decls["-webkit-text-stroke"] || "");
+    if (stroke >= 1) return true;
+    if (/blur\(/.test(String(decls["backdrop-filter"] || "")) &&
+        backdropAlpha(decls) >= 0.25) return true;
+    return false;
+  }
+  function slideSpansOf(html) {
+    var rawRanges = [];
+    var rawRe = /<(script|style)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, rm;
+    while ((rm = rawRe.exec(html)) !== null)
+      rawRanges.push([rm.index, rm.index + rm[0].length]);
+    function inRaw(at) {
+      return rawRanges.some(function (r) { return at >= r[0] && at < r[1]; });
+    }
+    var starts = [], re = /<section\b[^>]*>/gi, m;
+    while ((m = re.exec(html)) !== null) {
+      if (inRaw(m.index)) continue;
+      var cls = m[0].match(/\bclass\s*=\s*(["'])([\s\S]*?)\1/i);
+      if (/\bdata-slide\b/i.test(m[0]) ||
+          (cls && cls[2].split(/\s+/).indexOf("slide") >= 0))
+        starts.push(m.index);
+    }
+    var bodyEnd = html.toLowerCase().lastIndexOf("</body>");
+    return starts.map(function (at, i) {
+      return { start: at,
+        end: i + 1 < starts.length ? starts[i + 1]
+          : (bodyEnd > at ? bodyEnd : html.length) };
+    });
+  }
+  function parseAttrs(attrText) {
+    var attrs = {}, re = /([\w-]+)(?:\s*=\s*(["'])([\s\S]*?)\2)?/g, m;
+    while ((m = re.exec(attrText || "")) !== null)
+      attrs[m[1].toLowerCase()] = m[3] != null ? m[3] : "";
+    return attrs;
+  }
+  PS.findScratchTextOnImageRisks = function (html) {
+    var source = String(html || "");
+    var css = cssRulesOf(source);
+    var risks = [];
+    var VOID = { img: 1, br: 1, hr: 1, input: 1, meta: 1, link: 1,
+      source: 1, path: 1, circle: 1, rect: 1, line: 1, polyline: 1,
+      polygon: 1, ellipse: 1, use: 1, stop: 1 };
+    slideSpansOf(source).forEach(function (span, slideIndex) {
+      var body = source.slice(span.start, span.end);
+      var hasVisual = /<(img|svg|canvas|video|picture)\b/i.test(body) ||
+        /background-image\s*:/i.test(body);
+      if (!hasVisual) return;
+      /* a full-bleed visual under the whole slide puts every text
+         element on top of the picture, positioned or not */
+      var fullBleed = false;
+      var visRe = /<(img|svg|canvas|video|picture)\b([^>]*)>/gi, vm;
+      while ((vm = visRe.exec(body)) !== null) {
+        var vAttrs = parseAttrs(vm[2]);
+        var vEl = { tag: vm[1].toLowerCase(), id: vAttrs.id || "",
+          classes: String(vAttrs.class || "").split(/\s+/).filter(Boolean),
+          style: vAttrs.style || "" };
+        var vd = effectiveDecls(vEl, css);
+        var pos = String(vd.position || "");
+        if ((pos === "absolute" || pos === "fixed") &&
+            (/^0(px)?$/.test(String(vd.inset || "").trim()) ||
+             (vd.width === "100%" && vd.height === "100%") ||
+             parseFloat(vd.width) >= 1000 ||
+             /(^|[-_])(bg|background|scene|hero|full|cover)([-_]|$)/i
+               .test(vEl.classes.join(" "))))
+          fullBleed = true;
+      }
+      var stack = [], seen = {};
+      var tagRe = /<(\/?)([a-zA-Z][\w-]*)\b([^>]*)>/g, m, lastEnd = 0;
+      function evaluate(text) {
+        var clean = stripTags(text);
+        if (clean.length < 4 || !stack.length) return;
+        var el = stack[stack.length - 1];
+        if (seen[el.start]) return;
+        if (/^(section|body|html|head|title|script|style|aside|svg|text|tspan)$/
+            .test(el.tag)) return;
+        var chain = stack.slice();
+        if (chain.some(function (n) {
+          return n.tag === "svg" || n.tag === "script" ||
+            n.tag === "style" ||
+            (n.tag === "aside" && n.classes.indexOf("notes") >= 0);
+        })) return;
+        if (el.attrs["data-ps-text-bg"] != null) return;
+        var declsList = chain.map(function (n) {
+          return effectiveDecls(n, css);
+        });
+        var elDecls = declsList[declsList.length - 1];
+        var fontPx = parseFloat(elDecls["font-size"] || "");
+        if (isNaN(fontPx))
+          fontPx = { h1: 48, h2: 36, h3: 28 }[el.tag] || 20;
+        if (fontPx >= 40) return; /* poster headings: prompt rule */
+        var overlay = fullBleed;
+        chain.forEach(function (n, i) {
+          if (i === 0) return; /* the section itself */
+          var d = declsList[i];
+          var pos = String(d.position || "");
+          if (pos === "absolute" || pos === "fixed") overlay = true;
+          if (d["background-image"] &&
+              !/none/i.test(String(d["background-image"]))) overlay = true;
+          if (pos && pos !== "static" && d["z-index"] != null)
+            overlay = true;
+          ["margin-top", "margin-bottom", "margin-left",
+           "margin-right", "margin"].forEach(function (k) {
+            if (/-\d/.test(String(d[k] || ""))) overlay = true;
+          });
+          if (d["grid-area"] ||
+              (d["grid-row"] && d["grid-column"])) overlay = true;
+        });
+        if (!overlay) return;
+        /* the slide's own background sits BEHIND the picture, so
+           it is not protection; only a backdrop on the text
+           element or a container above the visual counts */
+        if (declsList.slice(1).some(hasTextProtection)) return;
+        var lum = null;
+        for (var i = declsList.length - 1; i >= 0 && lum == null; i--)
+          lum = colorLuminance(declsList[i].color, css.vars);
+        seen[el.start] = true;
+        risks.push({ slideIndex: slideIndex, start: span.start + el.start,
+          tag: el.tag, openTag: el.openTag, text: clean.slice(0, 60),
+          lightText: lum == null ? false : lum > 0.35,
+          hasPadding: !!elDecls.padding,
+          hasRadius: !!elDecls["border-radius"] });
+      }
+      while ((m = tagRe.exec(body)) !== null) {
+        if (m.index > lastEnd) evaluate(body.slice(lastEnd, m.index));
+        lastEnd = m.index + m[0].length;
+        var tag = m[2].toLowerCase();
+        if (m[1] === "/") {
+          for (var i = stack.length - 1; i >= 0; i--)
+            if (stack[i].tag === tag) { stack.length = i; break; }
+          continue;
+        }
+        var attrs = parseAttrs(m[3]);
+        var node = { tag: tag, attrs: attrs, id: attrs.id || "",
+          classes: String(attrs.class || "").split(/\s+/).filter(Boolean),
+          style: attrs.style || "", start: m.index, openTag: m[0] };
+        if (!VOID[tag] && !/\/>$/.test(m[0])) stack.push(node);
+      }
+    });
+    return risks;
+  };
+  /* Deterministic fix: translucent backdrop behind each risky
+     text element, dark for light text and light for dark text,
+     so the words stay readable whatever the picture does. */
+  PS.fixScratchTextOnImageContrast = function (html) {
+    var source = String(html || "");
+    var risks = PS.findScratchTextOnImageRisks(source);
+    if (!risks.length) return { html: source, fixed: 0, risks: risks };
+    var out = source;
+    risks.slice().sort(function (a, b) { return b.start - a.start; })
+      .forEach(function (risk) {
+        var tag = out.slice(risk.start, risk.start + risk.openTag.length);
+        if (tag !== risk.openTag) return;
+        var extra = "background:" +
+          (risk.lightText ? "rgba(8,12,20,.62)" : "rgba(255,255,255,.86)") +
+          ";text-shadow:" +
+          (risk.lightText ? "0 1px 3px rgba(0,0,0,.55)"
+                          : "0 1px 2px rgba(255,255,255,.6)") +
+          ";box-decoration-break:clone;-webkit-box-decoration-break:clone" +
+          (risk.hasPadding ? "" : ";padding:.35em .6em") +
+          (risk.hasRadius ? "" : ";border-radius:14px");
+        var fixedTag;
+        var styleM = tag.match(/\sstyle\s*=\s*(["'])([\s\S]*?)\1/i);
+        if (styleM) {
+          var sep = /;\s*$/.test(styleM[2]) || !styleM[2].trim() ? "" : ";";
+          fixedTag = tag.replace(styleM[0],
+            " style=" + styleM[1] + styleM[2] + sep + extra + styleM[1]);
+        } else {
+          fixedTag = tag.replace(/\s*\/?>$/,
+            ' style="' + extra + '">');
+        }
+        fixedTag = fixedTag.replace(/\s*\/?>$/,
+          ' data-ps-text-bg="1">');
+        out = out.slice(0, risk.start) + fixedTag +
+          out.slice(risk.start + tag.length);
+      });
+    return { html: out, fixed: risks.length, risks: risks };
+  };
+
   /* Deterministic self-review of the generated HTML: exact slide
      count, readability (tiny text, low contrast pairs), overlap
      risk (many absolutely positioned blocks, overlong slides),
@@ -332,6 +642,21 @@
     });
     if (weak)
       issues.push({ code: "contrast", msg: weak + " כללי צבע עם ניגודיות חלשה מ־3:1" });
+    /* body text laid over an image / SVG scene with nothing
+       behind it: contrast depends on the picture, so it can
+       vanish (white line over a light-blue car roof) */
+    var onImage = PS.findScratchTextOnImageRisks(html);
+    if (onImage.length) {
+      var onSlides = [];
+      onImage.forEach(function (r) {
+        if (onSlides.indexOf(r.slideIndex + 1) < 0)
+          onSlides.push(r.slideIndex + 1);
+      });
+      issues.push({ code: "text-on-image",
+        msg: onImage.length + " טקסטים על תמונה או איור בלי רקע מאחוריהם " +
+          "(שקופיות " + onSlides.join(", ") +
+          "), ניגודיות נמוכה וטקסט עלול להיעלם בתוך התמונה" });
+    }
     if (/<script[^>]*\ssrc\s*=|<iframe|javascript:/i.test(html))
       issues.push({ code: "external", msg: "נשארו משאבים חיצוניים או קישורים מסוכנים" });
     var placeholders = (String(html).match(/data-illustration/gi) || []).length;
@@ -360,6 +685,11 @@
      remaining hidden content element, so the finished slide is
      always full. Clicks and nav keys inside the iframe are captured
      here so the deck's own navigation cannot skip the steps.
+     Non-click navigation (arrows, space, wheel, swipe, presenter
+     messages) also fires one synthetic click at the same step, so
+     deck click animations (a car driving forward) run on every
+     input, not only on a physical click; a physical click is not
+     re-fired, because the deck already saw the original.
      State is reported to the presenter as
      {type:'ps-state', index, step, steps, remaining}. */
   var BRIDGE_LINES = [
@@ -528,12 +858,48 @@
     "else{slides.forEach(function(s,j){s.style.display=j===cur?'':'none';});}",
     "if(PRES)setRevealed(mode==='end'?total():initial());",
     "announce();setTimeout(announce,60);}",
-    "function next(){",
-    "if(revealed<total()){setRevealed(revealed+1);announce();return;}",
-    "if(cur<slides.length-1)gotoSlide(cur+1);}",
-    "function prev(){",
-    "if(revealed>initial()){setRevealed(revealed-1);announce();return;}",
-    "if(cur>0)gotoSlide(cur-1,'end');}",
+    "/* Deck click animations (the car driving forward on the",
+    "   closing slide) hang off the deck's own click handler, so a",
+    "   physical click animated and an arrow key only revealed.",
+    "   Every non-click navigation therefore fires one synthetic",
+    "   click at the same step, which the deck's handler receives",
+    "   exactly like a physical one. A physical click is not",
+    "   re-fired: the deck already saw the original event, and a",
+    "   second one would double the animation/step. The bridge's",
+    "   own click capture ignores the synthetic event, so it can",
+    "   never advance twice. Backward fires on the left edge, the",
+    "   same convention the bridge uses for a physical click. */",
+    "var firingClick=false;",
+    "function fireDeckClick(dir){",
+    "if(firingClick||!slides[cur])return;",
+    "var target=slides[cur];",
+    "if(!target.dispatchEvent)return;",
+    "var x=Math.round((window.innerWidth||1280)*(dir>0?0.75:0.1));",
+    "var y=Math.round((window.innerHeight||720)*0.5);",
+    "var ev=null;",
+    "try{ev=new MouseEvent('click',{bubbles:true,cancelable:true,",
+    "clientX:x,clientY:y,button:0,view:window});}catch(e){}",
+    "if(!ev&&document.createEvent){",
+    "ev=document.createEvent('MouseEvents');",
+    "ev.initMouseEvent('click',true,true,window,1,x,y,x,y,",
+    "false,false,false,false,0,null);}",
+    "if(!ev)return;",
+    "try{ev.__psSynthetic=true;}catch(e){}",
+    "firingClick=true;",
+    "try{target.dispatchEvent(ev);}catch(e){}",
+    "firingClick=false;}",
+    "function next(fromClick){",
+    "if(revealed<total()){setRevealed(revealed+1);",
+    "if(!fromClick)fireDeckClick(1);announce();return;}",
+    "if(cur<slides.length-1){if(!fromClick)fireDeckClick(1);",
+    "gotoSlide(cur+1);return;}",
+    "if(!fromClick)fireDeckClick(1);}",
+    "function prev(fromClick){",
+    "if(revealed>initial()){setRevealed(revealed-1);",
+    "if(!fromClick)fireDeckClick(-1);announce();return;}",
+    "if(cur>0){if(!fromClick)fireDeckClick(-1);",
+    "gotoSlide(cur-1,'end');return;}",
+    "if(!fromClick)fireDeckClick(-1);}",
     "window.addEventListener('message',function(e){var d=e.data||{};",
     "if(d.type==='ps-goto')gotoSlide(d.index||0,d.step==='end'?'end':null);",
     "else if(d.type==='ps-next')next();",
@@ -587,8 +953,9 @@
     "if(Math.abs(dy)>=Math.abs(dx)){if(dy>0)next();else prev();}",
     "else{if(dx>0)next();else prev();}},{capture:true,passive:false});",
     "if(PRES)document.addEventListener('click',function(e){",
+    "if(e.__psSynthetic)return;/* deck handler's turn, not ours */",
     "e.preventDefault();e.stopPropagation();",
-    "if(e.clientX<window.innerWidth*0.22)prev();else next();},true);",
+    "if(e.clientX<window.innerWidth*0.22)prev(true);else next(true);},true);",
     "cur=(typeof window.__PS_START__==='number')",
     "?Math.max(0,Math.min(slides.length-1,window.__PS_START__)):visibleIndex();",
     "if(PRES){",
@@ -1420,7 +1787,8 @@
           "ויזואליה שמסבירה (SVG עם תוויות בעברית על החלקים), שלבי " +
           "class=\"step\" data-step לחשיפה הדרגתית, והערות דובר ב־<aside class=\"notes\">.",
         "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
-          "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות.",
+          "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
+          "ואסור טקסט על תמונה או איור בלי רקע חצי־אטום או צל חזק מאחוריו.",
         "החזר אך ורק את " + missing + " תגיות ה־section, בלי מסמך HTML, " +
           "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
           "בלי הסברים ובלי גדרות Markdown."
@@ -1460,21 +1828,31 @@
     }
 
     function selfReview(html) {
-      var review = PS.reviewScratchHtml(html, slideCount);
       if (opts.selfReview === false) {
         return Promise.resolve({ html: html,
           summary: "ביקורת עצמית כבויה." });
       }
       onStatus("ביקורת עצמית על ה־HTML: קריאות, חפיפות, תוויות ומספר שקופיות…");
+      /* Text over an image with no backdrop is fixed
+         deterministically (translucent background behind the
+         text), not left to a model rewrite that may keep it. */
+      var backdrop = PS.fixScratchTextOnImageContrast(html);
+      var backdropNote = backdrop.fixed
+        ? " נוסף רקע מאחורי " + backdrop.fixed +
+          " טקסטים שישבו על תמונה בלי הגנת קריאות."
+        : "";
+      html = backdrop.html;
+      var review = PS.reviewScratchHtml(html, slideCount);
       if (!review.issues.length) {
         return Promise.resolve({ html: html,
-          summary: "ביקורת עצמית: לא נמצאו ליקויים, " + slideCount + " שקופיות בדיוק." });
+          summary: "ביקורת עצמית: לא נמצאו ליקויים, " + slideCount +
+            " שקופיות בדיוק." + backdropNote });
       }
       var issueText = review.issues.map(function (i) { return "- " + i.msg; }).join("\n");
       var fixPrompt = [
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
-        "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה,",
+        "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו,",
         "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
@@ -1485,12 +1863,20 @@
               review.issues.map(function (i) { return i.msg; }).join("; ") +
               ". התיקון לא התקבל כי שינה את מספר השקופיות." };
           }
+          /* the model rewrite can reintroduce bare text on an
+             image; the deterministic backdrop pass runs again */
+          var refixed = PS.fixScratchTextOnImageContrast(fixed);
+          fixed = refixed.html;
           var after = PS.reviewScratchHtml(fixed, slideCount);
           return { html: fixed, summary: "ביקורת עצמית מצאה ותיקנה: " +
             review.issues.map(function (i) { return i.msg; }).join("; ") +
             (after.issues.length
               ? ". נשארו: " + after.issues.map(function (i) { return i.msg; }).join("; ")
-              : ". אחרי התיקון לא נשארו ליקויים.") };
+              : ". אחרי התיקון לא נשארו ליקויים.") + backdropNote +
+            (refixed.fixed
+              ? " נוסף רקע מאחורי " + refixed.fixed +
+                " טקסטים על תמונה גם אחרי תיקון המודל."
+              : "") };
         })
         .catch(function () {
           return { html: html, summary: "ביקורת עצמית מצאה: " +
@@ -1579,7 +1965,7 @@
       "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות וקומפוזיציות. אל תהפוך את המצגת לתבנית ואל תאחד את כל השקפים למבנה אחד.",
       "- שמור על החוזה הטכני: section.slide עם data-slide, שלבי class=\"step\" data-step, הערות aside.notes, window.__PS_GOTO__, postMessage ps-slide, בלי קבצים חיצוניים חוץ מ־Google Fonts, בלי fetch/iframe/טפסים/onclick.",
       "- תמונות קיימות (data-ps-filled או src של data:image) נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
-      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף.",
+      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור טקסט על תמונה או איור בלי רקע כהה או בהיר חצי־אטום או צל חזק מאחוריו.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
       "לפני החזרה בדוק: השינוי באמת יושם, מספר השקופיות נכון, ושום דבר אחר לא השתנה בלי סיבה.",
@@ -1695,7 +2081,9 @@
       return fillIllustrations(html, fillOpts, onStatus);
     }).then(function (filled) {
       if (cancelled()) throw cancelError();
-      var finalHtml = PS.finalizeScratchHtml(filled.html);
+      /* an edit must not leave bare text sitting on an image */
+      var finalHtml = PS.finalizeScratchHtml(
+        PS.fixScratchTextOnImageContrast(filled.html).html);
       var edited = PS.scratchDeckFromHtml(finalHtml, {
         planner: deck.planner || plannerLabel,
         slideCount: PS.countScratchSlides(finalHtml),
