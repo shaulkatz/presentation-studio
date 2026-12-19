@@ -228,12 +228,27 @@
   };
 
   /* ---------- layer prompts ---------- */
+  /* The non-negotiables learned from real decks: ONE complete scene,
+     never a grid of cropped panels; the whole subject inside the
+     frame with empty margins; and no text of any size inside the
+     image, because labels are added by the system as large Hebrew
+     text anchored to the parts. A tiny English "Stage 1" baked into
+     the illustration is a failure, not a label. */
+  PS.ILLUSTRATION_RULES = [
+    "ONE single continuous scene only. Never a grid, collage, comic strip, storyboard, contact sheet, split screen, before/after panels side by side, or multiple small pictures in one image.",
+    "The entire subject is fully inside the frame with generous empty margins on all four sides (at least 12% of the frame). Nothing is cropped or cut off at any edge: no half engines, no clipped parts, no subject touching the border.",
+    "Absolutely no text of any size anywhere in the image: no labels, no captions, no stage names, no letters, numbers, signs, logos or watermark, not even tiny annotations. Part labels are added separately by the system as large Hebrew text.",
+    "The image must clearly show exactly what this slide explains, readable at a glance from across a room: one dominant subject, parts visually distinct, no clutter competing with it."
+  ];
   /* Every layer shares the base composition verbatim. Cumulative
      types list everything already present, then name the one new
      component, so the model rebuilds the same scene with one addition
      instead of inventing a new picture each time. */
   PS.visualLayerPrompts = function (plan, data, th) {
-    var style = String((data && data.visualStyle) || "").trim() ||
+    data = data || {};
+    var brief = data.styleBrief || (th && th.styleBrief) || null;
+    var style = String(data.visualStyle ||
+      (brief && brief.illustrationStyle) || "").trim() ||
       "flat editorial illustration, clean shapes, soft consistent shadows";
     var count = PS.visualPlanImageCount(plan);
     var prompts = [];
@@ -242,11 +257,14 @@
       var lines = [
         "Create one original illustration for a presentation slide.",
         "Base composition, identical in every layer of this sequence: " + plan.baseScene,
-        "Style, consistent across the whole deck: " + style + ".",
-        "Palette: background tones that sit well with accent " + th.accent +
-          " and secondary " + th.accent2 + ". Muted, tasteful, not neon, no purple-indigo gradient.",
-        "Fixed camera: same viewpoint, same framing, same background, same subject position and scale in every layer. Only the named change differs."
+        "Style, consistent across the whole deck: " + style + "."
       ];
+      if (brief && PS.styleBriefPromptLines)
+        lines = lines.concat(PS.styleBriefPromptLines(brief, th));
+      else
+        lines.push("Palette: background tones that sit well with accent " + th.accent +
+          " and secondary " + th.accent2 + ". Muted, tasteful, not neon, no purple-indigo gradient.");
+      lines.push("Fixed camera: same viewpoint, same framing, same background, same subject position and scale in every layer. Only the named change differs.");
       if (plan.type === "layered-build") {
         var present = plan.steps.slice(0, i).map(function (s) { return s.title; })
           .filter(Boolean);
@@ -277,11 +295,11 @@
         if (plan.type === "annotated-diagram")
           lines.push("Leave calm empty margins around the subject; labels will be added later as real text, so keep the parts visually distinct and uncluttered.");
       }
+      lines = lines.concat(PS.ILLUSTRATION_RULES);
       lines.push(
-        "One clear subject, directly relevant to the scene. No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
-        "Absolutely no text, letters, numbers, signs, logos or watermark anywhere in the image. Labels are added separately.",
+        "No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
         "Correct anatomy and mechanics. Avoid close-ups of hands and fingers. Consistent light direction, shadows and reflections.",
-        "Landscape composition with breathing room around the subject."
+        "Landscape composition, subject centered in the safe area with calm empty margins where labels will sit."
       );
       prompts.push(lines.join("\n"));
     }
@@ -301,7 +319,62 @@
      stage, and a right rail where step captions arrive one by one.
      Labels sit on the stage with leader lines to their anchor point.
      Frame geometry is returned on the visual element itself, so the
-     editor can move/resize the whole story as one object. */
+  /* Label chip placement: chips live in the left/right margin band
+     of the image canvas, never over the subject. The anchor dot
+     sits on the part itself and a clean solid leader line connects
+     chip edge to dot. Positions are fractions of the image canvas,
+     so chip, line and dot share the image coordinate system and
+     move with it under the reveal transform. */
+  function labelPosition(label, chipW, chipH, frame, placed) {
+    var side = label.side === "left" || label.side === "right" ? label.side
+      : (label.x < 0.5 ? "left" : "right");
+    var halfW = (chipW / 2) / frame.w, halfH = (chipH / 2) / frame.h;
+    var inset = 14 / frame.w;
+    var x = side === "left" ? halfW + inset : 1 - halfW - inset;
+    var y = Math.max(halfH + 0.02, Math.min(1 - halfH - 0.02, label.y));
+    /* de-overlap chips on the same side by walking down, then up */
+    placed = placed || [];
+    for (var guard = 0; guard < 24; guard++) {
+      var hit = placed.some(function (p) {
+        return p.side === side &&
+          Math.abs(p.y - y) * frame.h < (p.h + chipH) / 2 + 10;
+      });
+      if (!hit) break;
+      y += (chipH + 12) / frame.h;
+      if (y > 1 - halfH - 0.02) y = halfH + 0.02 + guard * 0.01;
+    }
+    return { x: x, y: y, side: side };
+  }
+  PS.visualLabelPosition = labelPosition;
+
+  /* The displayed image rect inside its frame (contain, never
+     cropped). Labels and leaders are positioned inside this rect,
+     so an anchor at (0.5, 0.55) is on the same part of the subject
+     whatever aspect ratio the generator returned. */
+  PS.visualCanvasRect = function (frameW, frameH, imgW, imgH) {
+    if (!imgW || !imgH) return { x: 0, y: 0, w: frameW, h: frameH };
+    var scale = Math.min(frameW / imgW, frameH / imgH);
+    var w = Math.round(imgW * scale), h = Math.round(imgH * scale);
+    return { x: Math.round((frameW - w) / 2), y: Math.round((frameH - h) / 2),
+             w: w, h: h };
+  };
+  /* Reveal transform, applied to the whole image canvas (picture,
+     label chips, leader lines and anchor dots together), so a label
+     can never detach from its part while the image moves. The push
+     is small and the prompt guarantees empty margins, so the
+     subject itself is never cropped by it. */
+  PS.visualStepScale = function (plan, step) {
+    if (!plan || plan.type === "data-story") return 1;
+    if (plan.type === "hero-image") return 1.035;
+    var s = Math.max(0, Math.min(4, step || 0));
+    return 1 + s * 0.011;
+  };
+
+  /* Visual-story composition: headline on the grid, a large visual
+     stage, and a right rail where step captions arrive one by one.
+     Step text is de-duplicated against the headline, measured, and
+     fitted into the rail; labels are large Hebrew chips in the
+     image margins, anchored to their parts. */
   PS.buildVisualSlide = function (th, item, plan) {
     var slide = PS.newSlide("visual-" + plan.type);
     slide.visualPlan = plan;
@@ -309,42 +382,69 @@
     var ink = th.ink;
     var muted = PS.contrastMuted(th.bgBase || "#12161f", th.muted);
     var accentInk = PS.contrastInk(th.bgBase || "#12161f", [th.accent], 3);
+    var art = th.art || {};
+
+    /* De-duplicate step text against the headline and each other:
+       a step that restates the title becomes its caption's first
+       clause, or a plain step name, never an echo. */
+    plan.steps.forEach(function (step, i) {
+      if (PS.isHeadingRepeat && PS.isHeadingRepeat(head, step.title)) {
+        var fromCaption = clean(step.caption).split(/[,:;]/)[0].trim();
+        step.title = (fromCaption && !PS.isHeadingRepeat(head, fromCaption))
+          ? fromCaption.slice(0, 42) : "שלב " + (i + 1);
+      }
+      if (step.caption && PS.isHeadingRepeat &&
+          (PS.isHeadingRepeat(head, step.caption) || step.caption === step.title))
+        step.caption = "";
+      step.labels = (step.labels || []).filter(function (label) {
+        return label.text && !(PS.isHeadingRepeat &&
+          PS.isHeadingRepeat(head, label.text));
+      });
+    });
 
     /* chrome */
     add(slide, "shape", { shape: "rect", x: M, y: 64, w: R - M, h: 2,
       fill: th.hairline, anim: { type: "fade", delay: 0, duration: 800 } });
-    add(slide, "shape", { shape: "rect", x: R - 84, y: 62, w: 84, h: 6,
-      fill: th.accent, radius: 3, anim: { type: "slide", delay: 60, duration: 650 } });
+    add(slide, "shape", { shape: "rect", x: R - (art.ruleW || 84), y: 62,
+      w: art.ruleW || 84, h: 6, fill: th.accent, radius: 3,
+      anim: { type: "slide", delay: 60, duration: 650 } });
     add(slide, "shape", { shape: "rect", x: M, y: 648, w: R - M, h: 1,
       fill: th.hairline, anim: { type: "fade", delay: 0, duration: 800 } });
-    add(slide, "text", { text: PS.VISUAL_PLAN_LABELS[plan.type] || "",
-      role: "kicker", x: R - 520, y: 86, w: 520, h: 30, fontSize: 19,
+    var kickerText = PS.VISUAL_PLAN_LABELS[plan.type] || "";
+    add(slide, "text", { text: kickerText,
+      role: "kicker", x: R - 520, y: 82, w: 520, h: 30,
+      fontSize: PS.fitFontSize ? PS.fitFontSize(kickerText,
+        { base: 19, min: 15, width: 520, maxLines: 1, weight: 800 }) : 19,
       fontWeight: 800, color: accentInk, align: "right",
       fontFamily: th.bodyFont, lineHeight: 1.3,
       anim: { type: "fade", delay: 90, duration: 650 } });
-    var headSize = head.length > 42 ? 46 : head.length > 28 ? 54 : 62;
-    add(slide, "text", { text: head, role: "heading", x: R - 1088, y: 118,
-      w: 1088, h: 96, fontSize: headSize, fontWeight: 900, color: ink,
+    var headBase = Math.round(62 * (art.headScale || 1));
+    var headSize = PS.fitFontSize ? PS.fitFontSize(head,
+      { base: headBase, min: 36, width: 1088, maxLines: 2,
+        maxHeight: 104, lineHeight: 1.14, weight: art.headWeight || 900 })
+      : headBase;
+    var headH = PS.textBlockHeight ? PS.textBlockHeight(head, headSize, 1088, 1.14, 900) : 72;
+    add(slide, "text", { text: head, role: "heading", x: R - 1088, y: 114,
+      w: 1088, h: Math.max(48, headH + 6), fontSize: headSize,
+      fontWeight: art.headWeight || 900, color: ink,
       align: "right", fontFamily: th.displayFont, lineHeight: 1.14,
       anim: { type: "rise", delay: 140, duration: 780 } });
 
     /* stage + rail geometry */
     var frame = { x: M, y: 232, w: 700, h: 372 };
     var railX = 836, railW = R - railX;
-    if (plan.type === "hero-image") {
-      frame = { x: M, y: 224, w: 1088, h: 400 };
-    }
-    if (plan.type === "data-story") {
-      frame = { x: M, y: 232, w: 700, h: 372 };
-    }
-    /* stage backing panel, contrast-safe by construction */
+    if (plan.type === "hero-image") frame = { x: M, y: 228, w: 1088, h: 396 };
     add(slide, "shape", { shape: "rect", x: frame.x - 14, y: frame.y - 14,
-      w: frame.w + 28, h: frame.h + 28, fill: th.card, radius: 14,
+      w: frame.w + 28, h: frame.h + 28, fill: th.card,
+      radius: (art.radius || 10) + 4,
       role: "visualBacking", anim: { type: "fade", delay: 120, duration: 800 } });
 
     var visual = add(slide, "visual", {
       role: "visualStory", x: frame.x, y: frame.y, w: frame.w, h: frame.h,
-      radius: 10, shadow: true, plan: plan, layers: [],
+      radius: art.radius || 10, shadow: true, plan: plan, layers: [],
+      bg: th.panel, labelFill: th.panel,
+      labelInk: PS.contrastInk(th.panel, [th.panelInk], 4.5),
+      labelAccent: accentInk,
       chartType: (item && item.chartType) || "bar",
       chartData: asArray(item && item.chartData).map(function (d) {
         return { label: clean(d.label || "-"), value: +d.value };
@@ -353,11 +453,40 @@
       anim: { type: "fade", delay: 200, duration: 900 }
     });
 
-    /* step captions in the rail, revealed with their step */
+    /* step captions in the rail, revealed with their step. Each
+       step is measured: title and caption sizes shrink together
+       until the whole rail fits between the stage top and footer,
+       so captions can never collide with the next step. */
     if (plan.type !== "hero-image") {
+      var railTop = frame.y, railBottom = 632;
+      var titleSize = 23, captionSize = 19, blocks = [];
+      function measureRail() {
+        blocks = plan.steps.map(function (step) {
+          var titleH = PS.textBlockHeight(step.title, titleSize, railW - 76, 1.25, 800);
+          var captionH = step.caption
+            ? PS.textBlockHeight(step.caption, captionSize, railW, 1.32) : 0;
+          return { titleH: titleH, captionH: captionH,
+                   total: titleH + (captionH ? captionH + 6 : 0) };
+        });
+        var gap = 18;
+        return blocks.reduce(function (a, b) { return a + b.total; }, 0) +
+          gap * Math.max(0, blocks.length - 1);
+      }
+      while ((titleSize > 18 || captionSize > 15) &&
+             measureRail() > railBottom - railTop) {
+        if (titleSize > 18) titleSize -= 1;
+        if (captionSize > 15) captionSize -= 1;
+      }
+      var usedH = measureRail();
+      var gapH = blocks.length > 1
+        ? Math.max(14, Math.min(30,
+            Math.floor((railBottom - railTop - usedH) / (blocks.length - 1)) + 18))
+        : 0;
+      var railY = railTop + Math.max(0,
+        Math.floor((railBottom - railTop - usedH -
+          gapH * Math.max(0, blocks.length - 1) + 18 * Math.max(0, blocks.length - 1)) / 2));
       plan.steps.forEach(function (step, i) {
-        var y = frame.y + i * 98;
-        if (y > 600) return;
+        var y = railY;
         add(slide, "text", {
           text: String(i + 1).padStart(2, "0"), role: "stepNumber",
           x: R - 64, y: y, w: 64, h: 40, fontSize: 30, fontWeight: 900,
@@ -367,19 +496,21 @@
         });
         add(slide, "text", {
           text: step.title, role: "stepTitle",
-          x: railX, y: y + 2, w: railW - 76, h: 62,
-          fontSize: 23, fontWeight: 800, color: ink, align: "right",
+          x: railX, y: y + 2, w: railW - 76, h: blocks[i].titleH + 4,
+          fontSize: titleSize, fontWeight: 800, color: ink, align: "right",
           fontFamily: th.bodyFont, lineHeight: 1.25, revealStep: i,
           anim: { type: "rise", delay: 0, duration: 550 }
         });
-        if (step.caption && step.caption !== step.title)
+        if (step.caption)
           add(slide, "text", {
             text: step.caption, role: "stepCaption",
-            x: railX, y: y + 58, w: railW, h: 38,
-            fontSize: 19, fontWeight: 500, color: muted, align: "right",
-            fontFamily: th.bodyFont, lineHeight: 1.3, revealStep: i,
+            x: railX, y: y + blocks[i].titleH + 8, w: railW,
+            h: blocks[i].captionH + 4,
+            fontSize: captionSize, fontWeight: 500, color: muted, align: "right",
+            fontFamily: th.bodyFont, lineHeight: 1.32, revealStep: i,
             anim: { type: "fade", delay: 0, duration: 550 }
           });
+        railY += blocks[i].total + gapH;
       });
       /* progress ticks under the stage */
       plan.steps.forEach(function (step, i) {
@@ -392,56 +523,57 @@
       });
     }
 
-    /* labels: real editable text elements, positioned relative to
-       the frame so moving the frame carries them along */
+    /* Labels: large Hebrew chips in the image margin band. The
+       element stays in slide.elements as editable data, but render
+       draws it inside the image canvas (see render.js), anchored
+       by visualRelX/Y + anchorX/Y fractions of the image itself. */
     var placedLabels = [];
     plan.steps.forEach(function (step, i) {
-      step.labels.forEach(function (label) {
-        var w = Math.max(120, Math.min(240, label.text.length * 13 + 36));
-        var rel = labelPosition(label, w, frame);
-        /* nudge chips apart so labels never cover each other */
-        for (var guard = 0; guard < 8; guard++) {
-          var cx = frame.x + rel.x * frame.w, cy = frame.y + rel.y * frame.h;
-          var hit = placedLabels.some(function (p) {
-            return Math.abs(p.x - cx) < (p.w + w) / 2 + 10 &&
-                   Math.abs(p.y - cy) < 46;
-          });
-          if (!hit) break;
-          rel.y += 50 / frame.h;
-          if (rel.y > 0.94) rel.y = 0.08 + guard * 0.02;
-        }
-        placedLabels.push({ x: frame.x + rel.x * frame.w,
-          y: frame.y + rel.y * frame.h, w: w });
+      step.labels.forEach(function (label, labelIndex) {
+        var fontSize = 24;
+        var w = Math.max(132, Math.min(268, label.text.length * 15 + 44));
+        if (PS.fitFontSize)
+          fontSize = PS.fitFontSize(label.text, { base: 24, min: 17,
+            width: w - 34, maxLines: 2, maxHeight: 62, lineHeight: 1.2, weight: 800 });
+        var lines = PS.estTextLines ? PS.estTextLines(label.text, fontSize, w - 34, 800) : 1;
+        var h = lines > 1 ? 62 : 46;
+        var rel = labelPosition(label, w, h, frame, placedLabels);
+        placedLabels.push({ side: rel.side, y: rel.y, h: h });
         var el = add(slide, "text", {
           text: label.text, role: "visualLabel",
-          x: frame.x + rel.x * frame.w, y: frame.y + rel.y * frame.h,
-          w: w, h: 40, fontSize: 21, fontWeight: 800,
-          color: PS.contrastInk(th.panel, [th.panelInk], 4.5),
-          fill: th.panel, align: "center", fontFamily: th.bodyFont,
-          lineHeight: 1.2, revealStep: i,
+          x: Math.round(frame.x + rel.x * frame.w - w / 2),
+          y: Math.round(frame.y + rel.y * frame.h - h / 2),
+          w: w, h: h, fontSize: fontSize, fontWeight: 800,
+          color: visual.labelInk, fill: th.panel, align: "center",
+          fontFamily: th.bodyFont, lineHeight: 1.2, revealStep: i,
           anchorX: label.x, anchorY: label.y,
           visualRelX: rel.x, visualRelY: rel.y,
+          labelStep: i, labelIndex: labelIndex,
+          radius: Math.min(12, (art.radius || 10) + 2),
           anim: { type: "zoom", delay: 0, duration: 500 }
         });
-        el.labelSide = label.side;
+        el.labelSide = rel.side;
       });
     });
     slide.visualElementId = visual.id;
     return slide;
   };
 
-  /* Where the label chip sits, as a fraction of the frame: offset
-     from its anchor toward the requested side, kept inside. */
-  function labelPosition(label, chipW, frame) {
-    var dx = label.side === "left" ? -0.20 : label.side === "right" ? 0.20 : 0;
-    var dy = label.side === "top" ? -0.16 : label.side === "bottom" ? 0.16 : -0.05;
-    var halfW = (chipW / 2) / frame.w, halfH = 20 / frame.h;
-    return {
-      x: Math.max(halfW + 0.01, Math.min(1 - halfW - 0.01, label.x + dx)),
-      y: Math.max(halfH + 0.01, Math.min(1 - halfH - 0.01, label.y + dy))
-    };
-  }
-  PS.visualLabelPosition = labelPosition;
+  /* Keep the plan's label copy in sync with the editable chip
+     element, so reordering steps or exporting never resurrects
+     stale label text or anchor points. */
+  PS.syncVisualLabel = function (slide, el) {
+    var visual = PS.slideVisualElement(slide);
+    if (!visual || !visual.plan || !el) return false;
+    var step = visual.plan.steps[el.labelStep];
+    var label = step && step.labels && step.labels[el.labelIndex];
+    if (!label) return false;
+    label.text = el.text;
+    label.x = el.anchorX;
+    label.y = el.anchorY;
+    label.side = el.labelSide || label.side;
+    return true;
+  };
 
   PS.slideVisualElement = function (slide) {
     if (!slide) return null;
@@ -493,6 +625,7 @@
     slide.elements.forEach(function (el) {
       if (el.revealStep === from) el.revealStep = to;
       else if (el.revealStep === to) el.revealStep = from;
+      if (el.role === "visualLabel") el.labelStep = el.revealStep;
     });
     return true;
   };

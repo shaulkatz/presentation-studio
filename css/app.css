@@ -346,3 +346,6 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 .prop-label { display: block; font-size: 12.5px; color: #a7abc0; margin: 8px 0; }
 .prop-label input, .prop-label textarea { width: 100%; margin-top: 5px; }
 .prop-note { font-size: 11.5px; color: #8b90a5; margin-top: 6px; line-height: 1.5; }
+.check-field { display: flex; gap: 9px; align-items: flex-start; cursor: pointer; line-height: 1.55; }
+.check-field input { width: 18px; height: 18px; margin-top: 2px; flex: none; accent-color: #d4a94e; }
+.field.disabled { opacity: .45; }

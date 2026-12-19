@@ -8,6 +8,7 @@
   PS.renderAll = function () {
     var deck = PS.state.deck;
     $("deckTitle").value = deck.title;
+    if (PS.fillThemeSelects) PS.fillThemeSelects();
     $("themeSelect").value = deck.theme;
     $("transitionSelect").value = deck.transition || "fade";
     PS.renderThumbs();
@@ -185,9 +186,16 @@
   var drag = null;
 
   function elFromEvent(e) {
+    var slide = PS.currentSlide();
+    /* Label chips render inside the image canvas; they are still
+       their own editable elements. */
+    var chip = e.target.closest ? e.target.closest(".visual-label-chip") : null;
+    if (chip && chip.dataset.labelId) {
+      for (var j = 0; j < slide.elements.length; j++)
+        if (slide.elements[j].id === chip.dataset.labelId) return slide.elements[j];
+    }
     var node = e.target.closest ? e.target.closest(".el") : null;
     if (!node) return null;
-    var slide = PS.currentSlide();
     for (var i = 0; i < slide.elements.length; i++)
       if (slide.elements[i].id === node.dataset.id) return slide.elements[i];
     return null;
@@ -211,7 +219,8 @@
       dir: handle ? handle.dataset.dir : null,
       el: el,
       startX: e.clientX, startY: e.clientY,
-      orig: { x: el.x, y: el.y, w: el.w, h: el.h },
+      orig: { x: el.x, y: el.y, w: el.w, h: el.h,
+              relX: el.visualRelX, relY: el.visualRelY },
       moved: false
     };
     e.preventDefault();
@@ -258,7 +267,19 @@
     }
     if (!drag.moved) return;
     var el = drag.el, o = drag.orig;
-    if (drag.mode === "move") {
+    if (drag.mode === "move" && el.role === "visualLabel" &&
+        PS.slideVisualElement) {
+      /* Drag in image coordinates: the chip stays anchored to the
+         picture, clamped inside its margins. */
+      var frame = PS.slideVisualElement(PS.currentSlide());
+      if (frame) {
+        var halfW = (el.w / 2 + 10) / frame.w, halfH = (el.h / 2 + 8) / frame.h;
+        el.visualRelX = Math.max(halfW, Math.min(1 - halfW, o.relX + dx / frame.w));
+        el.visualRelY = Math.max(halfH, Math.min(1 - halfH, o.relY + dy / frame.h));
+        el.x = Math.round(frame.x + el.visualRelX * frame.w - el.w / 2);
+        el.y = Math.round(frame.y + el.visualRelY * frame.h - el.h / 2);
+      }
+    } else if (drag.mode === "move") {
       el.x = Math.round(o.x + dx);
       el.y = Math.round(o.y + dy);
       snap(el);
@@ -281,13 +302,6 @@
 
   function onPointerUp() {
     if (!drag) return;
-    if (drag.moved && drag.el.role === "visualLabel" && PS.slideVisualElement) {
-      var frame = PS.slideVisualElement(PS.currentSlide());
-      if (frame) {
-        drag.el.visualRelX = (drag.el.x + drag.el.w / 2 - frame.x) / frame.w;
-        drag.el.visualRelY = (drag.el.y + drag.el.h / 2 - frame.y) / frame.h;
-      }
-    }
     $("snapV").classList.add("hidden");
     $("snapH").classList.add("hidden");
     if (drag.moved) { PS.renderThumbs(); PS.autosave(); }
@@ -297,8 +311,9 @@
   function onDblClick(e) {
     var el = elFromEvent(e);
     if (!el || el.type !== "text") return;
+    var chip = e.target.closest ? e.target.closest(".visual-label-chip") : null;
     var node = e.target.closest(".el");
-    var inner = node.querySelector(".el-inner");
+    var inner = chip || node.querySelector(".el-inner");
     PS.pushHistory();
     inner.contentEditable = "true";
     inner.focus();
@@ -306,6 +321,8 @@
     function commit() {
       inner.contentEditable = "false";
       el.text = inner.innerText.replace(/\n{3,}/g, "\n\n").trim();
+      if (el.role === "visualLabel" && PS.syncVisualLabel)
+        PS.syncVisualLabel(PS.currentSlide(), el);
       inner.removeEventListener("blur", commit);
       PS.renderStage(); PS.renderThumbs(); PS.renderProps(); PS.autosave();
     }
@@ -403,7 +420,7 @@
       var plan = el.plan;
       html += '<div class="prop-group"><h4>סיפור ויזואלי: ' +
         PS._esc((PS.VISUAL_PLAN_LABELS || {})[plan.type] || plan.type) + "</h4>" +
-        '<div class="prop-note">בהצגה, כל לחיצה חושפת את השלב הבא. כאן אפשר לערוך כותרות וכיתובים, לשנות סדר, ולראות כל שלב.</div>' +
+        '<div class="prop-note">בהצגה, כל לחיצה חושפת את השלב הבא. כאן אפשר לערוך כותרות וכיתובים, לשנות סדר, ולראות כל שלב. לחצו על תווית בתמונה כדי לערוך אותה ולכוון את נקודת ההצבעה שלה.</div>' +
         '<div class="prop-actions" id="pStepPreview">' +
         plan.steps.map(function (step, i) {
           return '<button data-step="' + i + '">שלב ' + (i + 1) + "</button>";
@@ -423,7 +440,7 @@
     }
     if (el.role === "visualLabel") {
       html += '<div class="prop-group"><h4>תווית חלק</h4>' +
-        '<div class="prop-note">גררו את התווית על השקף, וכוונו כאן את נקודת ההצבעה בתוך האיור.</div>' +
+        '<div class="prop-note">התווית מעוגנת לתמונה וזזה איתה בכל שלב. גררו אותה לשוליים, וכוונו כאן את נקודת ההצבעה על החלק עצמו.</div>' +
         row("נקודת הצבעה X", '<input type="range" id="pAnchorX" min="2" max="98" value="' +
           Math.round((el.anchorX || 0.5) * 100) + '">', Math.round((el.anchorX || 0.5) * 100) + "%") +
         row("נקודת הצבעה Y", '<input type="range" id="pAnchorY" min="2" max="98" value="' +
@@ -490,6 +507,8 @@
       text.addEventListener("input", function () {
         if (!pushedT) { PS.pushHistory(); pushedT = true; }
         el.text = text.value;
+        if (el.role === "visualLabel" && PS.syncVisualLabel)
+          PS.syncVisualLabel(PS.currentSlide(), el);
         PS.renderStage(); PS.autosave();
       });
       text.addEventListener("change", function () { pushedT = false; PS.renderThumbs(); });
@@ -608,8 +627,10 @@
         PS.renderStage();
       });
     }
-    live("pAnchorX", function (i) { el.anchorX = +i.value / 100; i.dataset.suffix = "%"; });
-    live("pAnchorY", function (i) { el.anchorY = +i.value / 100; i.dataset.suffix = "%"; });
+    live("pAnchorX", function (i) { el.anchorX = +i.value / 100; i.dataset.suffix = "%";
+      if (PS.syncVisualLabel) PS.syncVisualLabel(PS.currentSlide(), el); });
+    live("pAnchorY", function (i) { el.anchorY = +i.value / 100; i.dataset.suffix = "%";
+      if (PS.syncVisualLabel) PS.syncVisualLabel(PS.currentSlide(), el); });
     $("pDup").addEventListener("click", function () { PS.duplicateElement(el); });
     $("pDel").addEventListener("click", function () { PS.deleteElement(el); });
     $("pUp").addEventListener("click", function () { PS.moveLayer(el, 1); });

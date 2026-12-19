@@ -173,28 +173,34 @@
   overflow: hidden;
   background: rgba(0,0,0,.18);
 }
+/* The image canvas: picture, label chips, leader lines and anchor
+   dots share this box and its reveal transform, so labels stay
+   glued to their parts while the image moves. Sized by render.js
+   to the displayed (contain, never cropped) image rect. */
+.visual-canvas {
+  position: absolute;
+  left: 0; top: 0;
+  width: 100%; height: 100%;
+  transform-origin: center center;
+  transition: transform 1.15s cubic-bezier(.22,1,.36,1);
+}
 .visual-layer {
   position: absolute;
   inset: 0;
   width: 100%; height: 100%;
-  object-fit: cover;
+  object-fit: contain;
   display: block;
   opacity: 0;
-  transform: scale(1.07);
   clip-path: inset(0 0 100% 0);
-  transition: opacity .85s ease, transform 1.15s cubic-bezier(.22,1,.36,1),
+  transition: opacity .85s ease,
     clip-path 1s cubic-bezier(.22,1,.36,1);
   pointer-events: none;
 }
 .visual-layer.is-visible {
   opacity: 1;
-  transform: scale(1);
   clip-path: inset(0 0 0 0);
 }
-.visual-layer.is-past { transform: scale(1.015); }
 .visual-layer.is-active { z-index: 3; }
-/* hero: one image, slow cinematic push across the step */
-.visual-hero-image .visual-layer.is-visible { transform: scale(1.06); transition-duration: 6s; }
 /* comparison: second state wipes over the first */
 .visual-comparison .visual-layer[data-layer-index="1"] {
   clip-path: inset(0 0 0 100%);
@@ -229,31 +235,45 @@
   z-index: 5;
 }
 .visual-label-chip {
+  position: absolute;
+  transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
   justify-content: center;
-  border-radius: 999px;
-  padding: 4px 16px;
-  box-shadow: 0 10px 24px -10px rgba(0,0,0,.5);
-  border: 2px solid rgba(255,255,255,.35);
+  text-align: center;
+  border-radius: 10px;
+  padding: 7px 14px;
+  box-sizing: border-box;
+  line-height: 1.2;
+  box-shadow: 0 12px 26px -12px rgba(0,0,0,.55);
+  border: 1.5px solid rgba(255,255,255,.4);
+  z-index: 6;
 }
 .visual-leaders {
   position: absolute;
-  left: 0; top: 0;
-  width: 1280px; height: 720px;
+  inset: 0;
+  width: 100%; height: 100%;
   pointer-events: none;
   overflow: visible;
+  z-index: 5;
 }
 .visual-leader-line {
   stroke: var(--accent);
-  stroke-width: 3;
+  stroke-width: 2.5;
   stroke-linecap: round;
-  stroke-dasharray: 6 7;
+  vector-effect: non-scaling-stroke;
+}
+.visual-leader-halo {
+  fill: none;
+  stroke: rgba(255,255,255,.9);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
 }
 .visual-leader-dot {
   fill: var(--accent);
-  stroke: rgba(255,255,255,.85);
+  stroke: rgba(255,255,255,.95);
   stroke-width: 2.5;
+  vector-effect: non-scaling-stroke;
 }
 /* reveal states for captions, numbers, ticks, labels, leaders */
 .reveal-item {
@@ -264,10 +284,13 @@
   transform: translateY(26px);
   pointer-events: none;
 }
+.visual-label-chip.reveal-hidden { transform: translate(-50%, -38%); }
+.visual-label-chip.reveal-active,
+.visual-label-chip.reveal-past { transform: translate(-50%, -50%); }
 .visual-leader.reveal-hidden { transform: none; }
 .reveal-active { opacity: 1; }
 .reveal-past { opacity: .58; }
-.el[data-role="visualLabel"].reveal-past,
+.visual-label-chip.reveal-past,
 .el[data-role="stepTick"].reveal-past { opacity: .85; }
 .el[data-role="stepNumber"].reveal-active { transform: scale(1.18); }
 .el[data-role="stepTick"].reveal-hidden { transform: scaleX(.2); }

@@ -24,7 +24,8 @@ context.globalThis = context;
 vm.createContext(context);
 
 for (const file of ["js/themes.js", "js/model.js", "js/style-guide.js",
-                    "js/visual-story.js", "js/free-illustrations.js", "js/media.js", "js/ai.js"]) {
+                    "js/visual-story.js", "js/free-style.js",
+                    "js/self-review.js", "js/free-illustrations.js", "js/media.js", "js/ai.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
 }
 const PS = context.PS;

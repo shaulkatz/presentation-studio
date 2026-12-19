@@ -20,7 +20,8 @@ context.window = context;
 context.globalThis = context;
 vm.createContext(context);
 for (const file of ["js/themes.js", "js/model.js", "js/generator.js",
-                    "js/style-guide.js", "js/visual-story.js",
+                    "js/style-guide.js", "js/visual-story.js", "js/free-style.js",
+                    "js/self-review.js",
                     "js/free-illustrations.js", "js/media.js", "js/ai.js",
                     "js/sample.js"]) {
   vm.runInContext(fs.readFileSync(path.join(root, file), "utf8"), context, { filename: file });
@@ -108,7 +109,9 @@ function engineItem() {
   prompts.forEach((p) => {
     assert(p.includes("side cutaway of a single-cylinder engine"));
     assert(p.includes("Fixed camera"));
-    assert(p.includes("no text, letters"));
+    assert(p.includes("no text of any size"), "no baked-in text rule");
+    assert(p.includes("Never a grid"), "single scene rule");
+    assert(p.includes("Nothing is cropped"), "no crop rule");
   });
   assert(prompts[0].includes("block and piston"));
   assert(prompts[1].includes("Already assembled"));
@@ -130,7 +133,22 @@ function engineItem() {
     assert(l.y >= visual.y - 4 && l.y + l.h <= visual.y + visual.h + 4,
       "label chip inside frame vertically: " + l.text);
     assert(PS.contrastRatio(l.color, l.fill) >= 4.5, "label chip contrast");
+    /* chip sits in a margin band, not over the subject, and the
+       type is large Hebrew, anchored by image fractions */
+    const halfW = (l.w / 2) / visual.w;
+    assert(l.visualRelX <= halfW + 0.06 || l.visualRelX >= 1 - halfW - 0.06,
+      "label chip in margin band: " + l.text);
+    assert(l.fontSize >= 20, "label type is large: " + l.text);
+    assert(l.anchorX >= 0.02 && l.anchorX <= 0.98 &&
+           l.anchorY >= 0.02 && l.anchorY <= 0.98, "anchor on the part");
   });
+  /* canvas rect: contain, never cropped; step scale is shared */
+  assert.strictEqual(JSON.stringify(PS.visualCanvasRect(700, 372, 1024, 1024)),
+    JSON.stringify({ x: 164, y: 0, w: 372, h: 372 }));
+  assert.strictEqual(JSON.stringify(PS.visualCanvasRect(700, 372, 1600, 900)),
+    JSON.stringify({ x: 20, y: 0, w: 661, h: 372 }));
+  assert(PS.visualStepScale(plan, 3) > PS.visualStepScale(plan, 0));
+  assert.strictEqual(PS.visualStepScale({ type: "data-story" }, 3), 1);
   const captions = slide.elements.filter((e) => e.role === "stepTitle");
   assert.strictEqual(captions.length, 4);
   captions.forEach((c, i) => assert.strictEqual(c.revealStep, i));

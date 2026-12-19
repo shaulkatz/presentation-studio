@@ -10,11 +10,99 @@
     return layerIndex;
   }
 
-  function visualInner(el, currentStep) {
+  /* Labels and leader lines live INSIDE the image canvas, in the
+     image's own coordinate system: chip center and anchor dot are
+     fractions of the displayed image rect, and the reveal transform
+     is applied to the canvas as a whole. Picture, chips, lines and
+     dots therefore move together at every step and a label can
+     never detach from its part. */
+  function labelNodes(el, labels, currentStep) {
+    var frag = document.createDocumentFragment();
+    if (!labels.length) return frag;
+    var svgNS = "http://www.w3.org/2000/svg";
+    var svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("class", "visual-leaders");
+    svg.setAttribute("viewBox", "0 0 " + el.w + " " + el.h);
+    svg.setAttribute("preserveAspectRatio", "none");
+    labels.forEach(function (label) {
+      var g = document.createElementNS(svgNS, "g");
+      g.setAttribute("class", "visual-leader reveal-item " +
+        revealClass(label.revealStep, currentStep));
+      g.dataset.revealStep = label.revealStep;
+      var line = document.createElementNS(svgNS, "line");
+      line.setAttribute("class", "visual-leader-line");
+      line.dataset.labelId = label.id;
+      var halo = document.createElementNS(svgNS, "circle");
+      halo.setAttribute("class", "visual-leader-halo");
+      halo.dataset.labelId = label.id;
+      var dot = document.createElementNS(svgNS, "circle");
+      dot.setAttribute("class", "visual-leader-dot");
+      dot.dataset.labelId = label.id;
+      g.appendChild(line);
+      g.appendChild(halo);
+      g.appendChild(dot);
+      svg.appendChild(g);
+    });
+    frag.appendChild(svg);
+    labels.forEach(function (label) {
+      var chip = document.createElement("div");
+      chip.className = "visual-label-chip reveal-item " +
+        revealClass(label.revealStep, currentStep);
+      chip.dataset.revealStep = label.revealStep;
+      chip.dataset.labelId = label.id;
+      chip.dataset.role = "visualLabel";
+      chip.textContent = label.text || "";
+      chip.setAttribute("dir", PS.textDir(label.text));
+      chip.style.left = (label.visualRelX * 100) + "%";
+      chip.style.top = (label.visualRelY * 100) + "%";
+      chip.style.width = label.w + "px";
+      chip.style.minHeight = label.h + "px";
+      chip.style.fontSize = (label.fontSize || 24) + "px";
+      chip.style.fontWeight = label.fontWeight || 800;
+      chip.style.fontFamily = label.fontFamily || "";
+      chip.style.color = label.color || el.labelInk || "#fff";
+      chip.style.background = label.fill || el.labelFill || "#1b2130";
+      chip.style.borderRadius = (label.radius || 10) + "px";
+      frag.appendChild(chip);
+    });
+    return frag;
+  }
+  function revealClass(step, currentStep) {
+    if (typeof step !== "number") return "reveal-active";
+    return step > currentStep ? "reveal-hidden"
+      : step === currentStep ? "reveal-active" : "reveal-past";
+  }
+  /* Position leader geometry in canvas pixels. Called once with the
+     frame size, and again when the first layer loads and the canvas
+     shrinks to the displayed (uncropped) image rect. */
+  function layoutLeaders(canvas, el, labels, canvasW, canvasH) {
+    labels.forEach(function (label) {
+      var ax = label.anchorX * canvasW, ay = label.anchorY * canvasH;
+      var cx = label.visualRelX * canvasW, cy = label.visualRelY * canvasH;
+      /* line starts at the chip edge facing the anchor, not under it */
+      var edgeX = cx + (ax >= cx ? label.w / 2 : -label.w / 2);
+      canvas.querySelectorAll('[data-label-id="' + label.id + '"]')
+        .forEach(function (node) {
+          if (node.tagName === "line") {
+            node.setAttribute("x1", edgeX); node.setAttribute("y1", cy);
+            node.setAttribute("x2", ax); node.setAttribute("y2", ay);
+          } else if (node.tagName === "circle") {
+            node.setAttribute("cx", ax); node.setAttribute("cy", ay);
+            node.setAttribute("r", node.classList.contains("visual-leader-halo") ? 13 : 7);
+          }
+        });
+    });
+    var svg = canvas.querySelector(".visual-leaders");
+    if (svg) svg.setAttribute("viewBox", "0 0 " + canvasW + " " + canvasH);
+  }
+
+  function visualInner(el, currentStep, labels) {
     var plan = el.plan || { type: "hero-image", steps: [] };
+    labels = labels || [];
     var wrap = document.createElement("div");
     wrap.className = "el-visual visual-" + plan.type;
     wrap.style.borderRadius = (el.radius || 0) + "px";
+    if (el.bg) wrap.style.background = el.bg;
     if (el.shadow) wrap.style.boxShadow = "0 24px 48px -18px rgba(0,0,0,.42)";
 
     if (plan.type === "data-story") {
@@ -24,14 +112,20 @@
       wrap.appendChild(chart);
       return wrap;
     }
+    var canvas = document.createElement("div");
+    canvas.className = "visual-canvas";
+    canvas.dataset.step = currentStep;
+    var scale = PS.visualStepScale ? PS.visualStepScale(plan, currentStep) : 1;
+    canvas.style.transform = "scale(" + scale + ")";
+    wrap.appendChild(canvas);
+
     var layers = (el.layers && el.layers.length) ? el.layers
       : (el.src ? [el.src] : []);
     if (!layers.length) {
       var empty = document.createElement("div");
       empty.className = "visual-empty";
       empty.innerHTML = PS.iconSvg(el.icon || "gear", el.accent || undefined);
-      wrap.appendChild(empty);
-      return wrap;
+      canvas.appendChild(empty);
     }
     layers.forEach(function (src, i) {
       var step = layerStep(plan, i);
@@ -45,13 +139,32 @@
       if (step <= currentStep) img.classList.add("is-visible");
       if (step === currentStep) img.classList.add("is-active");
       if (step < currentStep) img.classList.add("is-past");
-      wrap.appendChild(img);
+      if (i === 0) {
+        /* Fit the canvas to the displayed image rect (contain):
+           from here on, label fractions are image fractions. */
+        var fit = function () {
+          if (!img.naturalWidth) return;
+          var rect = PS.visualCanvasRect
+            ? PS.visualCanvasRect(el.w, el.h, img.naturalWidth, img.naturalHeight)
+            : { x: 0, y: 0, w: el.w, h: el.h };
+          canvas.style.left = rect.x + "px";
+          canvas.style.top = rect.y + "px";
+          canvas.style.width = rect.w + "px";
+          canvas.style.height = rect.h + "px";
+          layoutLeaders(canvas, el, labels, rect.w, rect.h);
+        };
+        if (img.complete && img.naturalWidth) fit();
+        else img.addEventListener("load", fit);
+      }
+      canvas.appendChild(img);
     });
     if (plan.type === "comparison" && layers.length > 1) {
       var seam = document.createElement("div");
       seam.className = "visual-seam" + (currentStep >= 1 ? " is-visible" : "");
-      wrap.appendChild(seam);
+      canvas.appendChild(seam);
     }
+    canvas.appendChild(labelNodes(el, labels, currentStep));
+    layoutLeaders(canvas, el, labels, el.w, el.h);
     if (el.credit) {
       var credit = document.createElement("div");
       credit.className = "visual-credit";
@@ -70,15 +183,24 @@
     root.setAttribute("dir", "rtl");
     root.dataset.currentStep = currentStep === Infinity ? "all" : currentStep;
 
+    var theme = PS.THEMES[deck.theme];
+    if (theme && theme.freeStyle && PS.freeThemeCssVars) {
+      var vars = PS.freeThemeCssVars(theme);
+      Object.keys(vars).forEach(function (k) { root.style.setProperty(k, vars[k]); });
+    }
     var visual = PS.slideVisualElement ? PS.slideVisualElement(slide) : null;
+    var labels = visual ? slide.elements.filter(function (el) {
+      return el.role === "visualLabel" && typeof el.anchorX === "number";
+    }) : [];
+    /* Keep label element geometry synced for the editor selection
+       box; the chip itself renders inside the image canvas. */
+    if (visual) labels.forEach(function (el) {
+      el.x = Math.round(visual.x + el.visualRelX * visual.w - el.w / 2);
+      el.y = Math.round(visual.y + el.visualRelY * visual.h - el.h / 2);
+    });
     var els = slide.elements.slice().sort(function (a, b) { return a.z - b.z; });
     els.forEach(function (el) {
-      /* Labels ride with the visual frame when it moves/resizes. */
-      if (el.role === "visualLabel" && visual &&
-          typeof el.visualRelX === "number") {
-        el.x = Math.round(visual.x + el.visualRelX * visual.w - el.w / 2);
-        el.y = Math.round(visual.y + el.visualRelY * visual.h - el.h / 2);
-      }
+      if (el.role === "visualLabel" && visual) return; /* drawn in canvas */
       var node = document.createElement("div");
       node.className = "el el-" + el.type;
       node.dataset.id = el.id;
@@ -148,47 +270,11 @@
       } else if (el.type === "visual") {
         inner.appendChild(visualInner(el,
           currentStep === Infinity
-            ? PS.visualPlanStepCount(el.plan) - 1 : currentStep));
+            ? PS.visualPlanStepCount(el.plan) - 1 : currentStep, labels));
       }
       node.appendChild(inner);
       root.appendChild(node);
     });
-
-    /* Leader lines from label chips to their anchor points. */
-    if (visual) {
-      var labels = slide.elements.filter(function (el) {
-        return el.role === "visualLabel" && typeof el.anchorX === "number";
-      });
-      if (labels.length) {
-        var svgNS = "http://www.w3.org/2000/svg";
-        var svg = document.createElementNS(svgNS, "svg");
-        svg.setAttribute("class", "visual-leaders");
-        svg.setAttribute("viewBox", "0 0 1280 720");
-        svg.style.zIndex = 900;
-        labels.forEach(function (el) {
-          var ax = visual.x + el.anchorX * visual.w;
-          var ay = visual.y + el.anchorY * visual.h;
-          var cx = el.x + el.w / 2, cy = el.y + el.h / 2;
-          var g = document.createElementNS(svgNS, "g");
-          g.setAttribute("class", "visual-leader reveal-item" +
-            (el.revealStep > currentStep ? " reveal-hidden"
-              : el.revealStep === currentStep ? " reveal-active" : " reveal-past"));
-          g.dataset.revealStep = el.revealStep;
-          var line = document.createElementNS(svgNS, "line");
-          line.setAttribute("x1", cx); line.setAttribute("y1", cy);
-          line.setAttribute("x2", ax); line.setAttribute("y2", ay);
-          line.setAttribute("class", "visual-leader-line");
-          var dot = document.createElementNS(svgNS, "circle");
-          dot.setAttribute("cx", ax); dot.setAttribute("cy", ay);
-          dot.setAttribute("r", 7);
-          dot.setAttribute("class", "visual-leader-dot");
-          g.appendChild(line);
-          g.appendChild(dot);
-          svg.appendChild(g);
-        });
-        root.appendChild(svg);
-      }
-    }
 
     if (opts.index != null && opts.total) {
       var num = document.createElement("div");
@@ -221,6 +307,15 @@
       img.classList.toggle("is-active", s === step);
       img.classList.toggle("is-past", s < step);
     });
+    var canvas = root.querySelector(".visual-canvas");
+    if (canvas && slide && PS.slideVisualElement) {
+      var vis = PS.slideVisualElement(slide);
+      if (vis) {
+        canvas.dataset.step = step;
+        canvas.style.transform = "scale(" +
+          (PS.visualStepScale ? PS.visualStepScale(vis.plan, step) : 1) + ")";
+      }
+    }
     var seam = root.querySelector(".visual-seam");
     if (seam) seam.classList.toggle("is-visible", step >= 1);
     var visual = slide && PS.slideVisualElement ? PS.slideVisualElement(slide) : null;

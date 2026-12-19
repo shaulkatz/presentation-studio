@@ -92,7 +92,10 @@
   /* compact=true is the recovery prompt used after a timeout: same
      slides, far less output per slide (short notes, visualPlan
      without labels), so the retry can actually finish in time. */
-  function buildChunkPrompt(request, slideCount, chunk, data, visualMode, compact) {
+  function buildChunkPrompt(request, slideCount, chunk, data, visualMode, compact, styleOpts) {
+    styleOpts = styleOpts || {};
+    var styleMode = PS.normalizeStyleMode
+      ? PS.normalizeStyleMode(styleOpts.styleMode) : (styleOpts.styleMode || "free");
     var contentCount = Math.max(1, slideCount - 2);
     var first = chunk.index === 0;
     var existing = ((data && data.slides) || []).map(function (item, i) {
@@ -113,6 +116,17 @@
       lines.push("המשך את המתווה באופן טבעי מהנקודה הזו. אל תכתוב שקף סיכום או תודה" +
         (chunk.index === chunk.total - 1 ? ", אבל כן סגור את הקו המחשבתי." : "."));
     }
+    if (styleOpts.audience)
+      lines.push("קהל היעד: " + styleOpts.audience +
+        ". התאם אליו את העומק, הדוגמאות והטון.");
+    if (styleMode === "free" && PS.freeStylePromptLines) {
+      if (first) lines = lines.concat(
+        PS.freeStylePromptLines(styleOpts.audience, compact));
+      else if (data && data.styleBrief)
+        lines.push("ה־styleBrief שכבר הומצא למצגת מחייב גם את החלק הזה: " +
+          JSON.stringify(data.styleBrief) +
+          ". אל תחזיר styleBrief חדש, וכתוב את ה־visualPlan בתוך אותה שפה חזותית.");
+    }
     lines.push(first && !compact ? PS.styleGuidePrompt() : SHORT_STYLE);
     lines.push(
       "גוון את סוגי השקפים: רובם \"bullets\", אפשר \"section\" לפתיחת פרק, \"stat\" למספר בולט,",
@@ -122,7 +136,7 @@
     if (visualMode !== "none") {
       if (compact) {
         lines.push(
-          "לכל שקף החזר visualPlan קצר: {\"type\":\"layered-build|annotated-diagram|exploded-view|process-flow|comparison|data-story|hero-image\",\"baseScene\":\"composition in English, same camera and background across steps\",\"steps\":[{\"title\":\"כותרת שלב\",\"caption\":\"משפט אחד\",\"scene\":\"what is added, in English\"}]}. בחר type לפי ההקשר, 2-3 שלבים, בלי labels הפעם.",
+          "לכל שקף החזר visualPlan קצר: {\"type\":\"layered-build|annotated-diagram|exploded-view|process-flow|comparison|data-story|hero-image\",\"baseScene\":\"one single complete scene in English, whole subject inside the frame with empty margins, same camera and background across steps, never a grid or collage, no text of any size in the image\",\"steps\":[{\"title\":\"כותרת שלב שלא חוזרת על כותרת השקף\",\"caption\":\"משפט אחד חדש\",\"scene\":\"what is added, in English\"}]}. בחר type לפי ההקשר, 2-3 שלבים, בלי labels הפעם.",
           "לכל שקף גם illustrationPrompt קצר באנגלית (סצנה ספציפית אחת, בלי טקסט באיור), icon אחד מהרשימה: " +
             PS.ICON_NAMES.join(", ") + ", ו-imageQuery של 2-4 מילים באנגלית."
         );
@@ -131,7 +145,9 @@
           "תכנון ויזואלי חובה לכל שקף תוכן: החזר visualPlan שמסביר את הרעיון בעצמו, לא תמונה יפה ליד טקסט. בחר type לפי ההקשר:",
           "layered-build כשיש מבנה שנבנה מחלקים: 3-4 שלבים, כל שלב מוסיף רכיב אחד על הקודמים. annotated-diagram להכרת חלקים של דבר אחד עם תוויות. exploded-view כשפירוק החלקים הוא הסיפור. process-flow לתהליך בזמן. comparison להשוואה. data-story כשמספרים הם הסיפור. hero-image רק כשרגש או אווירה הם הנקודה.",
           "מבנה visualPlan: {\"type\":\"...\",\"baseScene\":\"תיאור באנגלית של הקומפוזיציה המשותפת: אותו נושא, אותה זווית, אותו רקע בכל השכבות\",\"steps\":[{\"title\":\"כותרת שלב קצרה בשפת המצגת\",\"caption\":\"משפט אחד שמסביר את השלב\",\"scene\":\"באנגלית: מה בדיוק נוסף או משתנה בשלב הזה\",\"labels\":[{\"text\":\"שם החלק בשפת המצגת\",\"x\":0.5,\"y\":0.4,\"side\":\"right\"}]}]}",
-          "בכל שלב 0 עד 2 תוויות, x ו-y בין 0 ל-1. התוויות יוצגו כטקסט אמיתי עם קו הצבעה, לכן באיור עצמו אין טקסט, אותיות, מספרים או לוגו. הימנע מקלוז-אפ של ידיים.",
+          "בכל שלב 0 עד 2 תוויות בעברית, x ו-y בין 0 ל-1, בנקודה המדויקת על החלק עצמו. התוויות יוצגו כטקסט עברי גדול בשולי התמונה עם קו הצבעה נקי לנקודה, לכן באיור עצמו אין שום טקסט, גם לא תווית אנגלית זעירה כמו Stage או שם חלק. הימנע מקלוז-אפ של ידיים.",
+          "האיור הוא סצנה אחת מלאה וברורה: לא גריד של כמה איורים, לא קולאז' ולא פאנלים חתוכים. הנושא כולו בתוך המסגרת עם שוליים ריקים מסביב, שום חלק לא חתוך בקצה, והוא מראה בבירור את מה שהשקף מסביר. baseScene וכל scene מתארים את הסצנה האחת הזו, לא כמה תמונות.",
+          "כותרת השקף לא חוזרת בגוף: כותרות שלבים, כיתובים ונקודות לא משכפלים את כותרת השקף ולא זה את זה. כל שלב מוסיף מידע חדש.",
           "לכל שקף גם illustrationPrompt באנגלית: סצנה ספציפית אחת לאיור חדש שקשור ישירות לתוכן, לא אייקון גנרי ולא צורה מופשטת.",
           "לכל שקף בלי יוצא מן הכלל החזר גם icon מהרשימה: " + PS.ICON_NAMES.join(", ") +
             ", וגם imageQuery ספציפי באנגלית (2-4 מילים), כגיבוי חובה אם יצירת האיור נכשלת."
@@ -147,7 +163,9 @@
     lines.push(
       "החזר אך ורק JSON תקין במבנה הזה, בלי טקסט נוסף:",
       first
-        ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","visualStyle":"consistent illustration style in English","slides":['
+        ? (styleMode === "free"
+            ? '{"title":"כותרת המצגת","subtitle":"כותרת משנה","styleBrief":{"name":"שם הכיוון","concept":"משפט אחד","palette":{"background":"#141a20","surface":"#1e2831","ink":"#f4efe4","muted":"#b9c0c4","accent":"#d9a94f","accent2":"#7fa6a3"},"typography":{"display":"serif","body":"humanist","headlineWeight":900,"headlineScale":1.05,"tracking":"tight"},"material":"in English","composition":"in English","illustrationStyle":"in English","motif":"in English","avoid":["..."]},"visualStyle":"same as illustrationStyle","slides":['
+            : '{"title":"כותרת המצגת","subtitle":"כותרת משנה","visualStyle":"consistent illustration style in English","slides":[')
         : '{"slides":[',
       '{"kind":"bullets","heading":"כותרת שקף","bullets":["נקודה","נקודה"],"notes":"הערות דובר","illustrationPrompt":"specific scene in English","icon":"gear","imageQuery":"engine cutaway","visualPlan":{"type":"layered-build","baseScene":"side cutaway, fixed camera","steps":[{"title":"שלב","caption":"הסבר","scene":"what is added"}]}},',
       '{"kind":"section","heading":"שם הפרק","notes":"הערות"},',
@@ -483,25 +501,35 @@
     }
   }
   function illustrationPromptFor(item, data, th) {
+    data = data || {};
     var scene = String((item && item.illustrationPrompt) || "").trim();
     if (!scene) {
       var head = cleanText(item && item.heading);
       scene = "a concrete scene that shows: " + head;
     }
-    var style = String((data && data.visualStyle) || "").trim() ||
+    var brief = data.styleBrief || (th && th.styleBrief) || null;
+    var style = String(data.visualStyle ||
+      (brief && brief.illustrationStyle) || "").trim() ||
       "flat editorial illustration, clean shapes, soft consistent shadows";
-    return [
+    var lines = [
       "Create one original illustration for a presentation slide.",
       "Scene: " + scene,
-      "Style, consistent across the whole deck: " + style + ".",
-      "Palette: background tones that sit well with accent " + th.accent +
-        " and secondary " + th.accent2 + ". Muted, tasteful, not neon, no purple-indigo gradient.",
-      "One clear subject, directly relevant to the scene. No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
-      "Absolutely no text, letters, numbers, signs, logos or watermark anywhere in the image.",
+      "Style, consistent across the whole deck: " + style + "."
+    ];
+    if (brief && PS.styleBriefPromptLines)
+      lines = lines.concat(PS.styleBriefPromptLines(brief, th));
+    else
+      lines.push("Palette: background tones that sit well with accent " + th.accent +
+        " and secondary " + th.accent2 + ". Muted, tasteful, not neon, no purple-indigo gradient.");
+    lines = lines.concat(PS.ILLUSTRATION_RULES || []);
+    lines.push(
+      "No abstract 3D glass shapes, no generic geometric blobs, no sparkles or magic effects.",
       "Correct anatomy. Avoid close-ups of hands and fingers. Consistent light direction, shadows and reflections.",
-      "Landscape composition with breathing room around the subject."
-    ].join("\n");
+      "Landscape composition, subject centered in the safe area with calm empty margins where labels will sit."
+    );
+    return lines.join("\n");
   }
+  PS.illustrationPromptFor = illustrationPromptFor;
   function cleanText(v) {
     return PS.cleanAiText ? PS.cleanAiText(v) : String(v == null ? "" : v);
   }
@@ -555,7 +583,9 @@
   PS.enrichDeckVisuals = function (deck, items, themeKey, opts) {
     opts = opts || {};
     var mode = opts.visualMode || "free-ai";
-    var th = PS.THEMES[themeKey] || PS.THEMES.cinematic;
+    var th = PS.THEMES[themeKey] || PS.THEMES[deck.theme] || PS.THEMES.cinematic;
+    if (deck.styleBrief && opts.data && !opts.data.styleBrief)
+      opts.data.styleBrief = deck.styleBrief;
     var onProgress = typeof opts.onProgress === "function" ? opts.onProgress : function () {};
     var plans = items.map(function (item, i) {
       return item && item._visualPlan ? item._visualPlan
@@ -914,15 +944,33 @@
     return items.slice(0, contentCount);
   };
 
-  /* Structured model output -> deck via the existing layouts. */
-  PS.deckFromStructured = function (data, slideCount, themeKey, visualMode) {
+  /* Structured model output -> deck via the existing layouts.
+     opts.styleMode "free" (the default) turns data.styleBrief into
+     a registered one-off theme; "fixed" uses themeKey as before. */
+  PS.deckFromStructured = function (data, slideCount, themeKey, visualMode, opts) {
     if (!data || !Array.isArray(data.slides) || !data.slides.length)
       throw new Error("התשובה מהמודל לא הכילה שקפים תקינים. נסו שוב.");
-    var th = PS.THEMES[themeKey] || PS.THEMES.cinematic;
+    opts = opts || {};
+    var styleMode = PS.normalizeStyleMode
+      ? PS.normalizeStyleMode(opts.styleMode) : (opts.styleMode || "free");
+    var th, deckThemeKey = themeKey, brief = null;
+    if (styleMode === "free" && PS.registerFreeTheme) {
+      var registered = PS.registerFreeTheme(data.styleBrief || opts.styleBrief, data);
+      th = registered.theme;
+      deckThemeKey = registered.key;
+      brief = registered.brief;
+      data.styleBrief = brief;
+      if (!data.visualStyle) data.visualStyle = brief.illustrationStyle;
+    } else {
+      th = PS.THEMES[themeKey] || PS.THEMES.cinematic;
+      deckThemeKey = PS.THEMES[themeKey] ? themeKey : "cinematic";
+    }
     var L = PS.LAYOUTS;
     var clean = PS.cleanAiText || function (v) { return String(v == null ? "" : v); };
     var title = clean(data.title || "מצגת חדשה").slice(0, 90);
-    var deck = PS.newDeck(title, themeKey);
+    var deck = PS.newDeck(title, deckThemeKey);
+    deck.styleMode = styleMode;
+    if (brief) deck.styleBrief = brief;
     var contentCount = Math.max(1, slideCount - 2);
     var items = PS.completeStructuredSlides(data, contentCount);
     var sectionIdx = 0, variant = 0, colVariant = 0, lastKind = "";
@@ -964,10 +1012,17 @@
           ["bar", "line", "pie"].indexOf(item.chartType) >= 0 ? item.chartType : "bar");
       } else if (kind === "twoCol") {
         slide = L.twoCol(th, clean(item.heading || "השוואה"),
-          (item.left || []).map(clean).slice(0, 4),
-          (item.right || []).map(clean).slice(0, 4), colVariant++);
+          PS.dedupeAgainstHeading ? PS.dedupeAgainstHeading(
+            clean(item.heading || ""), (item.left || []).map(clean)).slice(0, 4)
+            : (item.left || []).map(clean).slice(0, 4),
+          PS.dedupeAgainstHeading ? PS.dedupeAgainstHeading(
+            clean(item.heading || ""), (item.right || []).map(clean)).slice(0, 4)
+            : (item.right || []).map(clean).slice(0, 4), colVariant++);
       } else {
-        var bullets = (item.bullets || []).map(clean).filter(Boolean).slice(0, 5);
+        var bullets = PS.dedupeAgainstHeading
+          ? PS.dedupeAgainstHeading(clean(item.heading || ""),
+              (item.bullets || []).map(clean).filter(Boolean)).slice(0, 5)
+          : (item.bullets || []).map(clean).filter(Boolean).slice(0, 5);
         if (!bullets.length && item.heading) bullets = [clean(item.heading)];
         /* rotate through all four compositions; the counter only
            advances on bullets slides, so panel and lead variants
@@ -989,6 +1044,7 @@
       clean(data.closingHeading || ""), clean(data.closingText || ""));
     closing.notes = "סיום שמחובר לתוכן: לא לסכם הכול מחדש, להשאיר את הקהל עם הנקודה האחרונה.";
     deck.slides.push(closing);
+    if (PS.repairDeckLayout) PS.repairDeckLayout(deck);
     return deck;
   };
 
@@ -1030,13 +1086,17 @@
     }
     var visualMode = ["free-ai", "ai", "free", "none"].indexOf(opts.visualMode) >= 0
       ? opts.visualMode : "free-ai";
+    var styleMode = PS.normalizeStyleMode
+      ? PS.normalizeStyleMode(opts.styleMode) : (opts.styleMode || "free");
+    var styleOpts = { styleMode: styleMode,
+      audience: String(opts.audience || "").trim() };
     var contentCount = Math.max(1, slideCount - 2);
     var chunks = outlineChunks(contentCount);
     var data = { slides: [] };
     var partialWarning = "";
     function mergeChunk(more) {
       if (!more || typeof more !== "object") return;
-      ["title", "subtitle", "visualStyle", "closingHeading", "closingText"]
+      ["title", "subtitle", "visualStyle", "styleBrief", "closingHeading", "closingText"]
         .forEach(function (field) {
           if (!data[field] && more[field]) data[field] = more[field];
         });
@@ -1054,8 +1114,8 @@
         onStatus("בונה מתווה: חלק " + (chunk.index + 1) + " מתוך " + chunk.total +
           " (שקפי תוכן " + (chunk.start + 1) + "–" + (chunk.start + chunk.count) +
           " מתוך " + contentCount + ")…");
-        var prompt = buildChunkPrompt(request, slideCount, chunk, data, visualMode, false);
-        var compact = buildChunkPrompt(request, slideCount, chunk, data, visualMode, true);
+        var prompt = buildChunkPrompt(request, slideCount, chunk, data, visualMode, false, styleOpts);
+        var compact = buildChunkPrompt(request, slideCount, chunk, data, visualMode, true, styleOpts);
         return withHeartbeat(function () { return callModel(prompt, compact); })
           .then(mergeChunk)
           .catch(function (err) {
@@ -1080,8 +1140,8 @@
         index: chunks.length, total: chunks.length + 1,
         start: data.slides.length, count: Math.min(missing, OUTLINE_CHUNK_SIZE)
       };
-      var prompt = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, false);
-      var compact = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, true);
+      var prompt = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, false, styleOpts);
+      var compact = buildChunkPrompt(request, slideCount, fillChunk, data, visualMode, true, styleOpts);
       return withHeartbeat(function () { return callModel(prompt, compact); })
         .then(function (more) { mergeChunk(more); return data; })
         .catch(function () { return data; /* smart completion below */ });
@@ -1090,9 +1150,15 @@
         throw new Error("התשובה מהמודל לא הכילה שקפים תקינים. נסו שוב.");
       var items = PS.completeStructuredSlides(data, contentCount);
       data.slides = items;
-      onStatus("המתווה מוכן: " + slideCount + " שקופיות. מעצב…");
-      var deck = PS.deckFromStructured(data, slideCount, opts.themeKey, visualMode);
-      return PS.enrichDeckVisuals(deck, items, opts.themeKey, {
+      onStatus(styleMode === "free"
+        ? "המתווה מוכן: " + slideCount + " שקופיות. מעצב בכיוון חופשי שהומצא למצגת…"
+        : "המתווה מוכן: " + slideCount + " שקופיות. מעצב…");
+      var deck = PS.deckFromStructured(data, slideCount, opts.themeKey, visualMode,
+        { styleMode: styleMode });
+      if (deck.styleBrief)
+        onStatus("הכיוון האמנותי: " + deck.styleBrief.name + ". " +
+          deck.styleBrief.concept);
+      return PS.enrichDeckVisuals(deck, items, deck.theme, {
         visualMode: visualMode,
         apiKey: key,
         imageApiKey: opts.imageApiKey || (provider === "gemini" ? key : PS.aiLoadKey("gemini")),
@@ -1104,7 +1170,27 @@
         retryDelays: opts.retryDelays,
         data: data
       }).then(function (finished) {
+        if (opts.selfReview === false || !PS.selfReviewDeck) {
+          finished.reviewSummary = opts.selfReview === false
+            ? "ביקורת עצמית כבויה." : "";
+          return finished;
+        }
+        onStatus("ביקורת עצמית: בודק תוכן, פריסה, תוויות וניגודיות…");
+        return PS.selfReviewDeck(finished, items, data, {
+          onStatus: onStatus,
+          callModel: function (prompt) {
+            return withHeartbeat(function () { return callModel(prompt, null); });
+          }
+        }).then(function (reviewed) { return reviewed; }, function () {
+          /* a failed review never fails the build */
+          finished.reviewSummary =
+            "הביקורת העצמית לא הושלמה בגלל עומס, המצגת עצמה מוכנה.";
+          return finished;
+        });
+      }).then(function (finished) {
         onStatus("נוצרו " + finished.slides.length + " שקופיות" +
+          (finished.styleBrief ? ". סגנון יד חופשית: " + finished.styleBrief.name : "") +
+          (finished.reviewSummary ? ". " + finished.reviewSummary : "") +
           (partialWarning ? ". " + partialWarning : "") +
           (finished.visualSummary ? ". " + finished.visualSummary :
             finished.visualWarning ? ". " + finished.visualWarning : ""));

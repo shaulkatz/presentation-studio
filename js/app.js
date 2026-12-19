@@ -11,12 +11,22 @@
   };
 
   function fillThemeSelects() {
-    var opts = Object.keys(PS.THEMES).map(function (key) {
+    var fixed = Object.keys(PS.THEMES).filter(function (key) {
+      return !PS.THEMES[key].freeStyle;
+    });
+    var opts = fixed.map(function (key) {
       return '<option value="' + key + '">' + PS.THEMES[key].name + "</option>";
     }).join("");
-    $("themeSelect").innerHTML = opts;
+    var deck = PS.state.deck;
+    var topOpts = opts;
+    if (deck && PS.isFreeThemeKey && PS.isFreeThemeKey(deck.theme))
+      topOpts = '<option value="' + deck.theme + '">יד חופשית: ' +
+        PS.THEMES[deck.theme].name + "</option>" + opts;
+    $("themeSelect").innerHTML = topOpts;
     $("genTheme").innerHTML = opts;
+    if (deck) $("themeSelect").value = deck.theme;
   }
+  PS.fillThemeSelects = fillThemeSelects;
 
   /* Re-color generated-style elements when the theme changes:
      elements whose color matches the old palette move to the new one. */
@@ -55,6 +65,11 @@
       PS.pushHistory();
       recolorDeck(PS.state.deck.theme, e.target.value);
       PS.state.deck.theme = e.target.value;
+      if (!PS.isFreeThemeKey || !PS.isFreeThemeKey(e.target.value)) {
+        PS.state.deck.styleMode = "fixed";
+        delete PS.state.deck.styleBrief;
+      }
+      fillThemeSelects();
       PS.renderAll(); PS.autosave();
       PS.toast("ערכת העיצוב הוחלפה: " + PS.THEMES[e.target.value].name);
     });
@@ -68,7 +83,8 @@
 
     /* Generator modal */
     $("generatorBtn").addEventListener("click", function () {
-      $("genTheme").value = PS.state.deck.theme;
+      if (PS.THEMES[PS.state.deck.theme] && !PS.THEMES[PS.state.deck.theme].freeStyle)
+        $("genTheme").value = PS.state.deck.theme;
       $("generatorModal").classList.remove("hidden");
       $("genTitle").focus();
     });
@@ -90,6 +106,7 @@
       $("aiMode").classList.toggle("hidden", mode !== "ai");
       $("genCreateBtn").textContent = mode === "ai" ? "✨ בנה מצגת עם AI" : "צור מצגת מעוצבת";
       if (mode === "ai") refreshAiKeyHelp();
+      if (typeof refreshStyleMode === "function") refreshStyleMode();
     }
     function selectedAiModel() {
       var select = $("aiModelSelect");
@@ -144,6 +161,52 @@
     }
     $("modeOutlineBtn").addEventListener("click", function () { setGenMode("outline"); });
     $("modeAiBtn").addEventListener("click", function () { setGenMode("ai"); });
+    /* Style mode: free hand (default) vs a fixed theme. Persisted,
+       and the fixed-theme picker disables itself in free mode so
+       the choice on screen is the choice that builds. */
+    var styleMode = "free";
+    try {
+      styleMode = PS.normalizeStyleMode
+        ? PS.normalizeStyleMode(localStorage.getItem("presentation-studio-style-mode"))
+        : "free";
+      var savedReview = localStorage.getItem("presentation-studio-self-review");
+      if (savedReview != null && $("aiSelfReview"))
+        $("aiSelfReview").checked = savedReview !== "0";
+    } catch (e) { /* storage unavailable */ }
+    function refreshStyleMode() {
+      var free = styleMode === "free";
+      if ($("styleFreeBtn")) $("styleFreeBtn").classList.toggle("on", free);
+      if ($("styleFixedBtn")) $("styleFixedBtn").classList.toggle("on", !free);
+      var mode = (PS.STYLE_MODES || []).filter(function (m) {
+        return m.value === styleMode;
+      })[0];
+      if ($("styleModeHelp")) $("styleModeHelp").textContent = mode ? mode.description : "";
+      var themeDisabled = free && genMode === "ai";
+      if ($("genTheme")) $("genTheme").disabled = themeDisabled;
+      if ($("genThemeField"))
+        $("genThemeField").classList.toggle("disabled", themeDisabled);
+      if ($("genThemeFreeHint"))
+        $("genThemeFreeHint").classList.toggle("hidden", !themeDisabled);
+    }
+    function setStyleMode(mode) {
+      styleMode = PS.normalizeStyleMode ? PS.normalizeStyleMode(mode) : mode;
+      try { localStorage.setItem("presentation-studio-style-mode", styleMode); }
+      catch (e) { /* storage unavailable */ }
+      refreshStyleMode();
+    }
+    if ($("styleFreeBtn")) $("styleFreeBtn").addEventListener("click", function () {
+      setStyleMode("free");
+    });
+    if ($("styleFixedBtn")) $("styleFixedBtn").addEventListener("click", function () {
+      setStyleMode("fixed");
+    });
+    if ($("aiSelfReview")) $("aiSelfReview").addEventListener("change", function () {
+      try {
+        localStorage.setItem("presentation-studio-self-review",
+          $("aiSelfReview").checked ? "1" : "0");
+      } catch (e) { /* storage unavailable */ }
+    });
+    refreshStyleMode();
     $("aiProvider").addEventListener("change", refreshAiKeyHelp);
     $("aiModelSelect").addEventListener("change", function () {
       refreshAiModelHelp();
@@ -271,6 +334,9 @@
         slideCount: $("aiSlideCount").value,
         model: selectedAiModel(),
         themeKey: $("genTheme").value,
+        styleMode: styleMode,
+        audience: $("aiAudience") ? $("aiAudience").value.trim() : "",
+        selfReview: $("aiSelfReview") ? $("aiSelfReview").checked : true,
         visualMode: visualMode,
         imageModel: $("aiIllustrationModel") ? $("aiIllustrationModel").value : "",
         imageApiKey: provider === "gemini" ? key : PS.aiLoadKey("gemini"),
@@ -295,13 +361,16 @@
         PS.state.slideIndex = 0;
         PS.state.selectedId = null;
         $("generatorModal").classList.add("hidden");
+        fillThemeSelects();
         PS.renderAll(); PS.autosave();
-        if (deck.visualSummary || deck.visualWarning) {
-          PS.toast("המצגת נבנתה (" + deck.slides.length + " שקופיות). " +
-            (deck.visualSummary || deck.visualWarning), 12000);
-        } else {
-          PS.toast("המצגת נבנתה — " + deck.slides.length + " שקופיות, אפשר לערוך הכול");
-        }
+        var report = [];
+        if (deck.styleBrief)
+          report.push("סגנון יד חופשית: " + deck.styleBrief.name);
+        if (deck.visualSummary || deck.visualWarning)
+          report.push(deck.visualSummary || deck.visualWarning);
+        if (deck.reviewSummary) report.push(deck.reviewSummary);
+        PS.toast("המצגת נבנתה (" + deck.slides.length + " שקופיות). " +
+          report.join(" "), 16000);
       }).catch(function (err) {
         /* Clear retry path: the request and settings stay filled,
            the button itself becomes the retry action. */

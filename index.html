@@ -155,8 +155,22 @@
     <label class="field">מה לבנות?
       <textarea id="aiRequest" rows="3" dir="auto" placeholder="למשל: מצגת שמסבירה לעומק את בסיס החשמל, עם דוגמאות מהחיים"></textarea>
     </label>
+    <label class="field">קהל יעד (אופציונלי)
+      <input id="aiAudience" type="text" dir="auto" placeholder="למשל: סטודנטים לרפואה, מנהלים, תלמידי תיכון">
+    </label>
     <label class="field">מספר שקופיות
       <input id="aiSlideCount" type="number" min="4" max="40" value="12">
+    </label>
+    <div class="field">סגנון המצגת
+      <div class="mode-toggle" role="tablist" aria-label="סגנון המצגת">
+        <button type="button" id="styleFreeBtn" class="mode-btn on">יד חופשית</button>
+        <button type="button" id="styleFixedBtn" class="mode-btn">סגנון קבוע</button>
+      </div>
+    </div>
+    <p class="modal-hint" id="styleModeHelp"></p>
+    <label class="field check-field">
+      <input id="aiSelfReview" type="checkbox" checked>
+      ביקורת עצמית אחרי הבנייה: בדיקת תוכן, פריסה, תוויות וניגודיות, תיקון אוטומטי ודיווח קצר
     </label>
     <label class="field">ויזואליה במצגת
       <select id="aiVisualMode">
@@ -245,9 +259,10 @@
     </p>
     <p class="modal-error hidden" id="aiError"></p>
     </div>
-    <label class="field">ערכת עיצוב
+    <label class="field" id="genThemeField">ערכת עיצוב
       <select id="genTheme"></select>
     </label>
+    <p class="modal-hint hidden" id="genThemeFreeHint">ביד חופשית אין ערכה קבועה: המערכת ממציאה פלטה, טיפוגרפיה וחומריות למצגת הזו, ו־Codex מקבל את הכיוון הזה לאיורים.</p>
     </div>
     <div class="modal-actions">
       <button class="btn btn-ghost" data-close="generatorModal">ביטול</button>
@@ -355,6 +370,8 @@
 <script src="js/generator.js"></script>
 <script src="js/style-guide.js"></script>
 <script src="js/visual-story.js"></script>
+<script src="js/free-style.js"></script>
+<script src="js/self-review.js"></script>
 <script src="js/free-illustrations.js"></script>
 <script src="js/ai.js"></script>
 <script src="js/media.js"></script>
