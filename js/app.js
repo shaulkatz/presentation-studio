@@ -390,13 +390,79 @@
       });
     }
     function addSourceFiles(files) {
-      Array.prototype.forEach.call(files || [], function (file) {
+      var picked = Array.prototype.slice.call(files || []);
+      if (!picked.length) return;
+      picked.forEach(function (file) {
         pendingSources.push({ file: file, controller: null,
           percent: null, message: "מחכה בתור" });
       });
       renderSources();
       processSourceQueue();
     }
+    /* Pick button + drop area. These listeners were missing, so
+       the button looked alive but did nothing and dropping a file
+       navigated the browser to it. The whole dashed area opens
+       the file picker (button included, exactly once), files can
+       be dropped on it, and the area is keyboard reachable. */
+    (function wireSourceUpload() {
+      var drop = $("sourceDrop"), pick = $("sourcePickBtn"),
+        input = $("sourceFiles");
+      if (!input) return;
+      function openPicker() { input.click(); }
+      if (pick) pick.addEventListener("click", function (e) {
+        e.stopPropagation();
+        openPicker();
+      });
+      input.addEventListener("change", function () {
+        addSourceFiles(input.files);
+        /* Reset so picking the same file again still fires. */
+        input.value = "";
+      });
+      if (!drop) return;
+      drop.addEventListener("click", function (e) {
+        if (e.target === input) return;
+        openPicker();
+      });
+      drop.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " " || e.key === "Spacebar") {
+          e.preventDefault();
+          openPicker();
+        }
+      });
+      ["dragenter", "dragover"].forEach(function (type) {
+        drop.addEventListener(type, function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          if (e.dataTransfer) e.dataTransfer.dropEffect = "copy";
+          drop.classList.add("drag-over");
+        });
+      });
+      drop.addEventListener("dragleave", function (e) {
+        if (e.relatedTarget && drop.contains(e.relatedTarget)) return;
+        drop.classList.remove("drag-over");
+      });
+      drop.addEventListener("drop", function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        drop.classList.remove("drag-over");
+        var files = e.dataTransfer && e.dataTransfer.files;
+        if (files && files.length) addSourceFiles(files);
+        else PS.toast("לא נמצאו קבצים בגרירה, נסו את כפתור ההעלאה", 5000);
+      });
+      /* A file dropped just outside the area must not replace the
+         studio page with the file. Only while the generator is
+         open, so editor drags elsewhere stay untouched. */
+      ["dragover", "drop"].forEach(function (type) {
+        document.addEventListener(type, function (e) {
+          var modal = $("generatorModal");
+          if (modal && !modal.classList.contains("hidden") &&
+              e.dataTransfer &&
+              Array.prototype.indexOf.call(e.dataTransfer.types || [],
+                "Files") >= 0)
+            e.preventDefault();
+        });
+      });
+    })();
     function setSourceScope(scope) {
       sourceScope = scope === "only" ? "only" : "beyond";
       if ($("sourceOnlyBtn")) $("sourceOnlyBtn").classList.toggle("on", sourceScope === "only");

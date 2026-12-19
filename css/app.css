@@ -449,6 +449,11 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
 .source-drop {
   display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
   border: 1.5px dashed #31364c; border-radius: 12px; padding: 12px;
+  cursor: pointer;
+}
+.source-drop:hover { border-color: #4a5070; }
+.source-drop:focus-visible {
+  outline: 2px solid #d4a94e; outline-offset: 2px;
 }
 .source-drop.drag-over { border-color: #d4a94e; background: rgba(212,169,78,.08); }
 .source-row {

@@ -41,10 +41,30 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     assert(settings.includes('id="' + tech + '"'), tech + " missing in settings");
   assert(index.includes('id="settingsBtn"'));
   /* audience, sources, style choice on the new-deck screen */
-  for (const id of ["audienceChips", "sourceFiles", "sourceOnlyBtn",
+  for (const id of ["audienceChips", "sourceDrop", "sourcePickBtn",
+                    "sourceFiles", "sourceOnlyBtn",
                     "sourceBeyondBtn", "styleFreeBtn", "styleLibraryBtn",
                     "styleGuidance", "styleLibraryGrid"])
     assert(gen.includes('id="' + id + '"'), id + " missing");
+  /* Regression: the upload button and drop area had no listeners
+     at all, so clicking did nothing. The wiring must open the
+     picker from the button and the area, take picked files,
+     reset the input, and accept drops. */
+  const uploadJs = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+  assert(/sourcePickBtn/.test(uploadJs) &&
+    /input\.click\(\)/.test(uploadJs),
+    "pick button opens the file picker");
+  assert(/input\.addEventListener\("change"/.test(uploadJs) &&
+    /addSourceFiles\(input\.files\)/.test(uploadJs) &&
+    /input\.value = ""/.test(uploadJs),
+    "picked files are queued and the input resets");
+  assert(/drop\.addEventListener\("drop"/.test(uploadJs) &&
+    /addSourceFiles\(files\)/.test(uploadJs) &&
+    /drop\.addEventListener\("dragover"|"dragenter", "dragover"/.test(uploadJs),
+    "drop area accepts dragged files");
+  assert(/drop\.addEventListener\("click"/.test(uploadJs) &&
+    /drop\.addEventListener\("keydown"/.test(uploadJs),
+    "whole drop area is clickable and keyboard reachable");
   /* side tool rail with AI image, video, audio, layers */
   for (const id of ["toolRail", "railAiImageBtn", "railVideoBtn",
                     "railAudioBtn", "railLayersBtn", "railAiEditBtn"])
