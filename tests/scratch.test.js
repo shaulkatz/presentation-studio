@@ -556,5 +556,23 @@ function geminiText(text) {
     console.log("✓ גרירה ושינוי גודל: בחירה, ידיות, שמירה ל־HTML, ביטול");
   }
 
+  /* 14. Presenter anchoring: fixed 1280x720 iframe scaled inside a
+     centered holder, never a 100vw/100vh absolute iframe anchored
+     at the collapsed stage center (deck small in bottom-right). */
+  {
+    const presenterSrc = fs.readFileSync(
+      path.join(root, "js/presenter.js"), "utf8");
+    assert.ok(presenterSrc.includes("window.innerWidth / PS.W") &&
+      presenterSrc.includes("window.innerHeight / PS.H"),
+      "presenter scales to screen");
+    assert.ok(presenterSrc.includes('htmlFrame.style.width = PS.W + "px"') &&
+      presenterSrc.includes('htmlFrame.style.transform = "scale("'),
+      "presenter iframe fixed-size and scaled");
+    const css = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
+    assert.ok(!/\.presenter-frame\{[^}]*100vw/.test(css),
+      "presenter frame is not 100vw/100vh");
+    console.log("✓ מציג: עיגון וסקיילינג ממלאים את המסך ממורכז");
+  }
+
   console.log("All scratch mock tests passed.");
 })().catch((err) => { console.error(err); process.exit(1); });

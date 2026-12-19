@@ -17,12 +17,32 @@
     var stage = $("presenterStage");
     stage.innerHTML = "";
     if (isHtml()) {
+      /* Same anchoring as the editor stage: the iframe is exactly
+         1280x720, absolute left:0/top:0 inside a holder sized to the
+         scaled slide, and the holder is centered by the presenter
+         grid. A 100vw/100vh absolute iframe inside the shrink-to-fit
+         stage starts at screen center (the stage collapses to 0x0
+         around an absolutely positioned child), leaving the deck
+         small in the bottom-right corner on black. Scaling a fixed
+         1280x720 viewport also guarantees the slide fills the screen
+         at the right ratio whatever scaling the deck does itself. */
+      var scale = Math.min(window.innerWidth / PS.W,
+        window.innerHeight / PS.H);
+      var holder = document.createElement("div");
+      holder.style.width = PS.W * scale + "px";
+      holder.style.height = PS.H * scale + "px";
+      holder.style.position = "relative";
+      holder.style.overflow = "hidden";
       htmlFrame = document.createElement("iframe");
       htmlFrame.className = "scratch-frame presenter-frame";
       htmlFrame.setAttribute("sandbox", "allow-scripts");
       htmlFrame.setAttribute("title", deck.title || "מצגת מאפס");
       htmlFrame.srcdoc = PS.scratchDisplayHtml(deck, idx);
-      stage.appendChild(htmlFrame);
+      htmlFrame.style.width = PS.W + "px";
+      htmlFrame.style.height = PS.H + "px";
+      htmlFrame.style.transform = "scale(" + scale + ")";
+      holder.appendChild(htmlFrame);
+      stage.appendChild(holder);
       showCounterOnly();
       $("presenterProgressFill").style.width =
         ((idx + 1) / deck.slides.length * 100) + "%";
