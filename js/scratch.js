@@ -3437,23 +3437,36 @@
     "כפתור": ["button"], "לוגו": ["logo"], "מפה": ["map"],
     "שעון": ["clock"], "טלפון": ["phone"], "מחשב": ["computer"]
   };
-  function editTokens(text) {
+  /* Canonical concepts, counted once each. The old token soup
+     added every clitic variant and synonym as a separate token,
+     so a label span reading "הלב" scored הלב+לב+heart = 6 weak
+     points and beat the actual heart svg (strong "heart" = 5):
+     the edit then replaced the label, or fell back wider than
+     the user asked. Now הלב / בלב / heart are one concept, לב. */
+  var EDIT_SYNONYM_OF = {};
+  Object.keys(EDIT_SYNONYMS).forEach(function (he) {
+    EDIT_SYNONYMS[he].forEach(function (en) {
+      if (!EDIT_SYNONYM_OF[en]) EDIT_SYNONYM_OF[en] = he;
+    });
+  });
+  function editConcepts(text) {
     var raw = String(text || "").toLowerCase()
       .replace(/([a-z])([A-Z])/g, "$1 $2")
       .split(/[^a-z0-9\u0590-\u05FF]+/).filter(Boolean);
     var out = {};
     raw.forEach(function (w) {
-      out[w] = 1;
+      if (EDIT_SYNONYM_OF[w]) { out[EDIT_SYNONYM_OF[w]] = 1; return; }
+      if (EDIT_SYNONYMS[w]) { out[w] = 1; return; }
+      /* Hebrew clitic prefixes, only when stripping lands on a
+         known object word: הלב / ללב / בלב -> לב. Stripping
+         blindly invented junk tokens (תחליף -> חליף) that
+         polluted the wanted set. */
       var v = w;
-      /* Hebrew clitic prefixes: הלב / ללב / בלב -> לב */
       while (v.length > 2 && /^[והלבמכש]/.test(v)) {
         v = v.slice(1);
-        out[v] = 1;
+        if (EDIT_SYNONYMS[v]) { out[v] = 1; return; }
       }
-      (EDIT_SYNONYMS[w] || []).forEach(function (s) { out[s] = 1; });
-      Object.keys(EDIT_SYNONYMS).forEach(function (he) {
-        if (out[he]) EDIT_SYNONYMS[he].forEach(function (s) { out[s] = 1; });
-      });
+      out[w] = 1;
     });
     return out;
   }
@@ -3465,11 +3478,11 @@
     .forEach(function (w) { EDIT_STOPWORDS[w] = 1; });
 
   function findMentionedElement(src, slide, instruction) {
-    var wanted = editTokens(instruction);
+    var wanted = editConcepts(instruction);
     Object.keys(EDIT_STOPWORDS).forEach(function (w) { delete wanted[w]; });
     if (!Object.keys(wanted).length) return null;
     var slideLen = Math.max(1, slide.outerEnd - slide.tagStart);
-    var candidates = [];
+    var candidates = [], mediaNodes = [];
     (function walk(node, depth, inSvg, inNotes) {
       node.children.forEach(function (child) {
         var notes = inNotes || (child.tag === "aside" &&
@@ -3478,9 +3491,9 @@
         if (!notes && child.tag !== "script" && child.tag !== "style" &&
             !(inSvg && child.tag !== "svg")) {
           var d = scratchNodeDescriptor(src, child);
-          var strong = editTokens([d.id, d.className, d.alt, d.label]
+          var strong = editConcepts([d.id, d.className, d.alt, d.label]
             .join(" "));
-          var weak = editTokens(d.text);
+          var weak = editConcepts(d.text);
           var score = 0;
           Object.keys(wanted).forEach(function (w) {
             if (strong[w]) score += 5;
@@ -3496,28 +3509,66 @@
           var size = child.outerEnd - child.tagStart;
           var media = /^(img|svg|figure|canvas|video|table)$/
             .test(child.tag);
+          /* The named thing is usually the visual itself, not
+             the heading or label that mentions it: media wins,
+             headings that merely contain the word lose. */
+          if (media && score > 0) score += 3;
+          if (/^h[1-6]$/.test(child.tag) && !wanted["כותרת"])
+            score -= 4;
+          if (media && size < slideLen * 0.98)
+            mediaNodes.push({ node: child, size: size, depth: depth });
           /* a wrapper covering (almost) the whole slide is the
              slide layout, not the named element */
           if (score >= 5 && (media || size < slideLen * 0.85))
             candidates.push({ node: child, score: score,
-              depth: depth, size: size });
+              depth: depth, size: size, media: media });
         }
         walk(child, depth + 1, svg, notes);
       });
     })(slide, 0, false, false);
-    if (!candidates.length) return null;
+    if (!candidates.length) {
+      /* "תחליף את הלב" on a slide whose heart svg carries no
+         name at all: if the slide has exactly one visual, that
+         visual is the named thing. Editing it alone is what
+         the user asked; widening to the slide only adds minutes
+         and risk. Several unnamed visuals stay slide scope. */
+      var namesObject = Object.keys(wanted).some(function (w) {
+        /* background/title are slide properties, not the visual */
+        return !!EDIT_SYNONYMS[w] && w !== "רקע" && w !== "כותרת";
+      });
+      var outerMedia = mediaNodes.filter(function (m) {
+        return !mediaNodes.some(function (o) {
+          return o !== m && o.node.tagStart <= m.node.tagStart &&
+            o.node.outerEnd >= m.node.outerEnd;
+        });
+      });
+      if (namesObject && outerMedia.length === 1)
+        return outerMedia[0].node;
+      return null;
+    }
     candidates.sort(function (a, b) {
-      return b.score - a.score || b.depth - a.depth || a.size - b.size;
+      return b.score - a.score ||
+        (b.media ? 1 : 0) - (a.media ? 1 : 0) ||
+        b.depth - a.depth || a.size - b.size;
     });
     var top = candidates[0];
-    var rival = candidates.filter(function (c) {
+    var rivals = candidates.filter(function (c) {
       return c !== top && c.score === top.score &&
         !(c.node.tagStart <= top.node.tagStart &&
           c.node.outerEnd >= top.node.outerEnd) &&
         !(top.node.tagStart <= c.node.tagStart &&
           top.node.outerEnd >= c.node.outerEnd);
-    })[0];
-    return rival ? null : top.node;
+    });
+    if (!rivals.length) return top.node;
+    /* Tied visuals with the same name (two hearts): the larger
+       one is the subject. A tie against a non-visual is
+       ambiguous and stays slide scope. */
+    if (top.media && rivals.every(function (c) { return c.media; })) {
+      return [top].concat(rivals).sort(function (a, b) {
+        return b.size - a.size;
+      })[0].node;
+    }
+    return null;
   }
 
   function explicitEditSlide(instruction, count, current) {
@@ -3548,7 +3599,11 @@
       /הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|add a slide|delete a slide|remove a slide/i.test(t) ||
       /(בנה|לבנות|עיצוב|מבנה|סיפור)[^.!?]{0,24}(מחדש|חדש)[^.!?]{0,24}(מצגת|הכול|הכל)/.test(t) ||
       /שנה את המבנה של המצגת|סיפור חדש למצגת|redesign the deck|rebuild the deck/i.test(t);
-    if (deckWide || count < 2)
+    /* Only an explicitly deck-wide request runs on the whole
+       deck. A request naming an element or a slide is scoped
+       to it even with no editor selection, and even a one-slide
+       deck edits that slide as a fragment, not as a document. */
+    if (deckWide)
       return { kind: "deck", slideIndex: current, count: count };
     var target = explicitEditSlide(t, count, current);
     var root = parseTagTree(src);
@@ -3606,6 +3661,7 @@
       "כללים מחייבים:",
       "- החזר אך ורק את האלמנט החלופי אחד, באותו מקום ובאותו גודל ומיקום כלליים, כך שייכנס בדיוק במקום האלמנט הקיים בלי לשבור את הפריסה. אפשר להקדים <style> אחד ממוקד לאלמנט. בלי section.slide, בלי מסמך HTML, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על ה־class, ה־id, ה־style, ה־data-step והממדים הקיימים של האלמנט, אלא אם השינוי עצמו מחייב לשנות אותם. המערכת ממזגת אותם בחזרה אם שכחת, אבל אל תסמוך על זה.",
+      "- אם הבקשה היא החלפה לאיור ריאליסטי או צילומי (למשל לב אנטומי ריאליסטי), אל תצייר SVG מפורט בקוד: החזר <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור ותשבץ אותו. זה מהיר וריאליסטי יותר מציור ידני בקוד.",
     ].concat(SCOPED_EDIT_RULES).concat([
       "",
       "CSS קיים שרלוונטי לאלמנט הזה בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
@@ -3728,6 +3784,26 @@
     /* Scope first: element > slide > deck. A focused edit never
        sends or returns the whole deck, however it is routed. */
     var scope = PS.resolveScratchEditScope(deck, instruction, opts);
+    /* Say the scope and the size BEFORE any provider check, so
+       the first thing on screen proves whether this edit is
+       element / slide / whole deck. A user who watched a
+       one-heart edit run 162s on "the existing deck" had no
+       way to see the scope had widened. */
+    onStatus(scope.kind === "element"
+      ? "עריכה ממוקדת באלמנט אחד בלבד (" +
+        descriptorLabel(scope.descriptor) + ", שקופית " +
+        (scope.slideIndex + 1) + "): רק הוא יישלח למודל, לא כל " +
+        "המצגת (" + Math.max(1, Math.round(deck.html.length / 1024)) +
+        "KB). בודק מי יבצע…"
+      : scope.kind === "slide"
+        ? "עריכה ממוקדת בשקופית " + (scope.slideIndex + 1) +
+          " בלבד: רק היא תישלח למודל, לא כל המצגת (" +
+          Math.max(1, Math.round(deck.html.length / 1024)) +
+          "KB). בודק מי יבצע…"
+        : "עריכה בהיקף כל המצגת (" +
+          Math.max(1, Math.round(deck.html.length / 1024)) +
+          "KB), כי הבקשה נוגעת לכל המצגת או למספר השקופיות. " +
+          "בודק מי יבצע…");
     var apiProvider = opts.provider || "gemini";
     var apiModel = editSize.size === "small"
       ? (FAST_EDIT_MODELS[apiProvider] || opts.model) : opts.model;
@@ -3813,10 +3889,37 @@
             : (health && PS.companionScratchReady &&
                PS.companionScratchReady(health) ? null : "השרת המקומי לא מוכן");
           if (!blocker) {
+            /* A scoped edit against a companion without fragment
+               mode is the slow path in disguise: the old server
+               ignores mode/effort, wraps the prompt as a whole
+               document build, and Codex re-emits for minutes.
+               That happens when an old companion window still
+               holds the port and the new one failed to start.
+               With an API key, the fast model does the scoped
+               edit instead; without one, Codex still runs but
+               the status names the real cause and the fix. */
+            if (scope.kind !== "deck" && !companionFragmentEdit &&
+                String(opts.apiKey || "").trim()) {
+              return useApi("השרת המקומי שעונה הוא מופע ישן בלי מצב " +
+                "פרגמנט (גרסה " + (health.version || "ישנה") + "), " +
+                "כנראה חלון שרת ישן עדיין פתוח ותופס את הפורט. " +
+                "סגרו את כל חלונות השרת והריצו start-companion.bat " +
+                "מהתיקייה החדשה. בינתיים העריכה הממוקדת עוברת " +
+                "למודל מהיר כדי לא לחכות דקות");
+            }
             plannerLabel = "Codex מקומי";
             providerCall = codexCall;
             onStatus("Codex מקומי זמין ועובד על העריכה" +
-              (editSize.size === "small" ? " (" + editSize.reason + ")" : "") + "…");
+              (editSize.size === "small" ? " (" + editSize.reason + ")" : "") +
+              " (שרת גרסה " + (health.version || "?") +
+              (scope.kind !== "deck"
+                ? companionFragmentEdit
+                  ? ", מצב פרגמנט פעיל: רק ה" +
+                    (scope.kind === "element" ? "אלמנט" : "שקופית") +
+                    " נשלח וחוזר"
+                  : ", בלי מצב פרגמנט: סגרו חלונות שרת ישנים " +
+                    "והריצו את השרת החדש, אחרת העריכה אטית"
+                : "") + ")…");
             return true;
           }
           return useApi(blocker);

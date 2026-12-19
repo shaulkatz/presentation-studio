@@ -66,7 +66,7 @@ function scratchHtml(count, opts) {
 function healthV3() {
   return { ok: true, status: 200, json: async () => ({
     ok: true, service: "presentation-studio-companion", version: 3,
-    capabilities: { illustrate: true, plan: true, buildHtml: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, plan: true, buildHtml: true, fragmentEdit: true, cloudflareProxy: true },
     codex: { found: true, loggedIn: true, ready: true, planningReady: true,
       message: "Codex מקומי מוכן" }
   }) };
@@ -1517,14 +1517,19 @@ function geminiText(text) {
     /* stored planner says api, Codex is up: Codex must win */
     let codexCalls = 0, geminiUrls = [];
     const statuses = [];
-    context.fetch = async (url) => {
+    context.fetch = async (url, options) => {
       const u = String(url);
       if (u.endsWith("/health")) return healthV3();
       if (u.endsWith("/build-html")) {
         codexCalls++;
+        /* scoped edit: only the named element comes back */
+        const mode = JSON.parse(options.body).mode;
         return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex",
-          html: scratchHtml(8).replace("שקופית 1 על מזגן", "רכב כחול") }) };
+          html: mode === "element"
+            ? '<svg viewBox="0 0 400 200" aria-label="רכב כחול">' +
+              '<rect width="400" height="200" fill="blue"/></svg>'
+            : scratchHtml(8).replace("שקופית 1 על מזגן", "רכב כחול") }) };
       }
       geminiUrls.push(u);
       throw new Error("Gemini must not be called " + u);
@@ -1722,9 +1727,13 @@ function geminiText(text) {
       { slideIndex: 0, elementAddress: scopeHeart.address });
     assert.strictEqual(scopeSel.kind, "element");
     assert.strictEqual(scopeSel.selected, true);
+    /* named element, no selection: still element scope */
+    assert.strictEqual(PS.resolveScratchEditScope(deckS,
+      "שנה את צבע הרכב לכחול", { slideIndex: 2 }).kind, "element",
+      "explicit element request is scoped without selection");
     /* no named element: one slide only */
     const scopeSlide = PS.resolveScratchEditScope(deckS,
-      "שנה את צבע הרכב לכחול", { slideIndex: 2 });
+      "הוסף דוגמה מהחיים לשקופית הזו", { slideIndex: 2 });
     assert.strictEqual(scopeSlide.kind, "slide");
     assert.strictEqual(scopeSlide.slideIndex, 2);
     context.fetch = async (url, options) => {
@@ -1740,7 +1749,7 @@ function geminiText(text) {
       throw new Error("unexpected fetch " + u);
     };
     const editedSlide = await PS.aiEditScratchDeck({
-      deck: deckS, instruction: "שנה את צבע הרכב לכחול", slideIndex: 2,
+      deck: deckS, instruction: "הוסף דוגמה מהחיים לשקופית הזו", slideIndex: 2,
       planner: "codex", provider: "gemini", apiKey: "",
       visualMode: "none", onStatus: () => {} });
     assert.strictEqual(bodyS.mode, "slide");
@@ -1776,6 +1785,117 @@ function geminiText(text) {
     assert.ok(failureS && failureS.message.includes("לא שונתה"),
       "invalid fragment rejected, original kept");
     console.log("✓ עריכה ממוקדת: אלמנט/שקף בלבד, השאר זהה בייט־לבית");
+  }
+
+  /* 13e. The 162-second heart edit, again: detection variants,
+        scope+size status first, old companion instance routing,
+        and cancel stopping the clock immediately. */
+  {
+    const instr = "בשקף פתיחה תחליף את הלב בלב אנטומי ריאליסטי";
+    function deckWith(slide1) {
+      const rest = Array.from({ length: 7 }, (_, i) =>
+        '<section class="slide" data-slide><h1>שקופית ' + (i + 2) +
+        "</h1><p>טקסט</p></section>").join("");
+      return PS.scratchDeckFromHtml(
+        "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><title>אוטם</title>" +
+        "<style>.slide{width:1280px;height:720px}</style></head><body>" +
+        '<section class="slide" data-slide>' + slide1 + "</section>" +
+        rest + "</body></html>", { slideCount: 8 });
+    }
+    const variants = {
+      "label must not beat the heart svg":
+        '<h1>אוטם</h1><div class="diagram">' +
+        '<svg class="heart" viewBox="0 0 100 100"><path d="M0 0"/></svg>' +
+        '<span class="label">הלב</span></div>',
+      "heading mentioning heart, unnamed svg":
+        '<h1>אוטם שריר הלב</h1><div class="scene">' +
+        '<svg viewBox="0 0 100 100"><path d="M0 0"/></svg>' +
+        '<span class="label">לב</span></div>',
+      "scene-heart class":
+        '<h1>אוטם</h1><svg class="scene-heart" viewBox="0 0 100 100">' +
+        '<path d="M0 0"/></svg>'
+    };
+    for (const [name, s1] of Object.entries(variants)) {
+      const sc = PS.resolveScratchEditScope(deckWith(s1), instr,
+        { slideIndex: 0 });
+      assert.strictEqual(sc.kind, "element", name + " -> element");
+      assert.strictEqual(sc.descriptor.tag, "SVG",
+        name + " -> the svg itself, not heading/label");
+    }
+    /* status shows scope + size before the provider check */
+    const deckH = deckWith(variants["scene-heart class"]);
+    const statuses = [];
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html"))
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: '<svg class="scene-heart" aria-label="anatomical">' +
+            '<path d="M9 9"/></svg>' }) };
+      throw new Error("unexpected fetch " + u);
+    };
+    await PS.aiEditScratchDeck({
+      deck: deckH, instruction: instr, slideIndex: 0,
+      planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "none", onStatus: (t) => statuses.push(t) });
+    assert.ok(statuses[0].includes("עריכה ממוקדת באלמנט אחד בלבד") &&
+      statuses[0].includes("KB"),
+      "first status proves element scope + size: " + statuses[0]);
+    assert.ok(statuses.some((t) => t.includes("מצב פרגמנט פעיל")),
+      "status confirms fragment mode on the companion");
+    /* old companion instance (no fragmentEdit) + API key:
+       scoped edit routes to the fast API model, not slow Codex */
+    let apiPrompt = null, codexBuildCalled = false;
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health"))
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, service: "presentation-studio-companion", version: 3,
+          capabilities: { illustrate: true, plan: true, buildHtml: true,
+            cloudflareProxy: true },
+          codex: { found: true, loggedIn: true, ready: true,
+            planningReady: true, message: "מוכן" } }) };
+      if (u.endsWith("/build-html")) { codexBuildCalled = true; }
+      if (u.includes("generativelanguage")) {
+        apiPrompt = JSON.parse(options.body)
+          .contents[0].parts[0].text;
+        return { ok: true, status: 200, json: async () => ({
+          candidates: [{ content: { parts: [{ text:
+            '<svg class="scene-heart" aria-label="anatomical">' +
+            '<path d="M9 9"/></svg>' }] } }] }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const statusesOld = [];
+    const editedOld = await PS.aiEditScratchDeck({
+      deck: deckH, instruction: instr, slideIndex: 0,
+      planner: "codex", provider: "gemini", apiKey: "key",
+      visualMode: "none", onStatus: (t) => statusesOld.push(t) });
+    assert.strictEqual(codexBuildCalled, false,
+      "old companion never receives the scoped edit");
+    assert.ok(apiPrompt && apiPrompt.includes("scene-heart") &&
+      !apiPrompt.includes("שקופית 8"),
+      "fast API model got only the element");
+    assert.ok(editedOld.html.includes("anatomical"),
+      "edit applied via API route");
+    assert.ok(statusesOld.some((t) =>
+      t.includes("מופע ישן בלי מצב פרגמנט")),
+      "status names the stale companion instance");
+    /* cancel: clock stops immediately, final state is clear */
+    const editorSrc = fs.readFileSync(
+      path.join(root, "js/editor.js"), "utf8");
+    assert.ok(editorSrc.includes("job.running = false;") &&
+      editorSrc.includes("העריכה בוטלה. המצגת לא שונתה.") &&
+      editorSrc.includes("clearInterval(job.heartbeat)"),
+      "cancel stops the clock and shows a final state at once");
+    /* cache-busting on studio assets */
+    const indexSrc = fs.readFileSync(
+      path.join(root, "index.html"), "utf8");
+    assert.ok(!/<script src="js\/[^"?]+"><\/script>/.test(indexSrc) &&
+      !/<link rel="stylesheet" href="css\/[^"?]+">/.test(indexSrc),
+      "every studio css/js carries a ?v= cache-buster");
+    console.log("✓ לב בשקף פתיחה: אלמנט תמיד, היקף וגודל בסטטוס, שרת ישן מנותב, ביטול עוצר שעון");
   }
 
   /* 14. Presenter anchoring: fixed 1280x720 iframe scaled inside a

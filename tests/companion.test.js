@@ -130,13 +130,13 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 3);
+    assert.strictEqual(health.version, 4);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.fragmentEdit, true);
     assert.strictEqual(health.capabilities.illustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
-    console.log("✓ companion health v3 with plan + buildHtml capabilities");
+    console.log("✓ companion health v4 with plan + buildHtml capabilities");
 
     /* instant ping + PNA preflight from the public HTTPS studio */
     const ping = await fetch(`http://127.0.0.1:${port}/ping`, {

@@ -25,7 +25,10 @@ const HOST = "127.0.0.1";
 const PORT = Number(process.env.PRESENTATION_STUDIO_COMPANION_PORT || 17321);
 const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS || 300000);
 const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 600000);
-const COMPANION_VERSION = 3;
+/* v4: fragmentEdit scoped edits. The version is shown in the
+   studio status so a stale instance still holding the port is
+   visible instead of silently making edits slow. */
+const COMPANION_VERSION = 4;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
@@ -1090,7 +1093,10 @@ const server = http.createServer(async (req, res) => {
 if (require.main === module) {
   server.on("error", (err) => {
     if (err.code === "EADDRINUSE") {
-      console.error("הפורט " + PORT + " כבר תפוס. כנראה השרת המלווה כבר פועל.");
+      console.error("הפורט " + PORT + " כבר תפוס: מופע שרת קודם עדיין " +
+        "פועל, והוא זה שעונה לסטודיו, לא החלון הזה. אם הוא ישן, " +
+        "עריכות יהיו אטיות. סגרו את כל חלונות השרת הישנים והריצו " +
+        "שוב את start-companion.bat מהתיקייה החדשה.");
     } else {
       console.error("השרת המלווה לא הצליח להתחיל:", err.message);
     }

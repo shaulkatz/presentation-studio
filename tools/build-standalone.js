@@ -12,9 +12,10 @@ const out = process.argv[2]
   : path.join(root, "..", "presentation-studio-standalone.html");
 
 let html = fs.readFileSync(path.join(root, "index.html"), "utf8");
-html = html.replace(/<link rel="stylesheet" href="(css\/[^"]+)">/g, (m, file) =>
+/* index.html carries ?v= cache-busting on css/js; strip it here */
+html = html.replace(/<link rel="stylesheet" href="(css\/[^"?]+)(?:\?[^"]*)?">/g, (m, file) =>
   "<style>\n" + fs.readFileSync(path.join(root, file), "utf8") + "\n</style>");
-html = html.replace(/<script src="(js\/[^"]+)"><\/script>/g, (m, file) =>
+html = html.replace(/<script src="(js\/[^"?]+)(?:\?[^"]*)?"><\/script>/g, (m, file) =>
   "<script>\n" + fs.readFileSync(path.join(root, file), "utf8") + "\n</script>");
 if (/<link rel="stylesheet" href="css\/|<script src="js\//.test(html))
   throw new Error("standalone build left external css/js references");

@@ -65,7 +65,7 @@
         status.classList.remove("hidden");
         var secs = Math.round((Date.now() - job.started) / 1000);
         status.textContent = job.status +
-          (job.running ? " (" + secs + " שניות)" : "");
+          (job.running && !job.cancelled ? " (" + secs + " שניות)" : "");
       } else {
         status.classList.add("hidden");
         status.textContent = "";
@@ -790,8 +790,17 @@
       if (aiCancel) aiCancel.addEventListener("click", function () {
         var job = aiEditJobForCurrentDeck();
         if (!job || !job.running || job.cancelled) return;
+        /* Final state immediately: the model request itself
+           cannot be aborted mid-flight, but its result will be
+           discarded, so from the user's side the edit is over
+           NOW. The old code left running=true until the request
+           settled, so the clock kept counting for minutes and
+           it was unclear whether the cancel had worked. */
         job.cancelled = true;
-        setAiEditStatus(job, "מבטל את העריכה… המצגת לא תשתנה.");
+        job.running = false;
+        if (job.heartbeat) clearInterval(job.heartbeat);
+        setAiEditStatus(job, "העריכה בוטלה. המצגת לא שונתה.");
+        syncAiEditBox();
       });
       /* Restore a running (or just-finished) edit into the freshly
          rebuilt panel: instruction, disabled button, cancel and
