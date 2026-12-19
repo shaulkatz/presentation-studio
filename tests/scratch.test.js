@@ -1652,6 +1652,57 @@ function geminiText(text) {
       assert.ok(labelPost.tag === "P" && labelPost.dx === 30,
         "text element drags and posts its transform, got " +
         JSON.stringify(labelPost));
+
+      /* Regression, eye deck: only the eye could be selected.
+         Generated decks switch pointer-events off on labels and
+         text layers (only media was re-enabled, so the eye img
+         was the one clickable thing), and the big transparent
+         eye illustration sits on top of the labels in the hit
+         stack, swallowing every click. Editor CSS re-enables
+         pointer events on every slide element, and a specific
+         element beneath a big transparent blocker wins. */
+      assert.ok(editHtmlD.includes(
+        ".slide *,[data-slide] *{pointer-events:auto!important}"),
+        "editor re-enables pointer events on every slide element");
+      const eyeImg = slide.appendChild(new DEl("img", "eye", {}, "",
+        { left: 100, top: 60, width: 900, height: 600 }));
+      const eyeLabel = slide.appendChild(new DEl("p", "label", {},
+        "קנים (rods)", { left: 300, top: 300, width: 220, height: 36 }));
+      docD.elementsFromPoint = () => [eyeImg, eyeLabel, slide, body];
+      fireD("pointerdown", { target: eyeImg, clientX: 350, clientY: 315,
+        pointerId: 10 });
+      assert.ok(eyeLabel.classList.contains("ps-drag-selected") &&
+        !eyeImg.classList.contains("ps-drag-selected"),
+        "label under the transparent eye illustration is selected");
+      fireD("pointerup", { target: eyeImg, clientX: 350, clientY: 315 });
+      docD.elementsFromPoint = () => [eyeImg, slide, body];
+      fireD("pointerdown", { target: eyeImg, clientX: 800, clientY: 500,
+        pointerId: 11 });
+      assert.ok(eyeImg.classList.contains("ps-drag-selected"),
+        "eye itself still selectable where nothing specific is beneath");
+      fireD("pointerup", { target: eyeImg, clientX: 800, clientY: 500 });
+
+      /* A label/badge inside a figure is its own element, not
+         the whole figure. */
+      const fig = slide.appendChild(new DEl("figure", "fig", {}, "",
+        { left: 60, top: 420, width: 400, height: 260 }));
+      const figLabel = fig.appendChild(new DEl("p", "label", {},
+        "רשתית (retina)", { left: 80, top: 620, width: 200, height: 32 }));
+      docD.elementsFromPoint = () => [figLabel, fig, slide, body];
+      fireD("pointerdown", { target: figLabel, clientX: 150, clientY: 635,
+        pointerId: 12 });
+      assert.ok(figLabel.classList.contains("ps-drag-selected") &&
+        !fig.classList.contains("ps-drag-selected"),
+        "label inside a figure is selected, not the figure");
+      fireD("pointerup", { target: figLabel, clientX: 150, clientY: 635 });
+      const badge = fig.appendChild(new DEl("div", "badge", {}, "",
+        { left: 80, top: 440, width: 60, height: 30 }));
+      docD.elementsFromPoint = () => [badge, fig, slide, body];
+      fireD("pointerdown", { target: badge, clientX: 100, clientY: 455,
+        pointerId: 13 });
+      assert.ok(badge.classList.contains("ps-drag-selected"),
+        "small badge inside a figure is selected, not the figure");
+      fireD("pointerup", { target: badge, clientX: 100, clientY: 455 });
       delete docD.elementsFromPoint;
     }
     /* Undo/redo end to end, the reported bug: move an element on

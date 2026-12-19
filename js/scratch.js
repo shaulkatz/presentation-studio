@@ -1854,6 +1854,25 @@
     "function findCandidate(t){var el=t;" +
     "while(el&&el!==document.body){if(isCandidate(el))return el;el=el.parentElement;}" +
     "return null;}" +
+    "function pointInText(el,x,y){try{" +
+    "if(!document.createRange||x==null||y==null)return true;" +
+    "var range=document.createRange();range.selectNodeContents(el);" +
+    "var rects=range.getClientRects();if(!rects||!rects.length)return true;" +
+    "for(var i=0;i<rects.length;i++){var r=rects[i];" +
+    "if(x>=r.left-4&&x<=r.right+4&&y>=r.top-4&&y<=r.bottom+4)return true;}" +
+    "return false;}catch(err){return true;}}" +
+    "/* A label under a big transparent illustration (the eye) is" +
+    "   never the click target, so target-only lookup could not" +
+    "   edit it. Scan the hit stack for text at this point. */" +
+    "function candidateAt(e){var c=findCandidate(e.target);" +
+    "if(c&&pointInText(c,e.clientX,e.clientY))return c;" +
+    "var stack=[];try{if(document.elementsFromPoint&&e.clientX!=null)" +
+    "stack=document.elementsFromPoint(e.clientX,e.clientY)||[];}" +
+    "catch(err){}" +
+    "for(var i=0;i<stack.length;i++){var cand=findCandidate(stack[i]);" +
+    "if(cand&&cand!==c&&pointInText(cand,e.clientX,e.clientY))" +
+    "return cand;}" +
+    "return c;}" +
     "function slides(){return [].slice.call(" +
     "document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');" +
@@ -1899,7 +1918,7 @@
     "{e.preventDefault();e.stopPropagation();return;}" +
     "if(editing&&editing.el.contains(e.target)){e.stopPropagation();return;}" +
     "e.preventDefault();e.stopPropagation();" +
-    "var c=findCandidate(e.target);if(c)startEdit(c);else finish(true);},true);" +
+    "var c=candidateAt(e);if(c)startEdit(c);else finish(true);},true);" +
     "window.addEventListener('keydown',function(e){" +
     "if(!editing)return;" +
     "/* Ctrl+Z/Y while a text edit is open used to die here:" +
@@ -1952,10 +1971,15 @@
     ".ps-dragging{transition:none!important;animation:none!important;will-change:transform;cursor:move!important;user-select:none!important;-webkit-user-select:none!important;touch-action:none!important}" +
     ".ps-drag-handle{position:fixed;left:0;top:0;width:14px;height:14px;background:#fff;will-change:transform;" +
     "border:2px solid #2ea08c;border-radius:3px;z-index:2147483647;box-sizing:border-box;touch-action:none;pointer-events:auto!important}" +
-    ".slide img,.slide svg,.slide canvas,.slide video,.slide figure," +
-    "[data-slide] img,[data-slide] svg,[data-slide] canvas," +
-    "[data-slide] video,[data-slide] figure,.slide svg *," +
-    "[data-slide] svg *{pointer-events:auto!important}" +
+    /* Generated decks routinely switch pointer-events off on
+       labels, text layers and whole content wrappers so clicks
+       fall through to their own navigation. In the editor that
+       made everything except media (the one eye image) literally
+       unclickable: elementsFromPoint never even listed the
+       labels. Editor only: every element on the slide takes
+       pointer events again, so every element can be selected.
+       Never in presenter/export (this style is editor-only). */
+    ".slide *,[data-slide] *{pointer-events:auto!important}" +
     ".ps-drag-guide{position:fixed;left:0;top:0;will-change:transform;background:#ff2e88;z-index:2147483646;pointer-events:none;box-shadow:0 0 0 1px rgba(255,255,255,.9),0 0 6px rgba(255,46,136,.8)}" +
     ".ps-drag-center-marker{width:26px;height:26px;border:3px solid #ff2e88;border-radius:50%;background:rgba(255,255,255,.25);box-sizing:border-box;box-shadow:0 0 0 2px rgba(255,255,255,.95),0 0 12px rgba(255,46,136,.95)}" +
     "</style>";
@@ -2006,8 +2030,16 @@
     "if(alt)return t;" +
     "var cell=t.closest?t.closest('td,th,figcaption'):null;" +
     "if(cell&&slideOf(cell)===slide&&isTextLeaf(cell))return cell;" +
+    "var tag0=t.tagName.toUpperCase();" +
     "var media=t.closest?t.closest('img,svg,figure,canvas,video,table'):null;" +
-    "if(media&&slideOf(media)===slide)return media;" +
+    "if(media&&slideOf(media)!==slide)media=null;" +
+    "/* Media itself, or an SVG drawing part, selects the media." +
+    "   A label, caption or badge inside a figure/table is its" +
+    "   own element: returning the figure for every descendant" +
+    "   made labels inside a figure unselectable. */" +
+    "if(media&&(/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag0)||" +
+    "(media.tagName.toUpperCase()==='SVG'&&!/^(TEXT|TSPAN)$/.test(tag0))))" +
+    "return media;" +
     "var leaf=null,n=t;" +
     "while(n&&n!==slide){if(isTextLeaf(n))leaf=n;n=n.parentElement;}" +
     "if(leaf)return leaf;" +
@@ -2020,14 +2052,62 @@
     "if(r.width>=sr.width*0.95&&r.height>=sr.height*0.95)return null;" +
     "if(isOverlay(el,slide))return null;" +
     "return el;}" +
-    "el=el.parentElement;}return null;}" +
+    "el=el.parentElement;}return media||null;}" +
+    "function pointInText(el,x,y){try{" +
+    "if(!document.createRange||x==null||y==null)return true;" +
+    "var range=document.createRange();range.selectNodeContents(el);" +
+    "var rects=range.getClientRects();if(!rects||!rects.length)return true;" +
+    "for(var i=0;i<rects.length;i++){var r=rects[i];" +
+    "if(x>=r.left-4&&x<=r.right+4&&y>=r.top-4&&y<=r.bottom+4)return true;}" +
+    "return false;}catch(err){return true;}}" +
+    "function isTransparent(el){try{var cs=getComputedStyle(el);" +
+    "var bg=cs.backgroundColor||'';" +
+    "return(!bg||bg==='transparent'||/rgba\\([^)]*,\\s*0\\s*\\)/.test(bg))&&" +
+    "(!cs.backgroundImage||cs.backgroundImage==='none');" +
+    "}catch(err){return false;}}" +
     "function draggableTarget(e){var stack=[];" +
     "try{if(document.elementsFromPoint&&e.clientX!=null)" +
     "stack=document.elementsFromPoint(e.clientX,e.clientY)||[];}catch(err){}" +
     "if(!stack.length&&e.target)stack=[e.target];" +
+    "var entries=[],seen=[];" +
     "for(var i=0;i<stack.length;i++){" +
-    "var c=candidateFor(stack[i],e.altKey);if(c)return c;}" +
-    "return e.target?candidateFor(e.target,e.altKey):null;}" +
+    "var c=candidateFor(stack[i],e.altKey);" +
+    "if(!c||seen.indexOf(c)>=0)continue;seen.push(c);" +
+    "var r=c.getBoundingClientRect();" +
+    "entries.push({el:c,area:Math.max(0,r.width)*Math.max(0,r.height)," +
+    "text:isTextLeaf(c)," +
+    "media:/^(IMG|SVG|CANVAS|VIDEO|FIGURE|TABLE)$/" +
+    ".test(c.tagName.toUpperCase())});}" +
+    "if(!entries.length)" +
+    "return e.target?candidateFor(e.target,e.altKey):null;" +
+    "if(e.altKey)return entries[0].el;" +
+    "var first=entries[0];" +
+    "/* Clicking actual glyphs always selects that text. */" +
+    "if(first.text&&pointInText(first.el,e.clientX,e.clientY))" +
+    "return first.el;" +
+    "var slide=slideOf(first.el);" +
+    "var sr=slide?slide.getBoundingClientRect():{width:0,height:0};" +
+    "var slideArea=Math.max(1,sr.width*sr.height);" +
+    "/* A big transparent layer on top (the eye illustration over" +
+    "   the labels, a scene wrapper, an empty text box) is hit" +
+    "   everywhere it covers, so top-of-stack alone made it the" +
+    "   only selectable element on the slide. When a clearly" +
+    "   more specific element sits at the same point beneath" +
+    "   such a blocker, that element is what the user sees" +
+    "   through the transparency and means to select." +
+    "   Alt+click still gets the blocker itself. */" +
+    "var strong=first.media||first.text||first.area>=slideArea*0.4;" +
+    "if(!strong&&!isTransparent(first.el))return first.el;" +
+    "var nonTextLimit=strong?0.5:0.35;" +
+    "for(var j=1;j<entries.length;j++){var en=entries[j];" +
+    "if(en.el.contains&&en.el.contains(first.el))continue;" +
+    "if(first.el.contains&&first.el.contains(en.el))continue;" +
+    "if(!(en.area>0)||en.area>first.area*0.65||" +
+    "en.area>slideArea*0.6)continue;" +
+    "if(en.text){if(pointInText(en.el,e.clientX,e.clientY))" +
+    "return en.el;continue;}" +
+    "if(en.area<=first.area*nonTextLimit)return en.el;}" +
+    "return first.el;}" +
     "function parseTranslate(el){var m=String(el.style.transform||'').match(/translate\\((-?[\\d.]+)px,\\s*(-?[\\d.]+)px\\)/);" +
     "return m?{x:parseFloat(m[1]),y:parseFloat(m[2])}:{x:0,y:0};}" +
     "function num(v){return Math.round(v*100)/100;}" +
