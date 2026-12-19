@@ -1703,6 +1703,59 @@ function geminiText(text) {
       assert.ok(badge.classList.contains("ps-drag-selected"),
         "small badge inside a figure is selected, not the figure");
       fireD("pointerup", { target: badge, clientX: 100, clientY: 455 });
+
+      /* Regression, eye deck labels layer: a full-slide layer
+         of span labels was itself treated as one text leaf and
+         selected with a frame over the whole slide, so only
+         "the label" could be selected, never the exact label
+         text and never the eye beneath. Selection is the exact
+         element at the click point, frame at its own size. */
+      const labelLayer = slide.appendChild(new DEl("div", "labels", {},
+        "קשתית אישון רשתית (retina)",
+        { left: 0, top: 0, width: 1280, height: 720 }));
+      const irisLabel = labelLayer.appendChild(new DEl("span", "label", {},
+        "קשתית", { left: 300, top: 300, width: 180, height: 36 }));
+      const pupilLabel = labelLayer.appendChild(new DEl("span", "label", {},
+        "אישון", { left: 620, top: 180, width: 160, height: 36 }));
+      docD.elementsFromPoint = () => [irisLabel, labelLayer, eyeImg, slide, body];
+      fireD("pointerdown", { target: irisLabel, clientX: 350, clientY: 315,
+        pointerId: 14 });
+      assert.ok(irisLabel.classList.contains("ps-drag-selected") &&
+        !labelLayer.classList.contains("ps-drag-selected") &&
+        !eyeImg.classList.contains("ps-drag-selected"),
+        "exact label selected, not the full-slide labels layer");
+      const irisHandles = body.descendants()
+        .filter((el) => el.classList.contains("ps-drag-handle"));
+      assert.strictEqual(irisHandles.length, 8,
+        "exact label selection shows 8 handles");
+      assert.strictEqual(irisHandles[0].style.transform,
+        "translate3d(293px,293px,0)",
+        "frame starts at the label itself, not the slide corner");
+      assert.strictEqual(irisHandles[4].style.transform,
+        "translate3d(473px,329px,0)",
+        "frame ends at the label itself, not the slide edge");
+      const irisPost = postedD.filter((d) => d.type === "ps-selection").pop();
+      assert.ok(irisPost.selected && irisPost.address.tag === "SPAN" &&
+        irisPost.descriptor.text === "קשתית",
+        "AI edit selection is the exact label text");
+      fireD("pointerup", { target: irisLabel, clientX: 350, clientY: 315 });
+      /* Clicking the layer itself over a label still lands on
+         that label, and clicking its empty area over the eye
+         selects the eye beneath. */
+      docD.elementsFromPoint = () => [labelLayer, pupilLabel, eyeImg, slide, body];
+      fireD("pointerdown", { target: labelLayer, clientX: 680, clientY: 195,
+        pointerId: 15 });
+      assert.ok(pupilLabel.classList.contains("ps-drag-selected") &&
+        !labelLayer.classList.contains("ps-drag-selected"),
+        "label under the labels layer surface is selected exactly");
+      fireD("pointerup", { target: labelLayer, clientX: 680, clientY: 195 });
+      docD.elementsFromPoint = () => [labelLayer, eyeImg, slide, body];
+      fireD("pointerdown", { target: labelLayer, clientX: 800, clientY: 500,
+        pointerId: 16 });
+      assert.ok(eyeImg.classList.contains("ps-drag-selected") &&
+        !labelLayer.classList.contains("ps-drag-selected"),
+        "eye beneath the full-slide labels layer is selectable");
+      fireD("pointerup", { target: labelLayer, clientX: 800, clientY: 500 });
       delete docD.elementsFromPoint;
     }
     /* Undo/redo end to end, the reported bug: move an element on

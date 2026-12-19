@@ -1843,11 +1843,21 @@
     "var INLINE={B:1,STRONG:1,EM:1,I:1,SPAN:1,BR:1,SUP:1,SUB:1,SMALL:1,MARK:1,U:1,S:1,TSPAN:1};" +
     "var editing=null,hover=null;" +
     "function norm(t){return String(t||'').replace(/\\s+/g,' ').trim();}" +
+    "/* A full-slide labels layer whose labels are spans looks" +
+    "   like one inline text element. It is not: each positioned" +
+    "   label is its own text, and editing the layer would" +
+    "   rewrite every label at once. */" +
+    "function hasPositionedChild(el){for(var i=0;i<el.children.length;i++){" +
+    "var child=el.children[i],pos='';" +
+    "try{pos=getComputedStyle(child).position||'';}catch(err){}" +
+    "if(!pos&&child.style)pos=child.style.position||'';" +
+    "if(pos==='absolute'||pos==='fixed')return true;}return false;}" +
     "function isCandidate(el){if(!el||el.nodeType!==1)return false;" +
     "var tag=el.tagName.toUpperCase();" +
     "if(/^(SCRIPT|STYLE|IMG|SVG|CANVAS|VIDEO|AUDIO|INPUT|TEXTAREA|SELECT|ASIDE|SECTION|BODY|HTML)$/.test(tag))return false;" +
     "if(el.closest&&el.closest('aside.notes'))return false;" +
     "if(!norm(el.textContent))return false;" +
+    "if(hasPositionedChild(el))return false;" +
     "for(var i=0;i<el.children.length;i++)" +
     "if(!INLINE[el.children[i].tagName.toUpperCase()])return false;" +
     "return true;}" +
@@ -1872,6 +1882,13 @@
     "for(var i=0;i<stack.length;i++){var cand=findCandidate(stack[i]);" +
     "if(cand&&cand!==c&&pointInText(cand,e.clientX,e.clientY))" +
     "return cand;}" +
+    "/* Clicking the empty area of a slide-sized text layer is" +
+    "   not clicking its text: never open the whole layer for" +
+    "   editing. A normal text box still edits from its padding. */" +
+    "if(c){var sec=c.closest?c.closest('section.slide,[data-slide]'):null;" +
+    "if(sec){var r=c.getBoundingClientRect(),sr=sec.getBoundingClientRect();" +
+    "if(r.width>=sr.width*0.9&&r.height>=sr.height*0.9&&" +
+    "!pointInText(c,e.clientX,e.clientY))return null;}}" +
     "return c;}" +
     "function slides(){return [].slice.call(" +
     "document.querySelectorAll('section.slide,[data-slide]'));}" +
@@ -1997,12 +2014,44 @@
     "path.unshift([].indexOf.call(p.children,n));n=p;}" +
     "var same=[].slice.call(sec.querySelectorAll(el.tagName));" +
     "return {slideIndex:slides().indexOf(sec),path:path,tag:el.tagName.toUpperCase(),occurrence:same.indexOf(el)};}" +
+    "function normText(t){return String(t||'').replace(/\\s+/g,' ').trim();}" +
+    "function hasPositionedChild(el){for(var i=0;i<el.children.length;i++){" +
+    "var child=el.children[i],pos='';" +
+    "try{pos=getComputedStyle(child).position||'';}catch(err){}" +
+    "if(!pos&&child.style)pos=child.style.position||'';" +
+    "if(pos==='absolute'||pos==='fixed')return true;}return false;}" +
     "function isTextLeaf(el){if(!el||el.nodeType!==1)return false;" +
     "var t=el.tagName.toUpperCase();" +
     "if(/^(IMG|SVG|CANVAS|VIDEO|FIGURE|TABLE|SECTION|BODY|HTML|ASIDE)$/.test(t))return false;" +
     "if(!String(el.textContent||'').trim())return false;" +
+    "/* A slide-sized labels layer of span labels is a container" +
+    "   of separate elements, not one text leaf. Treating it as" +
+    "   text selected the whole layer, frame over the full" +
+    "   slide, and blocked the eye and every label beneath. */" +
+    "if(hasPositionedChild(el))return false;" +
     "for(var i=0;i<el.children.length;i++){var c=el.children[i].tagName.toUpperCase();" +
     "if(!/^(B|STRONG|EM|I|SPAN|BR|SUP|SUB|SMALL|MARK|U|S)$/.test(c))return false;}return true;}" +
+    "function rectArea(r){return Math.max(0,r.width)*Math.max(0,r.height);}" +
+    "function rectHasPoint(r,x,y){return x>=r.left&&x<=r.right&&" +
+    "y>=r.top&&y<=r.bottom;}" +
+    "/* Exact element at the point inside a large container: the" +
+    "   smallest text/media/block descendant under the cursor," +
+    "   never the container itself. */" +
+    "function descendantAt(el,x,y){if(x==null||y==null||!el.querySelectorAll)" +
+    "return null;var er=el.getBoundingClientRect(),ea=rectArea(er);" +
+    "if(!(ea>0))return null;var best=null,bestScore=null;" +
+    "var nodes=el.querySelectorAll('*');" +
+    "for(var i=0;i<nodes.length;i++){var n=nodes[i];" +
+    "if(n.closest&&n.closest('aside.notes'))continue;" +
+    "var tag=n.tagName.toUpperCase();" +
+    "if(/^(SCRIPT|STYLE|LINK|META|BR|WBR|ASIDE)$/.test(tag))continue;" +
+    "var r=n.getBoundingClientRect(),a=rectArea(r);" +
+    "if(a<4||a>ea*0.65||!rectHasPoint(r,x,y))continue;" +
+    "var exact=isTextLeaf(n)||/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag);" +
+    "if(!exact&&n.children.length)continue;" +
+    "var score=a*(exact?0.5:1);" +
+    "if(bestScore==null||score<bestScore){best=n;bestScore=score;}}" +
+    "return best;}" +
     "function slideOf(el){return el&&el.closest?" +
     "el.closest('section.slide,[data-slide]'):null;}" +
     "function isOverlay(el,slide){var r=el.getBoundingClientRect();" +
@@ -2022,7 +2071,7 @@
     "   the caller keeps looking down the hit stack;" +
     "   Alt+click selects the exact top element, overlay," +
     "   wrapper or SVG part included. */" +
-    "function candidateFor(t,alt){if(!t||t.nodeType!==1)return null;" +
+    "function candidateFor(t,alt,x,y){if(!t||t.nodeType!==1)return null;" +
     "if(t.classList&&(t.classList.contains('ps-drag-handle')||" +
     "t.classList.contains('ps-drag-guide')))return null;" +
     "var slide=slideOf(t);if(!slide||t===slide)return null;" +
@@ -2040,9 +2089,28 @@
     "if(media&&(/^(IMG|SVG|CANVAS|VIDEO)$/.test(tag0)||" +
     "(media.tagName.toUpperCase()==='SVG'&&!/^(TEXT|TSPAN)$/.test(tag0))))" +
     "return media;" +
-    "var leaf=null,n=t;" +
-    "while(n&&n!==slide){if(isTextLeaf(n))leaf=n;n=n.parentElement;}" +
-    "if(leaf)return leaf;" +
+    "/* Exact text element, not the outermost text ancestor:" +
+    "   walking up and keeping the last leaf turned a span" +
+    "   label inside a full-slide labels layer into the layer" +
+    "   itself. Start at the innermost leaf and climb only" +
+    "   through wrappers carrying the same text at nearly the" +
+    "   same size, so the frame is the element's own size. */" +
+    "var leaves=[],n=t;" +
+    "while(n&&n!==slide){if(isTextLeaf(n))leaves.push(n);n=n.parentElement;}" +
+    "if(leaves.length){var leaf=leaves[0];" +
+    "for(var li=1;li<leaves.length;li++){var up=leaves[li];" +
+    "if(normText(up.textContent)!==normText(leaf.textContent))break;" +
+    "var lr=leaf.getBoundingClientRect(),ur=up.getBoundingClientRect();" +
+    "if(rectArea(ur)>Math.max(1,rectArea(lr))*1.6+400)break;leaf=up;}" +
+    "var sr2=slide.getBoundingClientRect();" +
+    "var lrect=leaf.getBoundingClientRect();" +
+    "if(x!=null&&(rectArea(lrect)>=rectArea(sr2)*0.6||" +
+    "(lrect.width>=sr2.width*0.9&&lrect.height>=sr2.height*0.9))){" +
+    "var exactLeaf=descendantAt(leaf,x,y);if(exactLeaf)return exactLeaf;" +
+    "/* Empty area of a multi-label layer: not selectable, so" +
+    "   the hit stack continues to the eye/text beneath. */" +
+    "if(leaf===t&&leaf.children.length>1)return null;}" +
+    "return leaf;}" +
     "var el=t;while(el&&el!==slide){var tag=el.tagName.toUpperCase();" +
     "if(/^(SCRIPT|STYLE|LINK|META|BR|WBR|ASIDE)$/.test(tag))" +
     "{el=el.parentElement;continue;}" +
@@ -2051,6 +2119,8 @@
     "var sr=slide.getBoundingClientRect();" +
     "if(r.width>=sr.width*0.95&&r.height>=sr.height*0.95)return null;" +
     "if(isOverlay(el,slide))return null;" +
+    "if(el===t&&x!=null&&rectArea(r)>=rectArea(sr)*0.5){" +
+    "var exactEl=descendantAt(el,x,y);if(exactEl)return exactEl;}" +
     "return el;}" +
     "el=el.parentElement;}return media||null;}" +
     "function pointInText(el,x,y){try{" +
@@ -2071,7 +2141,7 @@
     "if(!stack.length&&e.target)stack=[e.target];" +
     "var entries=[],seen=[];" +
     "for(var i=0;i<stack.length;i++){" +
-    "var c=candidateFor(stack[i],e.altKey);" +
+    "var c=candidateFor(stack[i],e.altKey,e.clientX,e.clientY);" +
     "if(!c||seen.indexOf(c)>=0)continue;seen.push(c);" +
     "var r=c.getBoundingClientRect();" +
     "entries.push({el:c,area:Math.max(0,r.width)*Math.max(0,r.height)," +
@@ -2079,15 +2149,21 @@
     "media:/^(IMG|SVG|CANVAS|VIDEO|FIGURE|TABLE)$/" +
     ".test(c.tagName.toUpperCase())});}" +
     "if(!entries.length)" +
-    "return e.target?candidateFor(e.target,e.altKey):null;" +
+    "return e.target?candidateFor(e.target,e.altKey,e.clientX,e.clientY):null;" +
     "if(e.altKey)return entries[0].el;" +
     "var first=entries[0];" +
-    "/* Clicking actual glyphs always selects that text. */" +
-    "if(first.text&&pointInText(first.el,e.clientX,e.clientY))" +
-    "return first.el;" +
     "var slide=slideOf(first.el);" +
     "var sr=slide?slide.getBoundingClientRect():{width:0,height:0};" +
     "var slideArea=Math.max(1,sr.width*sr.height);" +
+    "/* Clicking actual glyphs selects that exact text. A" +
+    "   slide-sized text layer over the glyphs does not win" +
+    "   over the smaller label beneath it. */" +
+    "if(first.text&&pointInText(first.el,e.clientX,e.clientY)){" +
+    "if(first.area<=slideArea*0.6)return first.el;" +
+    "for(var ti=1;ti<entries.length;ti++){var te=entries[ti];" +
+    "if(te.text&&te.area<first.area*0.65&&" +
+    "pointInText(te.el,e.clientX,e.clientY))return te.el;}" +
+    "return first.el;}" +
     "/* A big transparent layer on top (the eye illustration over" +
     "   the labels, a scene wrapper, an empty text box) is hit" +
     "   everywhere it covers, so top-of-stack alone made it the" +
@@ -2098,12 +2174,17 @@
     "   Alt+click still gets the blocker itself. */" +
     "var strong=first.media||first.text||first.area>=slideArea*0.4;" +
     "if(!strong&&!isTransparent(first.el))return first.el;" +
-    "var nonTextLimit=strong?0.5:0.35;" +
+    "/* A slide-sized layer (labels over the eye) blocks every" +
+    "   point it covers. Anything specific beneath it at this" +
+    "   point, including a large eye image, is selectable;" +
+    "   the old 0.5/0.6 caps kept the layer the only choice. */" +
+    "var hugeFirst=first.area>=slideArea*0.6;" +
+    "var nonTextLimit=hugeFirst?0.95:strong?0.5:0.35;" +
     "for(var j=1;j<entries.length;j++){var en=entries[j];" +
     "if(en.el.contains&&en.el.contains(first.el))continue;" +
     "if(first.el.contains&&first.el.contains(en.el))continue;" +
-    "if(!(en.area>0)||en.area>first.area*0.65||" +
-    "en.area>slideArea*0.6)continue;" +
+    "if(!(en.area>0)||en.area>first.area*(hugeFirst?0.98:0.65)||" +
+    "en.area>slideArea*(hugeFirst?0.95:0.6))continue;" +
     "if(en.text){if(pointInText(en.el,e.clientX,e.clientY))" +
     "return en.el;continue;}" +
     "if(en.area<=first.area*nonTextLimit)return en.el;}" +
