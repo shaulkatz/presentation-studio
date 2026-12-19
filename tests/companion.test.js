@@ -203,7 +203,7 @@ async function waitForHealth() {
     assert.strictEqual(health.codex.ready, true);
     assert.strictEqual(health.codex.loggedIn, true);
     assert.strictEqual(health.codex.imageGeneration, true);
-    assert.strictEqual(health.version, 8);
+    assert.strictEqual(health.version, 9);
     assert.strictEqual(health.capabilities.plan, true);
     assert.strictEqual(health.capabilities.buildHtml, true);
     assert.strictEqual(health.capabilities.fragmentEdit, true);

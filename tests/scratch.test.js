@@ -91,19 +91,27 @@ function geminiText(text) {
   assert.ok(prompt.includes("מאפס"), "from scratch");
   assert.ok(prompt.includes("בדיוק 8 שקופיות"), "exact count");
   assert.ok(prompt.includes("אין תבנית"), "no template");
-  assert.ok(prompt.includes("אותיות ענק"), "no ghost letters");
+  assert.ok(prompt.includes("חופש מלא") &&
+    prompt.includes("אין כאן רשימת איסורי עיצוב") &&
+    prompt.includes("רקע מאחורי מילים") &&
+    !prompt.includes("מה אסור") && !prompt.includes("אסור קופסאות"),
+    "real creative freedom, quality direction instead of a ban list");
+  assert.ok(prompt.includes("רמה של מצגת הרכב") &&
+    prompt.includes("שפה ויזואלית אחת") &&
+    prompt.includes("STYLE ANCHOR") &&
+    prompt.includes("אותה רמת גימור") &&
+    prompt.includes("שפה צילומית יכולה להיות השפה"),
+    "one visual language and one style anchor for the whole deck");
   assert.ok(prompt.includes("__PS_GOTO__"), "presenter contract");
   assert.ok(prompt.includes("data-illustration"), "illustration placeholders");
-  assert.ok(prompt.includes("אסור קופסאות רקע אפורות") &&
-    prompt.includes("אזור שקט") &&
-    prompt.includes("גג רכב כחול בהיר") &&
+  assert.ok(prompt.includes("גג רכב כחול בהיר") &&
     prompt.includes("שום מילה לא מוסתרת מאחורי איור"),
-    "readable text without grey boxes, nothing hidden behind art");
+    "readable text, nothing hidden behind art");
   assert.ok(prompt.includes("כוריאוגרפיה") &&
     prompt.includes("פעולה אחת בכל קלט") &&
     prompt.includes("כל אנימציה שייכת לשלב, לא ללחיצה") &&
     prompt.includes(".step.visible") &&
-    prompt.includes("אסור מטפל click נפרד") &&
+    prompt.includes("מטפל click נפרד") &&
     prompt.includes("קודם החשיפה") &&
     prompt.includes("transition-delay") &&
     prompt.includes("אותה פונקציית next()") &&
@@ -121,18 +129,18 @@ function geminiText(text) {
   assert.ok(prompt.includes("סצנות בשכבות") &&
     prompt.includes("scene-moon") &&
     prompt.includes("לתמונה שטוחה אחת") &&
-    prompt.includes("שכבת רקע או אווירה בלבד") &&
+    prompt.includes("הנושא המרכזי עצמו") &&
     prompt.includes("קודם רעיון סצנה אחד מתואם") &&
     prompt.includes("אותה פלטה, אותו אור") &&
     prompt.includes("אותה פרספקטיבה") &&
     editPrompt.includes("סצנות בשכבות"),
     "layered scenes: every component its own named element, " +
-    "generated image stays background only");
+    "generated image can be background or the subject itself");
   assert.ok(prompt.includes("אנימציית מנגנון, לא רק חשיפה") &&
     prompt.includes("פלאק") && prompt.includes("פיברין") &&
     prompt.includes("צנתר") && prompt.includes("בלון מתנפח") &&
     prompt.includes("שלבי ביניים") &&
-    prompt.includes("סגנון צייר") &&
+    prompt.includes("גימור ברמה אחת") &&
     prompt.includes("קומפוזיציה מאוזנת") &&
     prompt.includes("נקודת מוקד אחת") &&
     prompt.includes("מרחב נשימה") &&
@@ -268,9 +276,35 @@ function geminiText(text) {
     const underReview = PS.reviewScratchHtml(under, 1);
     assert.ok(underReview.issues.some((i) => i.code === "text-under-image"),
       "text behind illustration flagged: " + JSON.stringify(underReview.issues));
-    assert.ok(underReview.issues.some((i) => i.code === "grey-text-boxes"),
-      "generic grey boxes flagged");
-    console.log("✓ טקסט מאחורי איור וקופסאות אפורות נתפסים בביקורת");
+    assert.ok(!underReview.issues.some((i) => i.code === "grey-text-boxes"),
+      "a background behind words is a design choice, never flagged");
+    console.log("✓ טקסט מאחורי איור נתפס בביקורת, רקע מאחורי מילים לא");
+    /* illustration unity: placeholders without one identical
+       STYLE ANCHOR are flagged; a unified anchor passes, and
+       the fill pass normalizes drift to the deck anchor */
+    const mixed = "<!DOCTYPE html><html><body>" +
+      '<section class="slide" data-slide><h1>א</h1>' +
+      '<img data-illustration="a schematic heart diagram" alt="לב">' +
+      '<aside class="notes">הערות.</aside></section>' +
+      '<section class="slide" data-slide><h1>ב</h1>' +
+      '<img data-illustration="STYLE ANCHOR: clinical photograph, soft daylight | legs with rash" alt="רגליים">' +
+      '<aside class="notes">הערות.</aside></section></body></html>';
+    assert.ok(PS.reviewScratchHtml(mixed, 2).issues
+      .some((i) => i.code === "illustration-style-anchor"),
+      "mixed-media placeholders without one anchor flagged");
+    const unified = mixed.replace("a schematic heart diagram",
+      "STYLE ANCHOR: clinical photograph, soft daylight | heart examination");
+    assert.ok(!PS.reviewScratchHtml(unified, 2).issues
+      .some((i) => i.code === "illustration-style-anchor"),
+      "one identical anchor passes");
+    assert.strictEqual(PS.deckIllustrationAnchor(
+      PS.illustrationPlaceholderPrompts(unified)),
+      "clinical photograph, soft daylight", "deck anchor extracted");
+    assert.strictEqual(PS.withDeckIllustrationAnchor(
+      "a schematic heart diagram", "plasticine clay, warm light"),
+      "STYLE ANCHOR: plasticine clay, warm light | a schematic heart diagram",
+      "drift normalized to the deck anchor, scene kept");
+    console.log("✓ אחידות איורים: עוגן סגנון אחד לכל המצגת");
   }
 
   /* 1. Default mode + Codex available: Codex builds HTML from
@@ -283,8 +317,11 @@ function geminiText(text) {
       if (u.endsWith("/health")) return healthV3();
       if (u.endsWith("/build-html")) {
         buildCalls++;
-        const p = JSON.parse(options.body).prompt;
+        const body = JSON.parse(options.body);
+        const p = body.prompt;
         assert.ok(p.includes("מאפס"), "scratch prompt to codex");
+        assert.strictEqual(body.effort, "high",
+          "whole-deck building runs at high effort");
         return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex", html: scratchHtml(8) }) };
       }
@@ -625,6 +662,91 @@ function geminiText(text) {
     assert.ok(failure && failure.message.includes("לא התקבלה"),
       "count-changing deck edit rejected, original kept");
     console.log("✓ עריכת AI: שינוי על HTML קיים, מספר ועיצוב נשמרים, ביטול עובד");
+  }
+
+  /* 11a. Edit verification: a percent-fill line must actually
+        fill in proportion to the percent, or the edit retries
+        once with the failure named and then fails openly. */
+  {
+    const pfHtml = "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head>" +
+      "<style>.slide{background:#f4ead8}</style></head><body>" +
+      '<section class="slide" data-slide><h1>70% מהחולים משתפרים</h1>' +
+      '<aside class="notes">הערות.</aside></section>' +
+      '<section class="slide" data-slide><h1>שקופית שנייה</h1>' +
+      '<aside class="notes">הערות.</aside></section></body></html>';
+    const pfDeck = PS.scratchDeckFromHtml(
+      PS.finalizeScratchHtml(pfHtml), { slideCount: 2 });
+    const instruction =
+      "הקו מתחת למילים מלא ככמות האחוזים בצורה ויזואלית בשקף הזה";
+    assert.strictEqual(PS.classifyScratchEdit(instruction).size, "large",
+      "percent fill is a visual mechanism, not a small text edit");
+    assert.strictEqual(PS.scratchEditRoute(instruction,
+      { kind: "slide" }).kind, "codex-first",
+      "percent fill never routes to the fast text model");
+    let calls = 0, effortSeen = "", promptSeen = "";
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        calls++;
+        const body = JSON.parse(options.body);
+        effortSeen = body.effort; promptSeen = body.prompt;
+        const html = calls === 1
+          ? '<section class="slide" data-slide>' +
+            '<h1 style="text-decoration:underline">70% מהחולים משתפרים</h1>' +
+            '<aside class="notes">הערות.</aside></section>'
+          : '<section class="slide" data-slide><h1>70% מהחולים משתפרים' +
+            '<span class="percent-line"><span class="percent-fill" ' +
+            'style="width:70%"></span></span></h1>' +
+            '<aside class="notes">הערות.</aside></section>';
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const editedPf = await PS.aiEditScratchDeck({
+      deck: pfDeck, instruction, slideIndex: 0,
+      planner: "codex", provider: "gemini", apiKey: "",
+      visualMode: "none", onStatus: () => {} });
+    assert.strictEqual(calls, 2,
+      "plain underline rejected, repair attempt made");
+    assert.strictEqual(effortSeen, "medium", "mechanism edit effort");
+    assert.ok(promptSeen.includes("width:70%") &&
+      promptSeen.includes("לא יישם את הבקשה"),
+      "repair prompt names the failure and the concrete fill");
+    assert.ok(editedPf.html.includes("percent-fill") &&
+      editedPf.html.includes("width:70%"),
+      "line fills exactly 70 percent");
+    assert.ok(editedPf.html.includes("שקופית שנייה"),
+      "other slide untouched");
+    /* unchanged output twice: open failure, deck untouched */
+    calls = 0;
+    context.fetch = async (url) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/build-html")) {
+        calls++;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex",
+          html: '<section class="slide" data-slide>' +
+            '<h1>70% מהחולים משתפרים</h1>' +
+            '<aside class="notes">הערות.</aside></section>' }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    let pfFailure = null;
+    try {
+      await PS.aiEditScratchDeck({
+        deck: pfDeck, instruction, slideIndex: 0,
+        planner: "codex", provider: "gemini", apiKey: "",
+        visualMode: "none", onStatus: () => {} });
+    } catch (err) { pfFailure = err; }
+    assert.strictEqual(calls, 2, "one repair attempt, no loop");
+    assert.ok(pfFailure && pfFailure.message.includes("לא יושמה") &&
+      pfFailure.message.includes("לא שונתה"),
+      "unapplied edit fails openly: " +
+        (pfFailure && pfFailure.message));
+    console.log("✓ עריכת AI: מיישמת בפועל או נכשלת בגלוי, קו מתמלא ככמות האחוזים");
   }
 
   /* 11b. AI edit state survives slide changes: renderProps
@@ -1503,11 +1625,11 @@ function geminiText(text) {
         disp.includes("startLocked"),
         "reload starts on editor slide and locks it briefly");
     }
-    /* prompt: single background layer */
+    /* prompt: no hidden duplicate layers */
     const promptBg = PS.buildScratchPrompt
       ? PS.buildScratchPrompt({request:"מנוע",slideCount:8}) : "";
-    if (promptBg) assert.ok(promptBg.includes("שכבת רקע אחת"),
-      "build prompt: one background layer per slide");
+    if (promptBg) assert.ok(promptBg.includes("שכבה מוסתרת מתחת לאחרת"),
+      "build prompt: no hidden duplicate layers");
     console.log("✓ גרירה: בלי ציפה, מעקב מדויק, קווי עזר והצמדה, חצים לכוונון");
   }
 
@@ -2165,7 +2287,7 @@ function geminiText(text) {
       }
       return slides;
     }
-    function runBridge(slides) {
+    function runBridge(slides, editor) {
       const finalized = PS.finalizeScratchHtml(scratchHtml(3));
       const m = finalized.match(
         /<script data-ps-bridge>([\s\S]*?)<\/script>/);
@@ -2192,7 +2314,8 @@ function geminiText(text) {
       };
       ctx.window = ctx;
       ctx.innerWidth = 1280;
-      ctx.__PS_PRESENTER__ = true;
+      if (editor) ctx.__PS_EDITOR__ = true;
+      else ctx.__PS_PRESENTER__ = true;
       ctx.__PS_START__ = 0;
       ctx.addEventListener = (t, fn) => { (handlers[t] = handlers[t] || []).push(fn); };
       vm.createContext(ctx);
@@ -2256,6 +2379,25 @@ function geminiText(text) {
       (upgraded.match(/data-ps-bridge/g) || []).length, 1,
       "exactly one bridge after upgrade");
     console.log("✓ חשיפה הדרגתית במציג: שלבים בתוך השקף לפני מעבר, גם במצגות ישנות");
+    /* editor: whole slide finished and selectable, every step
+       and hidden element visible from the start, on every slide */
+    const edSlides = mockDeck();
+    runBridge(edSlides, true);
+    const edSteps = edSlides[0].querySelectorAll(".step,.reveal");
+    assert.ok(edSteps.every((el) => el.style.opacity === "1"),
+      "editor shows every reveal step in its final state");
+    assert.ok(edSlides[1].children
+      .filter((el) => el.tagName === "P")
+      .every((el) => el.style.opacity === "1"),
+      "editor shows unmarked hidden content too");
+    const edDeck = PS.scratchDeckFromHtml(scratchHtml(3), {});
+    assert.ok(PS.scratchDisplayHtml(edDeck, 0, { editable: true })
+      .includes("window.__PS_EDITOR__=true"), "editor display flag");
+    assert.ok(PS.scratchDisplayHtml(edDeck, 0, { thumb: true })
+      .includes("window.__PS_EDITOR__=true"), "thumbnail shows the finished slide");
+    assert.ok(!PS.scratchDisplayHtml(edDeck, 0, { presenter: true })
+      .includes("window.__PS_EDITOR__=true"), "presenter still starts unrevealed");
+    console.log("✓ עורך: השקופית כולה גלויה במצב הסופי וניתנת לבחירה");
   }
 
 
@@ -3024,7 +3166,7 @@ function geminiText(text) {
         const prompt = PS.buildScratchPrompt(
           { request: "מנוע", slideCount: 8 });
         assert.ok(prompt.includes("יחידה אחת, שלב אחד") &&
-          prompt.includes("אסור מעבר אוטומטי בלי קלט"),
+          prompt.includes("מעבר אוטומטי בלי קלט"),
           "prompt: picture+caption one step, no auto-advance");
       }
       console.log("✓ חשיפה דטרמיניסטית: תמונה וטקסט יחד, אותו סדר " +

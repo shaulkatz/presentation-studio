@@ -81,7 +81,8 @@ node companion/server.js
 - `PRESENTATION_STUDIO_PLAN_EFFORT`: מאמץ החשיבה של Codex בתכנון
   (ברירת מחדל `medium`).
 - `PRESENTATION_STUDIO_BUILD_EFFORT`: מאמץ החשיבה של Codex בבנייה
-  מאפס (ברירת מחדל `medium`).
+  מאפס (ברירת מחדל `high` לבניית מסמך שלם, `medium` לעריכת
+  פרגמנט בלי מאמץ מפורש מהסטודיו).
 - `PRESENTATION_STUDIO_ALLOWED_ORIGINS`: מקורות נוספים, מופרדים בפסיק.
 
 ## איך Codex מתכנן את המצגת

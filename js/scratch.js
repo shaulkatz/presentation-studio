@@ -22,13 +22,9 @@
   };
 
   /* A random creative seed per build, so even the same topic does
-     not converge on the same look twice. */
-  var SEED_WORLDS = [
-    "workshop blueprint", "museum exhibit", "field notebook", "theatre stage",
-    "control room", "botanical atlas", "street poster wall", "laboratory bench",
-    "night train window", "architectural model", "radio broadcast", "kitchen table",
-    "observatory", "harbour at dawn", "textile loom", "geological strata"
-  ];
+     not converge on the same look twice. No seed-world list: a
+     random unrelated world (harbour, loom) fought the topic
+     instead of freeing the model. */
 
   /* Choreography contract, shared by the build, slide-completion
      and AI-edit prompts. The failure it prevents: a deck whose
@@ -40,13 +36,13 @@
   var CHOREOGRAPHY_LINES = [
     "כוריאוגרפיה, חוקי תנועה מחייבים לכל מצגת:",
     "- פעולה אחת בכל קלט: כל לחיצה, חץ, רווח, גלגלת או החלקה מקדמים בדיוק שלב אחד בתוך השקף, ורק כשנגמרו שלבי השקף עוברים לשקף הבא. אחורה הוא המראה המדויק: שלב אחד אחורה, ואז שקף קודם במצבו הסופי.",
-    "- כל אנימציה שייכת לשלב, לא ללחיצה: אלמנט שנחשף, זז או משתנה הוא חלק מאלמנט ה־step שלו, והתנועה שלו מוגדרת ב־CSS על מצב השלב הגלוי, למשל .step{opacity:0;transform:translateY(14px);transition:opacity .55s ease,transform .55s ease} ו־.step.visible{opacity:1;transform:none} ו־.step.visible .car{transform:translateX(-220px);transition:transform .9s ease .5s}. אסור מטפל click נפרד שסופר לחיצות ומפעיל אנימציות, אסור שרשרת setTimeout שמניחה קצב לחיצות, ואסור אנימציה שעובדת רק בלחיצת עכבר. ככה לחיצה, חצים, רווח, גלגלת ומגע נראים בדיוק אותו דבר.",
+    "- כל אנימציה שייכת לשלב, לא ללחיצה: אלמנט שנחשף, זז או משתנה הוא חלק מאלמנט ה־step שלו, והתנועה שלו מוגדרת ב־CSS על מצב השלב הגלוי, למשל .step{opacity:0;transform:translateY(14px);transition:opacity .55s ease,transform .55s ease} ו־.step.visible{opacity:1;transform:none} ו־.step.visible .car{transform:translateX(-220px);transition:transform .9s ease .5s}. מטפל click נפרד שסופר לחיצות, שרשרת setTimeout שמניחה קצב לחיצות, או אנימציה שעובדת רק בלחיצת עכבר שוברים את האחידות הזו. ככה לחיצה, חצים, רווח, גלגלת ומגע נראים בדיוק אותו דבר.",
     "- סדר בתוך שלב: קודם החשיפה, טקסט, תווית או חלק תרשים נכנסים במעבר של 0.4 עד 0.7 שניות, ורק אחריה תנועת הסצנה, רכב זז, בוכנה נעה, זרימה מתחילה, עם transition-delay של כמשך החשיפה. לא באותו רגע ולא לפני החשיפה. תנועה מרכזית אחת לשלב, לא הכול זז ביחד.",
     "- מעברים נקיים: transition אחד ברור לכל אלמנט, 0.4 עד 0.8 שניות, easing טבעי, בלי קפיצות ובלי הבהובים. המצב הסופי של כל שלב יציב וקריא, וחזרה אחורה מחזירה את המצב הקודם בלי לשבור כלום.",
     "- שקף נפתח במצב התחלתי ברור ולא ריק: מה שלא שייך לשלב גלוי מהפתיחה, שלבים ממוספרים ברצף מ־1, וכל שלב מוסיף רעיון אחד שהקהל יכול לעקוב אחריו.",
     "- ניווט אחיד בקוד: פונקציית next() ו־prev() אחת שכל הקלטים, לחיצה, חצים, רווח, גלגלת ומגע, קוראים לה, בלי נתיב ניווט נפרד לאף קלט. window.__PS_GOTO__(i) מציג את שקופית i במצב ההתחלתי שלה, שלבים מוסתרים, כדי שהצגה מהמערכת תתחיל נקי.",
-    "- יחידה אחת, שלב אחד: תמונה או תרשים והכיתוב או ההסבר שלו הם אותו step בדיוק, בתוך אותו אלמנט עם אותו data-step. אסור תמונה בשלב אחד והטקסט שלה בשלב אחר: הקהל לא רואה תמונות ריקות בלי טקסט ואז את כל הטקסט בבת אחת.",
-    "- סדר דטרמיניסטי: data-step ממוספר ברצף ובאותו סדר כמו הופעת האלמנטים במסמך, והחשיפה זהה בכל הרצה. אסור מעבר אוטומטי בלי קלט: בלי setInterval, בלי setTimeout שמקדם שקף או שלב, בלי IntersectionObserver שחושף תוכן מעצמו. רק לחיצה, חץ, רווח, גלגלת או החלקה מקדמים, וכל קלט אחד מקדם בדיוק שלב אחד שנראה לעין, בלי לחיצות ריקות.",
+    "- יחידה אחת, שלב אחד: תמונה או תרשים והכיתוב או ההסבר שלו הם אותו step בדיוק, בתוך אותו אלמנט עם אותו data-step. תמונה בשלב אחד והטקסט שלה בשלב אחר משאירים את הקהל עם תמונות ריקות: הקהל לא רואה תמונות ריקות בלי טקסט ואז את כל הטקסט בבת אחת.",
+    "- סדר דטרמיניסטי: data-step ממוספר ברצף ובאותו סדר כמו הופעת האלמנטים במסמך, והחשיפה זהה בכל הרצה. מעבר אוטומטי בלי קלט, setInterval, setTimeout שמקדם שקף או שלב, או IntersectionObserver שחושף תוכן מעצמו, שובר את הקצב שהמציג שולט בו. רק לחיצה, חץ, רווח, גלגלת או החלקה מקדמים, וכל קלט אחד מקדם בדיוק שלב אחד שנראה לעין, בלי לחיצות ריקות.",
     "- כיוון וגבולות: במצגת עברית RTL חץ ימני הוא תמיד אחורה וחץ שמאלי הוא תמיד קדימה, לחיצה בקצה הימני של המסך חוזרת אחורה וכל לחיצה אחרת מקדמת. אין מעבר מעגלי בשום כיוון: אחורה בשקף הראשון לא עושה כלום, וקדימה בשקף האחרון נשאר עליו, אנימציית סיום יכולה לרוץ אבל לעולם לא חוזרים לשקף הראשון ולא קופצים מהראשון לאחרון."
   ];
 
@@ -58,9 +54,28 @@
   var LAYERED_SCENE_LINES = [
     "איורים וסצנות בשכבות, כדי שאפשר יהיה לערוך כל רכיב בנפרד בלי AI:",
     "- קודם רעיון סצנה אחד מתואם, ורק אז חלוקה לשכבות: חשוב קודם איך התמונה נראית כשלם, קומפוזיציה, סיפור, רגע אחד, ורק אחר כך חלק את אותה סצנה בדיוק לשכבות שלה. השכבות הן חלקים של תמונה אחת מתואמת, לא רכיבים שנבנים בנפרד ולא קשורים זה לזה: אותה פלטה, אותו אור וכיוון צל, אותה פרספקטיבה וקנה מידה, מיקומים מתואמים זה לזה ולרקע, כך שהסצנה נראית כמו איור אחד שלם גם כשהיא בנויה מאלמנטים נפרדים.",
-    "- כל סצנה נבנית מאלמנטים נפרדים בשכבות, כשזה אפשרי: ירח, רכב, כביש, עץ, בוכנה, לב, כל רכיב הוא אלמנט משלו, SVG או div, עם שם ברור ב־class או ב־data-name, למשל class=\"scene-moon\" או data-name=\"car\", במיקום ובגודל משלו. המשתמש מזיז, משנה גודל ומחליף כל רכיב בנפרד בעורך, אז אסור לאפות סצנה שלמה לתמונה שטוחה אחת כשאפשר לבנות אותה מרכיבים.",
-    "- תמונה מיוצרת (img data-illustration) נשארת שכבת רקע או אווירה בלבד, בלי הרכיבים החשובים של הסצנה בתוכה: בקש איור רקע בלי הדמות או החפץ המרכזי, ואת הרכיבים החשובים, רכב, דמות, ירח, תרשים, בנה מעליה כאלמנטים נפרדים ב־SVG או ב־divים עם שמות ברורים. אם איור חייב לכלול רכיב מרכזי, עדיין הוסף מעליו את הרכיבים הניתנים לעריכה כשהם נפרדים מהרקע.",
+    "- כל סצנה נבנית מאלמנטים נפרדים בשכבות, כשזה אפשרי: ירח, רכב, כביש, עץ, בוכנה, לב, כל רכיב הוא אלמנט משלו, SVG או div, עם שם ברור ב־class או ב־data-name, למשל class=\"scene-moon\" או data-name=\"car\", במיקום ובגודל משלו. המשתמש מזיז, משנה גודל ומחליף כל רכיב בנפרד בעורך, אז סצנה שלמה אפויה לתמונה שטוחה אחת, כשאפשר לבנות אותה מרכיבים, סוגרת את העריכה הזו.",
+    "- תמונה מיוצרת (img data-illustration) יכולה להיות רקע, אווירה, או הנושא המרכזי עצמו, לפי מה שמשרת את השקף. רכיבים שהמשתמש עשוי להזיז, לשנות או להחליף, רכב, דמות, ירח, חלק תרשים, עובדים טוב כשהם אלמנטים נפרדים ב־SVG או ב־divים עם שמות ברורים מעליה או לצידה.",
     "- כל רכיב שכבה עומד בפני עצמו: מיקום מוחלט או זרימה ברורה, גודל מפורש, בלי תלות בפיקסלים של תמונה מתחתיו, ובלי לחתוך רכיב אחד לשני חצאים בשתי תמונות. תווית של רכיב יושבת בתוך האלמנט שלו או צמודה אליו, כך שהזזת הרכיב מזיזה גם את התווית."
+  ];
+
+  /* One visual language per deck, invented by the model for
+     this topic: the HSP deck mixed a schematic SVG, a clinical
+     photograph and higher-finish generated images, so no slide
+     looked like it belonged with the next. Unity is a quality
+     direction, not a style ban: any medium can be the language,
+     including photography when the photo itself is the evidence,
+     as long as the whole deck speaks it. Every generated
+     illustration carries the same STYLE ANCHOR phrase verbatim,
+     which the fill pass normalizes to one anchor, so independent
+     image generations still come back from the same hand. */
+  var VISUAL_LANGUAGE_LINES = [
+    "שפה ויזואלית אחת למצגת כולה, שאתה ממציא לנושא הזה:",
+    "- לפני הקוד, החלט מהי השפה: מדיום וחומר אחד, פלטה מדויקת, אור וכיוון צל, רמת גימור, מוטיב או דמות שחוזרים, וטיפול אחד בתוויות. הגדר את הפלטה והחומריות כמשתני CSS וחזור אליהם בכל שקף. הקומפוזיציות משתנות משקף לשקף, השפה נשארת אותה שפה, ככה המצגת נראית כמו יצירה אחת ולא אוסף שקפים ממקורות שונים.",
+    "- כל ויזואליה מדברת את אותה שפה באותה רמת גימור: תרשים SVG מצויר באותו מדיום, אותם קווים, הצללה, מרקם ופלטה כמו האיורים המיוצרים, ותמונה מיוצרת באותו חומר ואור כמו התרשימים. שקף אחד סכמטי ופשוט, שקף שני צילומי ושלישי מושקע ברמה אחרת נקראים כחוסר אחידות, גם אם כל אחד בפני עצמו סביר.",
+    "- המדיום עצמו חופשי לגמרי: פלסטלינה, צבעי מים, שרטוט טכני, קולאז׳ נייר, צילום דוקומנטרי, רינדור ריאליסטי, כל מה שהנושא והקהל מבקשים. כשהתמונה היא הראיה עצמה, למשל ממצא קליני שצריך לראות כמו שהוא, שפה צילומית יכולה להיות השפה של כל המצגת, והתרשימים והתוויות משתלבים בה כהערות על הצילום או כשרטוט באותו גימור, לא כשפה שנייה שנחתה באמצע.",
+    "- כל מקום איור מתחיל באותו עוגן סגנון בדיוק, מילה במילה: <img data-illustration=\"STYLE ANCHOR: <מדיום, חומר, פלטה, אור וגימור באנגלית> | <הסצנה הספציפית של השקף הזה, בלי טקסט באיור>\" alt=\"תיאור בעברית\">. העוגן זהה בכל מקומות האיור במצגת, רק הסצנה משתנה, כי כל איור נוצר בנפרד והעוגן הוא מה שמחזיר אותם מאותה יד.",
+    "- חופש אמיתי בעיצוב: אין רשימת איסורים. רקע מאחורי מילים, פאנל, צ׳יפ, גרדיאנט, אותיות ענק, מסגרת, כל כלי כזה לגיטימי כשהוא מתאים למצגת הספציפית הזו ומעוצב מהפלטה והחומר שלה. מה שמעיד על היעדר חופש הוא חזרה: אותו פתרון בדיוק בכל מצגת, בלי קשר לנושא. אם אלמנט היה יכול לעבור כמו שהוא למצגת על נושא אחר, הוא כנראה לא הומצא למצגת הזו."
   ];
 
   /* Mechanism animation + composition contract, shared by build,
@@ -76,7 +91,7 @@
     "- לפחות תהליך מרכזי אחד במצגת מונפש באמת לאורך זמן, עם שלבי ביניים: לא אלמנט שנחשף ב־fade וזהו, אלא מנגנון שמתפתח מול העיניים במשך 1.5 עד 4 שניות, מצב התחלתי, מצבי ביניים, ומצב סופי, כך שהקהל רואה סיבה ותוצאה קורות. דוגמאות לרמה הנדרשת: פלאק בדופן עורק נסדק ונשבר, טסיות ופיברין מגיעים בזרם, רשת פיברין נארגת והקריש גדל וחוסם את החלל; צנתר נכנס לתוך העורק לאורך נתיב, מגיע לחסימה, הבלון מתנפח בהדרגה ודוחק את הפלאק לדופן, והזרימה חוזרת. אותו עיקרון בכל נושא: בוכנה שדוחסת ומציתה, חום שזורם במעגל, מים שממלאים, אות שעובר בעצב.",
     "- טכניקה בקוד: @keyframes עם כמה תחנות ביניים (לא רק from/to), transition ארוך של 1.2 שניות ומעלה על transform/opacity/clip-path, stroke-dashoffset לציור נתיב או זרימה לאורך קו, offset-path או translate לאורך מסלול, scale הדרגתי של בלון או קריש, חלקיקים קטנים שזורמים בכיוון אחד. שלב step אחד יכול להפעיל רצף שלם עם transition-delay מדורג בין רכיבים, כל רכיב מתחיל כשהקודם כמעט סיים, כמו סיפור קצר בתוך השלב.",
     "- התווית עוקבת אחרי החלק הנע או מופיעה כשהוא מגיע למקומו, לא מרחפת במקום קבוע בזמן שהסצנה משתנה מתחתיה. אם חלק זז מרחק גדול, התווית שלו זזה איתו באותו transform.",
-    "- אסור מראה צורות שטוחות חצי כוח, סגנון צייר: לא עיגולים ומלבנים במילוי שטוח אחד עם קו מתאר שחור שמונחים אחד על השני. כל רכיב סצנה מקבל עומק: גרדיאנט או הצללה, עובי קו משתנה, צל רך, חומריות שמתאימה לעולם החזותי, ופרטים קטנים שמסבירים, חתך דופן עם שכבות, מרקם, ברק. אם רכיב נראה כמו צורה גאומטרית חשופה, הוא לא גמור.",
+    "- גימור ברמה אחת: רכיב סצנה נראה גמור כשהוא נושא את החומריות של העולם החזותי, הצללה או גרדיאנט, עובי קו משתנה, צל רך, מרקם, ברק ופרטים קטנים שמסבירים, חתך דופן עם שכבות למשל. צורה גאומטרית חשופה במילוי שטוח אחד ליד איור מושקע נראית כמו סקיצה שנשכחה, ומורידה את כל השקף.",
     "- אנימציה היא הסבר, לא קישוט: כל תנועה עונה על שאלה, מה זז, לאן, ומה זה גורם. תנועה שלא מסבירה כלום, ריחוף, סיבוב דקורטיבי, פעימה על כל דבר, מוחקת את האפקט של התנועה שכן מסבירה."
   ];
   var COMPOSITION_LINES = [
@@ -96,33 +111,28 @@
     var visualMode = opts.visualMode || "free-ai";
     var seed = typeof opts.seed === "number" ? opts.seed
       : Math.floor(Math.random() * 1000000);
-    var world = SEED_WORLDS[Math.abs(seed) % SEED_WORLDS.length];
     var lines = [
       "אתה בונה מצגת שלמה מאפס, כקובץ HTML עצמאי אחד. אין תבנית, אין מערכת עיצוב מוכנה, אין פריסות קבועות: אתה ממציא את העולם החזותי, המבנה, הטיפוגרפיה, הצבעים, האנימציות והחשיפה ההדרגתית בעצמך, מתוך הנושא.",
       "בקשת המשתמש: \"" + request + "\"",
       audience ? "קהל יעד: " + audience + ". התאם אליו עומק, דוגמאות וטון." : "",
       "בדיוק " + slideCount + " שקופיות, לא יותר ולא פחות. כתוב בשפת הבקשה (עברית: lang=\"he\" dir=\"rtl\").",
-      "זרע יצירתי לבנייה הזו: " + seed + ", עולם השראה אפשרי: " + world +
-        ". זה לא תבנית, זו נקודת מוצא כדי שהמצגת הזו לא תיראה כמו הקודמת. אם הנושא מושך לעולם אחר, לך איתו.",
+      "זרע יצירתי לבנייה הזו: " + seed + ". הוא רק תזכורת שהמצגת הזו נבנית עכשיו, לנושא הזה, ולא אמורה להיראות כמו מצגת קודמת. העולם החזותי נובע מהנושא ומהקהל, לא מרשימה מוכנה.",
       "",
-      "מה אסור, כי זה בדיוק מה שהופך מצגות לגנריות וזהות:",
-      "- לא אותו מבנה בכל שקף: לא כותרת למעלה, נקודות באמצע ותמונה בצד שוב ושוב.",
-      "- לא רקע קבוע אחד עם אותיות ענק חצי שקופות מאחור, לא כותרת עליונה קטנה (kicker) בכל שקף, לא מספור שקפים באותו מקום, לא פס תחתון קבוע.",
-      "- לא אותן תוויות בצורת צ'יפ או pill בכל מקום. תווית נראית כמו חלק מהתרשים הספציפי: קו הצבעה, כתב יד על שרטוט, חותמת, מדבקה, מה שמתאים לסצנה.",
-      "- לא גרדיאנט סגול, לא פאנלים זכוכיתיים גנריים, לא נקודות דקורטיביות, לא פס צבע בצד כל כרטיס, לא אימוג'י בכותרות.",
-      "- לא שלוש נקודות בכל שקף, לא כותרות תיאור גנריות: כותרת היא טענה או שאלה שמקדמת סיפור.",
-      "",
-      "מה כן:",
-      "- כל שקף קומפוזיציה אחרת מהשכן שלו: פוסטר, חתך, מפה, ציר זמן, במה, דף מחברת, לוח בקרה, השוואה אסימטרית, מספר ענק, סצנה מלאה. לפחות ארבעה סוגי קומפוזיציה שונים במצגת.",
-      "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. לא תמונה יפה ליד טקסט.",
+      "חופש וכיוון איכות:",
+      "- יש לך חופש מלא בעיצוב, במבנה, בחומר ובטיפוגרפיה. אין כאן רשימת איסורי עיצוב, וכל כלי, רקע מאחורי מילים, פאנל, גרדיאנט, אותיות ענק, תווית בצורת צ׳יפ, לגיטימי כשהוא נולד מהמצגת הזו ומעוצב מהפלטה והחומר שלה. הכיוון היחיד הוא איכות: מצגת שנראית כאילו מעצב תוכן ברמה הגבוהה ביותר בנה אותה לנושא הזה בדיוק. חזרה של אותו פתרון בכל מצגת, בלי קשר לנושא, היא הסימן שהחופש לא נוצל.",
+      "- הרף: כל מצגת ברמה של מצגת הרכב שהמשתמש אישר כמצוינת, בכל סגנון וחומר. מה שהיה בה: סצנה קולנועית אחת שמתפתחת, מנגנון שנבנה חלק אחרי חלק עם תוויות על החלקים, מספר אחד ענק שממחיש, חשיפה ותנועה מסונכרנות, וסיום שחוזר לרגע הפתיחה וסוגר אותו. אותה רמה, מותאמת לנושא ולחומר של המצגת הזו, בלי כאב ראש: מה שהתבקש קורה, ושום דבר אחר לא משתנה.",
+      "- סיפור אחד לאורך המצגת: פתיחה שמציבה שאלה או מתח, התפתחות שכל שקף מקדם, וסיום שחוזר לפתיחה וסוגר אותה. כותרת שקף היא טענה, שאלה או רגע בסיפור, והקהל יודע בכל רגע איפה הוא ולמה השקף הבא מגיע.",
+      "- הקומפוזיציה משתנה עם התוכן: שקף יכול להיות פוסטר, חתך, מפה, ציר זמן, במה, דף מחברת, לוח בקרה, השוואה, מספר ענק או סצנה מלאה, לפי מה שהרעיון של אותו שקף מבקש. גיוון שנובע מהתוכן, לא גיוון לשמו, ומבנה שחוזר כשהוא באמת משרת את הסיפור הוא בחירה לגיטימית.",
+      "- הוויזואליה מסבירה את התוכן בעצמה: תרשים שכבות שנבנה חלק אחרי חלק, חתך עם תוויות על החלקים, תהליך שמתקדם, השוואה שמתגלה. תמונה יפה ליד טקסט היא הזדמנות שהוחמצה כשהוויזואליה יכולה הייתה ללמד.",
+      VISUAL_LANGUAGE_LINES.join("\n"),
       "- חשיפה הדרגתית: אלמנטים עם class=\"step\" ו־data-step=\"1\", \"2\" וכן הלאה נחשפים בלחיצה או בחץ לפני מעבר לשקף הבא, עם אנימציה שמתאימה לסצנה.",
       CHOREOGRAPHY_LINES.join("\n"),
       MECHANISM_LINES.join("\n"),
       COMPOSITION_LINES.join("\n"),
-      "- שכבת רקע אחת בלבד לכל שקף: רקע השקופית עצמו (ה־section.slide) הוא הרקע. אסור לערום רקע על רקע: לא div רקע מלא־שקף מעל רקע צבע של השקופית, לא סצנת רקע כפולה מוסתרת מתחת לרקע אחר, ולא שכבת צבע נוספת מתחת לתמונת הרקע. אם יש תמונת או סצנת רקע, היא יושבת ישירות על השקופית והשקופית עצמה בלי רקע צבע מתחרה מתחתיה, מלבד צבע בסיס אחד זהה לגוון הסצנה למקרה של טעינה. כל שכבה ויזואלית חייבת להיות נראית ומוצדקת; שכבה מוסתרת מתחת לאחרת היא פסולת שמבלבלת עריכה.",
+      "- רקע השקופית עצמו (ה־section.slide) הוא הבסיס. שכבות מעליו עובדות כשהן נראות ומוצדקות; שכבה מוסתרת מתחת לאחרת, או רקע כפול שאיש לא רואה, רק מבלבלים עריכה ומסתירים רכיבים מהמשתמש.",
       LAYERED_SCENE_LINES.join("\n"),
       "- טיפוגרפיה דרמטית ומשתנה: כותרת ענקית בשקף אחד, כתב קטן וצפוף באחר, מספר שממלא חצי שקף. גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, שום טקסט לא גולש מהשקף ולא חופף לטקסט אחר.",
-      "- קריאות בלי קופסאות אפורות: אסור קופסאות רקע אפורות, שחורות או לבנות חצי־אטומות מאחורי טקסט, זה נראה גנרי וחוזר בכל מצגת. טקסט קריא כי הוא יושב על אזור שקט וחד־צבעי של השקף בצבע מהפלטה של המצגת הזו, או בדיו בניגודיות גבוהה עם צל טקסט חזק ורב־שכבתי מעל תמונה. רק אם אין שום אזור שקט, פאנל בצבע רווי מהפלטה של המצגת, בצורת החומר של הסצנה, לא מלבן אפור מעוגל. שורת הסבר לבנה על גג רכב כחול בהיר בלי הגנה היא בדיוק מה שאסור.",
+      "- קריאות היא חלק מהעיצוב: טקסט נקרא בקלות מהשורה האחרונה בחדר, בין אם הוא יושב על אזור שקט של השקף, על רקע או פאנל שעוצבו מהפלטה והחומר של המצגת הזו, או בדיו בניגודיות גבוהה עם צל חזק מעל תמונה. רקע מאחורי מילים שמתאים למצגת הספציפית הוא בחירה טובה; שורת הסבר לבנה שנעלמת על גג רכב כחול בהיר היא כשל קריאות, לא בחירת סגנון.",
       "- תוכן מדויק וקונקרטי עם דוגמאות, מספרים אמיתיים כשיש, והערות דובר של 2-3 משפטים לכל שקף בתוך <aside class=\"notes\">.",
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
@@ -135,11 +145,11 @@
       "- בלי fetch, בלי XMLHttpRequest, בלי טפסים, בלי iframe, בלי קישורים חיצוניים, בלי מאפייני onclick וכדומה: רק addEventListener.",
       visualMode === "none"
         ? "- ויזואליה: רק SVG ו־CSS שציירת בעצמך בתוך ה־HTML, עם תוויות בעברית על החלקים. בלי תגיות img."
-        : "- ויזואליה: צייר תרשימים ב־SVG בתוך ה־HTML עם תוויות בעברית על החלקים. בנוסף, במקומות שבהם איור מצויר באמת עוזר, שים <img data-illustration=\"תיאור רקע או אווירה בלבד באנגלית, בלי הדמות או החפץ המרכזי ובלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src: המערכת תיצור את האיור ותשבץ אותו כרקע, והרכיבים החשובים מעליו כאלמנטים נפרדים עם שמות ברורים. לכל היותר איור אחד לשקף, ולא בכל שקף.",
+        : "- ויזואליה: תרשימים ב־SVG בתוך ה־HTML עם תוויות בעברית על החלקים, מצוירים באותה שפה ויזואלית ובאותו גימור כמו שאר המצגת. במקומות שבהם איור מיוצר עוזר, שים <img data-illustration=\"STYLE ANCHOR: <אותו עוגן סגנון בדיוק בכל מקומות האיור> | <הסצנה הספציפית באנגלית, בלי טקסט באיור>\" alt=\"תיאור בעברית\"> בלי src: המערכת תיצור את האיור ותשבץ אותו. איור יכול להיות רקע, אווירה או הנושא המרכזי, לפי השקף; בדרך כלל איור אחד לשקף מספיק, והוא שייך לאותה שפה כמו התרשימים שלצידו.",
       "- <title> עם שם המצגת. הערות הדובר בתוך aside.notes מוסתרות בהצגה.",
       "",
       "לפני שאתה מחזיר, בדוק את עצמך: בדיוק " + slideCount +
-        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, אין קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט ואין טקסט על תמונה בלי אזור שקט או צל חזק, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, לכל שקף שכבת רקע אחת בלבד בלי רקעים כפולים מוסתרים, כל סצנה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים ולא מתמונה שטוחה אחת, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, אין צורות שטוחות חצי כוח בסגנון צייר, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
+        " תגיות section.slide, אין שני שקפים סמוכים באותה קומפוזיציה, אין טקסט קטן מ־16px, אין חפיפות, כל תווית יושבת על החלק שהיא מתארת, כל טקסט קריא בקלות על מה שמאחוריו, וכל רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו ולא פתרון שחוזר בכל מצגת, כל אנימציה שייכת לשלב ומופעלת ממצבו הגלוי ולא ממטפל לחיצה נפרד, החשיפה קודמת לתנועת הסצנה בכל שלב, וכל דרכי הניווט עוברות באותה פונקציה, אין שכבות מוסתרות מתחת לאחרות, רכיבי סצנה נפרדים בשכבות עם שמות ברורים כשהם ניתנים לעריכה, לפחות תהליך מרכזי אחד מונפש באמת לאורך זמן עם שלבי ביניים ולא רק נחשף, כל הוויזואליות באותה שפה ובאותה רמת גימור וכל מקומות האיור נפתחים באותו STYLE ANCHOR בדיוק, בכל שקף נקודת מוקד אחת ומרחב נשימה, שום אות לא עולה על אות אחרת, שום תווית לא חופפת טקסט אחר, ושום מילה לא מוסתרת מאחורי איור או תמונה, והמצגת לא נראית כמו תבנית עם צבעים אחרים.",
       "החזר אך ורק את מסמך ה־HTML, בלי הסברים ובלי גדרות Markdown."
     ];
     if (opts.styleMode === "fixed" && opts.themeKey && PS.THEMES &&
@@ -197,6 +207,44 @@
       '<img data-ps-filled="' + (provider || "kept") + '"');
   }
   PS.scratchImgHasFilledSrc = imgHasFilledSrc;
+
+  /* One STYLE ANCHOR per deck: every generated illustration is
+     created independently, so the identical anchor phrase at the
+     head of every placeholder prompt is what brings them back in
+     one medium, palette, light and finish. The model writes the
+     anchor; the studio only normalizes drift between copies. */
+  PS.illustrationStyleAnchor = function (prompt) {
+    var m = String(prompt || "").match(
+      /STYLE ANCHOR:\s*([^|"]{8,300})/i);
+    return m ? m[1].replace(/\s+/g, " ").trim() : "";
+  };
+  PS.illustrationPlaceholderPrompts = function (html) {
+    var out = [], re = /<img\b[^>]*data-illustration\s*=\s*(["'])([\s\S]*?)\1[^>]*>/gi, m;
+    while ((m = re.exec(String(html || ""))) !== null)
+      if (!imgHasFilledSrc(m[0])) out.push(m[2]);
+    return out;
+  };
+  /* The deck's anchor: the most common one among placeholders. */
+  PS.deckIllustrationAnchor = function (prompts) {
+    var counts = {}, best = "", bestN = 0;
+    (prompts || []).forEach(function (prompt) {
+      var a = PS.illustrationStyleAnchor(prompt);
+      if (!a) return;
+      counts[a] = (counts[a] || 0) + 1;
+      if (counts[a] > bestN) { bestN = counts[a]; best = a; }
+    });
+    return best;
+  };
+  /* Rewrite one prompt to open with the deck anchor, keeping its
+     own scene. A prompt with a different anchor keeps its scene
+     after the pipe; a prompt with none gains the anchor in front. */
+  PS.withDeckIllustrationAnchor = function (prompt, anchor) {
+    var text = String(prompt || "").trim();
+    if (!anchor) return text;
+    if (PS.illustrationStyleAnchor(text) === anchor) return text;
+    var scene = text.replace(/^STYLE ANCHOR:\s*[^|"]*\|?\s*/i, "").trim();
+    return "STYLE ANCHOR: " + anchor + " | " + (scene || text);
+  };
 
   /* Basic safety: the deck runs in a sandboxed iframe in the studio
      and as a standalone file on export, so strip anything that
@@ -971,20 +1019,29 @@
           "(שקופיות " + onSlides.join(", ") +
           "), ניגודיות נמוכה וטקסט עלול להיעלם בתוך התמונה" });
     }
-    /* generic grey translucent boxes behind text: the look
-       that repeated across decks and was rejected */
-    var greyBoxes = 0, gm;
-    var greyRe = /background(?:-color)?\s*:\s*rgba\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*,\s*([\d.]+)\s*\)/gi;
-    while ((gm = greyRe.exec(String(html))) !== null) {
-      var gr = +gm[1], gg = +gm[2], gb = +gm[3], ga = +gm[4];
-      if (Math.max(gr, gg, gb) - Math.min(gr, gg, gb) <= 18 &&
-          ga >= 0.25 && ga <= 0.95) greyBoxes++;
-    }
-    if (greyBoxes >= 2)
-      issues.push({ code: "grey-text-boxes",
-        msg: greyBoxes + " קופסאות רקע אפורות חצי־אטומות מאחורי טקסט. " +
-          "הסר אותן: קריאות מאזור שקט בצבעי הפלטה, ניגודיות וצל חזק, " +
-          "לא מלבנים אפורים גנריים" });
+    /* Illustration unity: placeholders that will be generated
+       independently need one identical STYLE ANCHOR, or each
+       image returns in its own medium and finish and the deck
+       reads as mixed sources. A background behind words is a
+       design choice and is never flagged here. */
+    (function () {
+      var prompts = PS.illustrationPlaceholderPrompts(html);
+      if (prompts.length < 2) return;
+      var anchors = prompts.map(PS.illustrationStyleAnchor);
+      var deckAnchor = PS.deckIllustrationAnchor(prompts);
+      var missing = anchors.filter(function (a) { return !a; }).length;
+      var drifted = anchors.filter(function (a) {
+        return a && a !== deckAnchor; }).length;
+      if (missing || drifted)
+        issues.push({ code: "illustration-style-anchor",
+          msg: prompts.length + " מקומות איור בלי עוגן סגנון אחד אחיד" +
+            (missing ? " (" + missing + " בלי STYLE ANCHOR)" : "") +
+            (drifted ? " (" + drifted + " עם עוגן שונה)" : "") +
+            ": כל איור נוצר בנפרד, ובלי אותו עוגן בדיוק הם יחזרו " +
+            "במדיומים וברמות גימור שונות. כתוב עוגן אחד, מדיום, חומר, " +
+            "פלטה, אור וגימור, בראש כל מקום איור מילה במילה, וצייר " +
+            "גם את תרשימי ה־SVG באותה שפה ובאותו גימור" });
+    })();
     var underImage = PS.findScratchTextUnderImage(html);
     if (underImage.length)
       issues.push({ code: "text-under-image",
@@ -1049,6 +1106,7 @@
   var BRIDGE_LINES = [
     "(function(){",
     "var PRES=!!window.__PS_PRESENTER__;",
+    "var EDITOR=!PRES&&!!window.__PS_EDITOR__;",
     "/* Deck direction decides click zones: Hebrew RTL decks go",
     "   forward to the left, so back is the right edge. Arrows",
     "   are fixed either way: ArrowRight back, ArrowLeft fwd. */",
@@ -1247,10 +1305,10 @@
     "el.style.clipPath=o.clipPath;el.style.color=o.color;",
     "el.style.maxHeight=o.maxHeight;",
     "forceStyle(el,'opacity','0');forceStyle(el,'visibility','hidden');}",
-    "function applyOne(el,show){",
+    "function applyOne(el,show,slide){",
     "var all=[el].concat([].slice.call(el.querySelectorAll(STEP_SEL)));",
     "all.forEach(function(n){if(show)showEl(n);else hideEl(n);});",
-    "if(show)ancestorsIn(el,slides[cur]).forEach(function(a){",
+    "if(show)ancestorsIn(el,slide||slides[cur]).forEach(function(a){",
     "if(hiddenReason(a))showEl(a);});}",
     "/* Final-state guarantee: at the end of the reveal every piece of",
     "   content on the slide is visible, however the model hid it",
@@ -1273,6 +1331,32 @@
     "groups(slides[cur]).forEach(function(g,i){",
     "g.forEach(function(el){applyOne(el,i<revealed);});});",
     "if(revealed>=total())sweep(slides[cur]);else if(swept.length)unsweep();}",
+    "/* Editor: the whole slide, finished. The user edits what he",
+    "   can see, so every reveal step and every animated element",
+    "   sits in its final state and can be clicked, dragged and",
+    "   replaced. Showing only the opening state hid most of the",
+    "   slide from selection. Finite animations are finished to",
+    "   their end state; infinite ones (a breathing glow) keep",
+    "   running, they have no final state to edit. This DOM is",
+    "   editor-only: addresses are paths, so saving is unaffected,",
+    "   and the presenter still starts from the initial state. */",
+    "function finishAnimations(slide){",
+    "if(!slide||!slide.querySelectorAll)return;",
+    "[].slice.call(slide.querySelectorAll('*')).forEach(function(el){",
+    "if(!el.getAnimations)return;",
+    "try{el.getAnimations().forEach(function(a){",
+    "try{var t=a.effect&&a.effect.getTiming?a.effect.getTiming():null;",
+    "if(t&&t.iterations!==Infinity)a.finish();}catch(e){}});}",
+    "catch(e){}});}",
+    "function revealAllEditor(slide){",
+    "if(!EDITOR||!slide)return;",
+    "groups(slide).forEach(function(g){",
+    "g.forEach(function(el){applyOne(el,true,slide);});});",
+    "sweep(slide);finishAnimations(slide);}",
+    "function revealAllEditorSoon(){if(!EDITOR)return;",
+    "revealAllEditor(slides[cur]);",
+    "[80,350,900].forEach(function(ms){setTimeout(function(){",
+    "revealAllEditor(slides[cur]);},ms);});}",
     "var lastState='';",
     "function announce(){",
     "var st={type:'ps-state',index:cur,step:revealed,steps:total(),",
@@ -1287,6 +1371,7 @@
     "if(typeof window.__PS_GOTO__==='function'){window.__PS_GOTO__(cur);}",
     "else{slides.forEach(function(s,j){s.style.display=j===cur?'':'none';});}",
     "if(PRES)setRevealed(mode==='end'?total():initial());",
+    "if(EDITOR)revealAllEditorSoon();",
     "announce();setTimeout(announce,60);}",
     "/* Deck click animations (the car driving forward on the",
     "   closing slide) hang off the deck's own click handler, so a",
@@ -1528,6 +1613,7 @@
     "   for the first two seconds unless the user navigates by",
     "   keyboard; a parent ps-goto updates cur and is enforced",
     "   the same way. */",
+    "if(EDITOR){slides.forEach(revealAllEditor);revealAllEditorSoon();}",
     "var startLockUntil=Date.now()+2000;",
     "setInterval(function(){var i=visibleIndex();",
     "if(startLocked&&Date.now()<startLockUntil){if(i!==cur)gotoSlide(cur);return;}",
@@ -1735,7 +1821,7 @@
     "editing={el:el,oldText:norm(el.textContent),addr:addr};" +
     "try{parent.postMessage({type:'ps-selection',selected:true,kind:'text'," +
     "address:addr,descriptor:{tag:el.tagName,id:el.id||''," +
-    "className:String(el.className||'').replace(/ps-editing/g,'').trim()," +
+    "className:String(el.className||'').replace(/ps-editing|ps-revealed/g,'').trim()," +
     "alt:'',label:''," +
     "text:(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,80)}},'*');}catch(e){}" +
     "try{window.__PS_TEXT_EDITING__=true;}catch(e){}" +
@@ -1994,7 +2080,7 @@
     "parent.postMessage({type:'ps-selection',selected:!!el,address:addr," +
     "descriptor:el?{tag:el.tagName,id:el.id||''," +
     "className:String(el.className&&el.className.baseVal!==undefined?" +
-    "el.className.baseVal:(el.className||'')).replace(/ps-drag-selected/g,'').trim()," +
+    "el.className.baseVal:(el.className||'')).replace(/ps-drag-selected|ps-revealed/g,'').trim()," +
     "alt:(el.getAttribute&&el.getAttribute('alt'))||''," +
     "label:(el.getAttribute&&el.getAttribute('aria-label'))||''," +
     "text:(el.textContent||'').replace(/\\s+/g,' ').trim().slice(0,80)}:null},'*');}catch(e){}" +
@@ -2911,7 +2997,8 @@
       (opts && opts.presenter
         ? "window.__PS_PRESENTER__=true;window.__PS_START_STEP__=" +
           Math.max(0, parseInt(opts.startStep, 10) || 0) + ";"
-        : "") +
+        : (opts && (opts.editable || opts.thumb)
+          ? "window.__PS_EDITOR__=true;" : "")) +
       "<\/script>";
     if (/<body[^>]*>/i.test(html))
       html = html.replace(/<body[^>]*>/i, function (m) { return m + start; });
@@ -3134,10 +3221,19 @@
     var codexSkipNoted = false;
     var chain = Promise.resolve();
     var todo = matches.slice(0, 16);
+    /* Normalize every placeholder to the deck's one STYLE
+       ANCHOR before generating: copies drift, one placeholder
+       forgets it, and independently generated images then come
+       back in different media. The anchor is the model's own
+       invented language; only the drift is corrected. */
+    var deckAnchor = PS.deckIllustrationAnchor(todo.map(function (tag) {
+      return imgAttr(tag, "data-illustration");
+    }));
     todo.forEach(function (tag, i) {
       chain = chain.then(function () {
-        var prompt = imgAttr(tag, "data-illustration") ||
-          "presentation illustration";
+        var prompt = PS.withDeckIllustrationAnchor(
+          imgAttr(tag, "data-illustration") ||
+            "presentation illustration", deckAnchor);
         if (typeof opts.onProgress === "function")
           opts.onProgress(i + 1, todo.length);
         onStatus("יוצר איור " + (i + 1) + " מתוך " + todo.length +
@@ -3174,8 +3270,20 @@
               "שביקשת, אז לא שובצה תמונה ריאליסטית במקומו.");
             fail(); return null;
           }
+          /* Same unity rule for a deck language: an archive
+             photograph dropped into a plasticine / watercolour /
+             technical-drawing deck is the mixed-media failure.
+             A photographic anchor is the one language a free
+             photo can actually speak. */
+          var anchor = PS.illustrationStyleAnchor(prompt);
+          if (anchor && !/photo|photograph|documentary|clinical|realistic/i.test(anchor)) {
+            onStatus("תמונת ארכיון לא מדברת את השפה הוויזואלית " +
+              "של המצגת, אז לא שובצה תמונה ממקור אחר במקום האיור.");
+            fail(); return null;
+          }
           if (!PS.findFreeImage) { fail(); return null; }
-          var query = prompt.split(/[,.;]/)[0].split(/\s+/).slice(0, 4).join(" ");
+          var query = prompt.replace(/^STYLE ANCHOR:[^|]*\|\s*/i, "")
+            .split(/[,.;]/)[0].split(/\s+/).slice(0, 4).join(" ");
           return PS.findFreeImage(query).then(function (img) {
             if (img && img.url)
               return embedRemoteImage(img.url).then(function (src) {
@@ -3324,7 +3432,13 @@
           timeoutMs: opts.requestTimeoutMs || 300000 });
     }
     function codexCall(prompt, validate) {
-      return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl })
+      /* Whole-deck building is the quality-critical job: high
+         effort, like the car deck that set the bar. Medium effort
+         spent its budget complying with the contract and left
+         the design half-finished. Scoped edits keep their own
+         fast effort; this path is document building only. */
+      return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl,
+          effort: "high" })
         .then(function (text) {
           if (typeof validate === "function" && !validate(text)) {
             var err = new Error("Codex מקומי החזיר פלט לא תקין.");
@@ -3433,7 +3547,8 @@
           "class=\"step\" data-step לחשיפה הדרגתית, והערות דובר ב־<aside class=\"notes\">.",
         "השתמש באותו עולם חזותי של המצגת הקיימת אבל בקומפוזיציות שונות זו מזו. " +
           "גוף טקסט לפחות 18px, תוויות לפחות 16px, ניגודיות גבוהה, בלי חפיפות, " +
-          "ואסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק.",
+          "קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
+        VISUAL_LANGUAGE_LINES.join("\n"),
         CHOREOGRAPHY_LINES.join("\n"),
         MECHANISM_LINES.join("\n"),
         COMPOSITION_LINES.join("\n"),
@@ -3492,7 +3607,7 @@
          text), not left to a model rewrite that may keep it. */
       var backdrop = PS.fixScratchTextOnImageContrast(html);
       var backdropNote = backdrop.fixed
-        ? " נוסף רקע מאחורי " + backdrop.fixed +
+        ? " נוספה הילת קריאות ל־" + backdrop.fixed +
           " טקסטים שישבו על תמונה בלי הגנת קריאות."
         : "";
       html = backdrop.html;
@@ -3506,8 +3621,8 @@
       var fixPrompt = [
         "אתה עורך ביקורת עצמית למצגת HTML. נמצאו הליקויים הבאים:",
         issueText,
-        "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, ואסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק,",
-        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני.",
+        "תקן אותם במסמך: קריאות, ניגודיות, תוויות גדולות וברורות על החלקים, בלי חפיפות ובלי גלישה, קריאות בקלות על מה שמאחורי הטקסט, רקע מאחורי מילים מעוצב מהפלטה והחומר של המצגת הזו,",
+        "בדיוק " + slideCount + " שקופיות section.slide, ושמור על העיצוב הייחודי ועל החוזה הטכני. יש לך חופש מלא באופן התיקון; הכיוון הוא איכות ואחידות של שפה ויזואלית אחת בכל המצגת, לא רשימת איסורים.",
         "החזר אך ורק את מסמך ה־HTML המלא המתוקן.", "", html
       ].join("\n");
       return generate(fixPrompt, "הביקורת העצמית מתקנת ליקויים במצגת…")
@@ -3528,7 +3643,7 @@
               ? ". נשארו: " + after.issues.map(function (i) { return i.msg; }).join("; ")
               : ". אחרי התיקון לא נשארו ליקויים.") + backdropNote +
             (refixed.fixed
-              ? " נוסף רקע מאחורי " + refixed.fixed +
+              ? " נוספה הילת קריאות ל־" + refixed.fixed +
                 " טקסטים על תמונה גם אחרי תיקון המודל."
               : "") };
         })
@@ -3872,13 +3987,97 @@
     return { kind: "slide", slideIndex: target.index, count: count };
   };
 
+
+  /* ---- edit verification: applied, or openly failed ----
+     An edit that returns the element unchanged, or returns a
+     cosmetic underline when the user asked for a line under the
+     words that fills in proportion to the percent, used to be
+     accepted and reported as success. The user saw nothing
+     change. Now the result is checked against the request
+     before it is accepted: unchanged output and a missing
+     percent-fill mechanism get one repair attempt with the
+     failure named, then the edit fails openly with the deck
+     untouched, and the other provider gets its turn. */
+  function normalizeEditHtml(html) {
+    return String(html || "")
+      .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/\s+/g, " ").trim();
+  }
+  function percentsIn(text) {
+    var out = [], m, re = /(\d+(?:\.\d+)?)\s*%/g;
+    var plain = String(text || "").replace(/<[^>]*>/g, " ");
+    while ((m = re.exec(plain)) !== null) {
+      var v = parseFloat(m[1]);
+      if (v >= 0 && v <= 100 && out.indexOf(v) < 0) out.push(v);
+    }
+    return out;
+  }
+  /* "הקו מתחת למילים מלא ככמות האחוזים בצורה ויזואלית": a line
+     or bar that fills in proportion to a percent. The percent
+     itself may live in the words being edited, not the request. */
+  PS.percentFillEdit = function (instruction, originalHtml) {
+    var t = String(instruction || "");
+    var wantsPercent = /אחוז|אחוזים|%|percent/i.test(t);
+    var wantsFill = /מלא|ממלא|מתמלא|מילוי|קו|פס|בר|מתחת|underline|fill|bar|progress/i.test(t);
+    if (!wantsPercent || !wantsFill) return null;
+    var fromRequest = percentsIn(t);
+    var fromOriginal = percentsIn(originalHtml);
+    return { percent: fromRequest.length ? fromRequest[0]
+      : (fromOriginal.length === 1 ? fromOriginal[0] : null),
+      percents: fromOriginal };
+  };
+  function percentFillPresent(html, percent) {
+    var src = String(html || "");
+    var values = percent != null ? [percent]
+      : percentsIn(src);
+    if (!values.length) return false;
+    return values.some(function (v) {
+      var p = String(v).replace(".", "\\.");
+      var ratio = String(Math.round(v) / 100).replace(".", "\\.");
+      var mech = new RegExp(
+        "(width|inline-size|background-size|max-width|flex-basis)" +
+        "\\s*:\\s*" + p + "\\s*%" +
+        "|linear-gradient\\([^)]*" + p + "\\s*%" +
+        "|scaleX\\(\\s*" + ratio + "\\s*\\)" +
+        "|--[-\\w]*(fill|percent|progress|value)[-\\w]*\\s*:\\s*" + p + "\\s*%" +
+        "|data-(fill|percent|value)\\s*=\\s*[\"']" + p + "[\"']", "i");
+      if (!mech.test(src)) return false;
+      /* and something that reads as the line/bar itself */
+      return /fill|track|bar|progress|underline|meter|gauge/i.test(src) ||
+        /border-bottom|background\s*:\s*linear-gradient/i.test(src);
+    });
+  }
+  PS.verifyScratchEditApplied = function (instruction, before, after) {
+    var pf = PS.percentFillEdit(instruction, before);
+    if (pf) {
+      if (percentFillPresent(after, pf.percent))
+        return { ok: true };
+      return { ok: false, code: "percent-fill-missing",
+        reason: "הקו לא ממולא ככמות האחוזים" +
+          (pf.percent != null ? " (" + pf.percent + "%)" : "") +
+          ": אין בתוצאה מנגנון מילוי ברוחב האחוז" };
+    }
+    if (normalizeEditHtml(before) === normalizeEditHtml(after))
+      return { ok: false, code: "unchanged",
+        reason: "המודל החזיר את התוכן בלי שום שינוי" };
+    return { ok: true };
+  };
+  function percentFillPromptLines(instruction, originalHtml) {
+    var pf = PS.percentFillEdit(instruction, originalHtml);
+    if (!pf) return [];
+    var p = pf.percent != null ? pf.percent : "<האחוז שבטקסט>";
+    return [
+      "- יישום קונקרטי לבקשה הזו: מתחת למילים יש קו־מסלול ברוחב מלא של שורת הטקסט, ובתוכו מילוי שרוחבו בדיוק " + p + "% מרוחב המסלול, כך שהמילוי מראה את כמות האחוזים בצורה ויזואלית. מבנה לדוגמה: <span class=\"percent-line\"><span class=\"percent-fill\" style=\"width:" + p + "%\"></span></span> עם CSS ממוקד: המסלול display:block, גובה וצבע רקע חלש מהפלטה, המילוי display:block, גובה מלא, צבע הדגשה מהפלטה, ומעבר width או transform כשלב נחשף. קו תחתון רגיל, text-decoration או border-bottom אחיד אינם מילוי כמות האחוזים ולא יתקבלו. האחוז עצמו נשאר כתוב במילים כמו שהוא."
+    ];
+  }
+
   var SCOPED_EDIT_RULES = [
     "- שנה אך ורק את מה שהתבקש. שום שינוי נוסף: לא ניסוח, לא צבע, לא מיקום, לא גודל, לא אנימציה ולא תוכן שלא התבקש במפורש. אם לא בטוח, השאר כמו שהוא.",
-    "- שמור על העולם החזותי הקיים: אותם צבעים, טיפוגרפיה, חומריות, תאורה ופרספקטיבה כמו בהקשר שסופק. בלי מראה גנרי של AI: בלי גרדיאנט סגול, בלי צורות שטוחות בסגנון צייר, עם גרדיאנט, הצללה ועומק.",
+    "- שמור על השפה הוויזואלית הקיימת של המצגת: אותם צבעים, טיפוגרפיה, חומריות, תאורה, פרספקטיבה ורמת גימור כמו בהקשר שסופק, כדי שהשינוי יישב בתוך המצגת ולא ייראה ממקור אחר. בתוך השפה הזו יש לך חופש מלא באופן הביצוע.",
     "- שמור על שלבי class=\"step\" data-step ועל אנימציות קיימות כפי שהן, אלא אם השינוי עצמו נוגע בהן. אנימציה שייכת לשלב ומופעלת ממצבו הגלוי, לא ממטפל click נפרד.",
-    "- תוויות לפחות 16px על החלק שהן מתארות, גוף טקסט לפחות 18px, ניגודיות גבוהה, בלי חפיפת אותיות ובלי גלישה. אסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק.",
+    "- תוויות לפחות 16px על החלק שהן מתארות, גוף טקסט לפחות 18px, ניגודיות גבוהה, בלי חפיפת אותיות ובלי גלישה. קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
     "- בלי קבצים חיצוניים, בלי fetch/iframe/טפסים/onclick, בלי script חדש. CSS חדש רק בתוך <style> אחד עם סלקטורים ממוקדים לאלמנט או לשקף הזה בלבד, לא סלקטורים גלובליים.",
-    "- איורים מוטמעים הוחלפו במצייני מקום data:image/svg+xml,ps-asset-N: שמור כל מציין כזה בדיוק כפי שהוא, אל תשנה ואל תמציא מציינים. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו. סצנה חדשה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים, מתואמים כשלם, לא תמונה שטוחה אחת."
+    "- איורים מוטמעים הוחלפו במצייני מקום data:image/svg+xml,ps-asset-N: שמור כל מציין כזה בדיוק כפי שהוא, אל תשנה ואל תמציא מציינים. איור חדש שנדרש מהשינוי: <img data-illustration=\"STYLE ANCHOR: <השפה הוויזואלית הקיימת של המצגת באנגלית> | <תיאור סצנה ספציפית באנגלית, בלי טקסט באיור>\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו. סצנה חדשה בנויה מרכיבים נפרדים בשכבות עם שמות ברורים, מתואמים כשלם."
   ];
 
   PS.buildScratchElementEditPrompt = function (deck, instruction, scope,
@@ -3901,8 +4100,9 @@
       "כללים מחייבים:",
       "- החזר אך ורק את האלמנט החלופי אחד, באותו מקום ובאותו גודל ומיקום כלליים, כך שייכנס בדיוק במקום האלמנט הקיים בלי לשבור את הפריסה. אפשר להקדים <style> אחד ממוקד לאלמנט. בלי section.slide, בלי מסמך HTML, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על ה־class, ה־id, ה־style, ה־data-step והממדים הקיימים של האלמנט, אלא אם השינוי עצמו מחייב לשנות אותם. המערכת ממזגת אותם בחזרה אם שכחת, אבל אל תסמוך על זה.",
-      "- אם הבקשה היא החלפה לאיור בכל חומר או סגנון (ריאליסטי, פלסטלינה, צבעי מים, לגו וכל סגנון אחר), אסור להחזיר SVG ואסור לצייר את האובייקט בקוד, גם לא SVG קצר: החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית כולל החומר והסגנון, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור בשרשרת האיורים ותשבץ אותו.",
-    ].concat(SCOPED_EDIT_RULES).concat([
+      "- אם הבקשה היא החלפה לאיור בכל חומר או סגנון (ריאליסטי, פלסטלינה, צבעי מים, לגו וכל סגנון אחר), ההחלפה היא תמונה, אז החזר אך ורק <img data-illustration=\"תיאור סצנה ספציפית באנגלית כולל החומר והסגנון, בלי טקסט באיור\" alt=\"תיאור בעברית\"> עם ה־class והממדים של האלמנט הקיים, והמערכת תיצור את האיור בשרשרת האיורים ותשבץ אותו.",
+    ].concat(SCOPED_EDIT_RULES)
+      .concat(percentFillPromptLines(instruction, elementHtml)).concat([
       "",
       "CSS קיים שרלוונטי לאלמנט הזה בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
       relevantCss || "(אין)",
@@ -3924,7 +4124,8 @@
       "כללים מחייבים:",
       "- החזר אך ורק את השקופית החלופית אחת, <section class=\"slide\" data-slide>...</section>, בלי מסמך HTML, בלי שקופיות נוספות, בלי הסברים ובלי גדרות Markdown.",
       "- שמור על מבנה, קומפוזיציה, טקסטים, הערות aside.notes ושלבי חשיפה שלא התבקש לשנות, מילה במילה ככל האפשר. שכבת רקע אחת בלבד לשקף.",
-    ].concat(SCOPED_EDIT_RULES).concat([
+    ].concat(SCOPED_EDIT_RULES)
+      .concat(percentFillPromptLines(instruction, slideHtml)).concat([
       "",
       "CSS קיים שרלוונטי לשקופית הזו בלבד (הוא נשאר במצגת, לא להחזיר אותו):",
       relevantCss || "(אין)",
@@ -3960,7 +4161,8 @@
       COMPOSITION_LINES.join("\n"),
       LAYERED_SCENE_LINES.join("\n"),
       "- תמונות קיימות נשארות בדיוק כמו שהן, אותו src ואותו alt, בלי data-illustration. שימו לב: איורים מוטמעים הוחלפו במצייני מקום קצרים מהצורה data:image/svg+xml,ps-asset-N כדי שהבקשה תהיה קטנה; כל מציין כזה הוא תמונה אמיתית במצגת, שמרו את ה־src שלו בדיוק כפי שהוא, אל תשנו, אל תמחקו ואל תמציאו מציינים חדשים, והמערכת תחזיר את התמונה המקורית אחרי העריכה. איור חדש שנדרש מהשינוי: <img data-illustration=\"תיאור סצנה ספציפית באנגלית, בלי טקסט באיור\" alt=\"תיאור בעברית\"> בלי src, והמערכת תשבץ אותו.",
-      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, ואסור קופסאות רקע אפורות או חצי־אטומות מאחורי טקסט; קריאות מאזור שקט, ניגודיות וצל חזק.",
+      "- קריאות: גוף טקסט לפחות 18px, תוויות לפחות 16px על החלקים שהן מתארות, ניגודיות גבוהה, בלי חפיפות ובלי גלישה מהשקף, קריאות בקלות על מה שמאחורי הטקסט; רקע מאחורי מילים, אם יש, מעוצב מהפלטה והחומר של המצגת הזו.",
+      percentFillPromptLines(instruction, deck.html).join("\n"),
       (PS.styleGuidePrompt ? PS.styleGuidePrompt() : ""),
       "",
       "לפני החזרה בדוק: השינוי באמת יושם, מספר השקופיות נכון, ושום דבר אחר לא השתנה בלי סיבה.",
@@ -4220,10 +4422,11 @@
     var textTag = TEXT_TAG.test(String(d.tag || "").toUpperCase());
     var textClass = /(label|title|caption|heading|text)/i
       .test(d.className || "");
-    if ((scope.kind === "element" && (textTag || textClass ||
+    if (!PS.percentFillEdit(t, "") &&
+        ((scope.kind === "element" && (textTag || textClass ||
           TEXT_REQUEST.test(t))) ||
         (scope.kind === "slide" && TEXT_REQUEST.test(t) &&
-          !/(אנימצי|מבנה|קומפוזיצי|animation|layout)/i.test(t)))
+          !/(אנימצי|מבנה|קומפוזיצי|animation|layout)/i.test(t))))
       return { kind: "text-fast",
         reason: "אלמנט טקסט מוחלף בטקסט: שינוי טקסט או פונט " +
           "לא צריך Codex, מודל מהיר מספיק" };
@@ -4240,7 +4443,7 @@
     var t = String(instruction || "").trim();
     if (PS.illustrationReplacementEdit(t, null))
       return { size: "small", reason: "החלפת אלמנט באיור בשרשרת האיורים" };
-    if (TEXT_REQUEST.test(t) &&
+    if (!PS.percentFillEdit(t, "") && TEXT_REQUEST.test(t) &&
         !/(כל המצגת|בכל השקופיות|every slide|whole deck)/i.test(t))
       return { size: "small", reason: "שינוי טקסט או פונט ממוקד" };
     /* Hard-structural requests are large no matter what. But a
@@ -4248,7 +4451,8 @@
        attribute change to the strong model: "שהמכונית לאורך כל
        המצגת תהיה אדומה" is a color change, and classifying it
        large sent it to overloaded Hydrogen and a 429. */
-    var hard = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|add a slide|new diagram/i.test(t);
+    var hard = /בנה מחדש|לבנות מחדש|עיצוב מחדש|שנה את המבנה|מבנה חדש|הוסף שקופית|שקופית נוספת|עוד שקף|מחק שקופית|הסר שקופית|פחות שקף|סיפור חדש|אנימצי|חשיפה הדרגתית|תרשים חדש|איור חדש|תמונה חדשה|redesign|rebuild|restructure|add a slide|new diagram/i.test(t) ||
+      !!PS.percentFillEdit(t, "");
     if (hard)
       return { size: "large", reason: "בקשה מבנית או מורכבת" };
     var scope = /כל המצגת|בכל השקופיות|כל השקפים|לאורך כל|every slide|whole deck/i.test(t);
@@ -4572,19 +4776,50 @@
               originalCount);
       }
       if (cancelled()) return Promise.reject(cancelError());
-      return providerCall(prompt, function (text) {
-        return !!extract(text);
-      }, { mode: scope.kind,
-           effort: editSize.size === "small" ? "minimal" : "medium" })
-      .then(function (text) {
-        if (cancelled()) throw cancelError();
-        var replacement = extract(text);
-        if (!replacement)
-          throw new Error("המודל לא החזיר " +
-            (scope.kind === "element" ? "אלמנט חלופי אחד" :
-              "שקופית חלופית אחת") + ", המצגת לא שונתה.");
-        replacement = PS.restoreScratchAssets(replacement, compact.assets);
-        replacement = PS.restoreFilledIllustrations(fragment, replacement);
+      /* Applied or openly failed: verify the replacement against
+         the request, one repair attempt with the failure named,
+         then reject. Accepting an unchanged element or a plain
+         underline for a percent-fill request and reporting
+         success is exactly what the user caught. */
+      function attempt(repairReason) {
+        var fullPrompt = repairReason
+          ? prompt + "\n\nהניסיון הקודם לא יישם את הבקשה: " +
+            repairReason + ". יישם עכשיו את הבקשה בפועל, " +
+            "\"" + instruction + "\", והחזר את ה" +
+            (scope.kind === "element" ? "אלמנט" : "שקופית") +
+            " עם השינוי נראה בקוד."
+          : prompt;
+        return providerCall(fullPrompt, function (text) {
+          return !!extract(text);
+        }, { mode: scope.kind,
+             effort: editSize.size === "small" ? "minimal" : "medium" })
+        .then(function (text) {
+          if (cancelled()) throw cancelError();
+          var replacement = extract(text);
+          if (!replacement)
+            throw new Error("המודל לא החזיר " +
+              (scope.kind === "element" ? "אלמנט חלופי אחד" :
+                "שקופית חלופית אחת") + ", המצגת לא שונתה.");
+          replacement = PS.restoreScratchAssets(replacement, compact.assets);
+          replacement = PS.restoreFilledIllustrations(fragment, replacement);
+          var verdict = PS.verifyScratchEditApplied(
+            instruction, fragment, replacement);
+          if (!verdict.ok) {
+            if (!repairReason) {
+              onStatus("המודל לא יישם את הבקשה (" + verdict.reason +
+                "), מנסים שוב עם הכשל מפורש…");
+              return attempt(verdict.reason);
+            }
+            var err = new Error("העריכה לא יושמה: " + verdict.reason +
+              ". המצגת לא שונתה.");
+            err.code = "EDIT_NOT_APPLIED";
+            throw err;
+          }
+          return replacement;
+        });
+      }
+      return attempt(null)
+      .then(function (replacement) {
         var fillOpts = Object.assign({}, opts, {
           companionAvailable: companionAvailable,
           backgroundColor: PS.scratchSlideBackground(src,
@@ -4613,9 +4848,34 @@
       var prompt = PS.buildScratchEditPrompt(
         Object.assign({}, deck, { html: compact.html }),
         instruction, opts.slideIndex);
-      return generate(prompt, plannerLabel === "Codex מקומי"
-        ? "Codex מקומי מיישם את השינוי על המצגת הקיימת…"
-        : plannerLabel + " מיישם את השינוי על המצגת הקיימת…")
+      function attemptDeck(repairReason) {
+        var fullPrompt = repairReason
+          ? prompt + "\n\nהניסיון הקודם לא יישם את הבקשה: " +
+            repairReason + ". יישם עכשיו את הבקשה בפועל, \"" +
+            instruction + "\", והחזר את המסמך עם השינוי נראה בקוד."
+          : prompt;
+        return generate(fullPrompt, plannerLabel === "Codex מקומי"
+          ? "Codex מקומי מיישם את השינוי על המצגת הקיימת…"
+          : plannerLabel + " מיישם את השינוי על המצגת הקיימת…")
+        .then(function (html) {
+          var restored = PS.restoreScratchAssets(html, compact.assets);
+          var verdict = PS.verifyScratchEditApplied(
+            instruction, deck.html, restored);
+          if (!verdict.ok) {
+            if (!repairReason) {
+              onStatus("המודל לא יישם את הבקשה (" + verdict.reason +
+                "), מנסים שוב עם הכשל מפורש…");
+              return attemptDeck(verdict.reason);
+            }
+            var err = new Error("העריכה לא יושמה: " + verdict.reason +
+              ". המצגת לא שונתה.");
+            err.code = "EDIT_NOT_APPLIED";
+            throw err;
+          }
+          return html;
+        });
+      }
+      return attemptDeck(null)
       .then(function (html) {
         var count = PS.countScratchSlides(html);
         var wantsCountChange = /הוסף|הוסיפ|מחק|הסר|שקופית נוספת|עוד שקף|פחות שקף/.test(instruction);

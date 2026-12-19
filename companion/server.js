@@ -43,12 +43,16 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    that ends without an image is retried once inside the server
    with the flag forced and slightly higher effort before the
    studio ever falls back to the free providers. */
-/* v8: brief fidelity. The user's exact request dominates the
+/* v9: whole-deck building runs at high effort by default and
+   the fields prompt gives creative freedom with one visual
+   language per deck, instead of a design ban list. Scoped
+   fragment edits keep the effort the studio sends.
+   v8: brief fidelity. The user's exact request dominates the
    illustration brief (a plasticine heart must come back
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 8;
+const COMPANION_VERSION = 9;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
 const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
@@ -935,12 +939,14 @@ function buildHtmlPromptFromFields(body) {
     "User request: \"" + String(body.request || "").trim() + "\"",
     body.audience ? "Audience: " + String(body.audience).trim() : "",
     "Exactly " + slideCount + " slides. Write in the language of the request (Hebrew: lang=\"he\" dir=\"rtl\").",
-    "Never the same structure twice: no fixed header/footer/kicker/folio on every slide, no ghost letters behind everything, no identical label chips, no purple gradient, no glassy generic panels, no emoji headings, no rule-of-three everywhere. Every slide a different composition from its neighbour, at least four composition types across the deck. The visual explains the content itself: layered diagrams built part by part, cutaways with labels on the parts, processes that advance. Labels look like part of the specific diagram, at least 16px, body text at least 18px, high contrast, nothing overflowing or overlapping.",
+    "You have complete creative freedom: no design ban list. Any tool, a background behind words, a panel, a gradient, giant letters, a chip label, is legitimate when it is born from this specific deck and designed from its palette and material. The only direction is quality, a deck that looks built by a top content designer for this exact topic. A solution repeated unchanged in every deck, whatever the topic, is the sign the freedom went unused. Composition follows the content of each slide; a repeated structure that truly serves the story is a legitimate choice.",
+    "One visual language for the whole deck, invented for this topic before coding: one medium and material, an exact palette, one light and shadow direction, one finish level, a recurring motif or character, one label treatment. Compositions change slide to slide, the language stays the same, so the deck reads as one work and not slides from different sources. SVG diagrams are drawn in the same medium, line, shading, texture and palette as generated images, at the same finish. The medium itself is free, plasticine, watercolour, technical drawing, paper collage, documentary photography, realistic render; when the image is the evidence itself, a clinical finding that must be seen as it is, photography can be the language of the whole deck, with diagrams and labels integrated into it instead of a second language landing mid-deck.",
+    "The visual explains the content itself: layered diagrams built part by part, cutaways with labels on the parts, processes that advance over time with intermediate stages. Labels sit on the parts they describe, at least 16px, body text at least 18px, readable easily on whatever is behind it, nothing overflowing, overlapping or hidden behind an illustration.",
     "Staged reveal: elements with class=\"step\" and data-step=\"1\",\"2\",... are revealed on click/arrow before moving to the next slide.",
     "Technical contract: one complete HTML document, all CSS in one <style>, all JS in one <script> at the end of body, no external files except Google Fonts. Each slide is exactly one <section class=\"slide\" data-slide>, " + slideCount + " of them, no nested sections, each 1280x720 and scaled to screen by the document itself. Navigation: arrows, space, click, touch; forward reveals the next step first. Expose window.__PS_GOTO__(i) to jump to slide i in its initial state, postMessage({type:'ps-slide',index:i},'*') on every slide change, start from window.__PS_START__ if set. No fetch, no forms, no iframes, no external links, no onclick attributes, addEventListener only.",
-    "Visuals: draw diagrams as inline SVG with labels in the deck language on the parts. Where a painted illustration truly helps, put <img data-illustration=\"one specific scene in English, no text in the image\" alt=\"...\"> with no src; the studio generates and embeds it. At most one per slide, not on every slide.",
+    "Visuals: diagrams as inline SVG with labels in the deck language on the parts, drawn in the deck's one visual language. Where a generated illustration helps, put <img data-illustration=\"STYLE ANCHOR: <the identical anchor phrase in every placeholder: medium, material, palette, light, finish> | <the specific scene in English, no text in the image>\" alt=\"...\"> with no src; the studio generates and embeds it. The anchor is word-for-word identical in every placeholder, only the scene changes, because each image is generated independently and the anchor is what brings them back from the same hand. An illustration can be background, atmosphere or the central subject itself, as the slide asks.",
     "Speaker notes of 2-3 sentences per slide inside <aside class=\"notes\">, hidden while presenting. <title> with the deck name.",
-    "Before returning, check yourself: exactly " + slideCount + " section.slide elements, no two adjacent slides with the same composition, no text under 16px, no overlaps, every label on the part it describes, and the deck does not look like a template in different colours.",
+    "Before returning, check yourself: exactly " + slideCount + " section.slide elements, no text under 16px, no overlaps, every label on the part it describes, every visual in the same language at the same finish, every illustration placeholder opening with the identical STYLE ANCHOR, and nothing in the deck that could move unchanged into a deck on another topic.",
     "Return ONLY the HTML document, no explanations, no Markdown fences."
   ];
   return lines.filter(Boolean).join("\n");
@@ -977,7 +983,8 @@ async function buildHtmlWithCodex(body, opts) {
     ? body.mode : "document";
   const effort = ["minimal", "low", "medium", "high"].includes(body.effort)
     ? body.effort
-    : (process.env.PRESENTATION_STUDIO_BUILD_EFFORT || "medium");
+    : (process.env.PRESENTATION_STUDIO_BUILD_EFFORT ||
+       (mode === "document" ? "high" : "medium"));
   const instruction = mode === "document" ? [
     "Build a complete presentation as one standalone HTML document, exactly as the brief asks.",
     "Do not create or edit files. Do not use image generation; illustration placeholders and inline SVG only.",

@@ -154,8 +154,8 @@
       illustrationStyle: style || id.illustrationStyle,
       motif: "one recurring subject-derived shape, used sparingly",
       layoutEnergy: "poster",
-      avoid: ["purple-indigo gradients", "glass panels", "pill labels",
-              "generic geometric blobs", "sparkles"]
+      avoid: ["solutions borrowed unchanged from other decks",
+              "a second visual language mid-deck"]
     };
   }
 
@@ -459,9 +459,10 @@
         ", surface " + (p.surface || "") + ", ink " + (p.ink || "") +
         ", accent " + (theme ? theme.accent : p.accent || "") +
         ", secondary " + (theme ? theme.accent2 : p.accent2 || "") +
-        ". Stay inside this palette; muted and tasteful, never neon.",
-      "Avoid: " + (brief.avoid || []).join(", ") +
-        ", purple-indigo gradients, glassy panels, pill-shaped labels, decorative side bars, sparkles and generic geometric blobs."
+        ". Stay inside this palette, so every image belongs to the same deck.",
+      "The deck's own direction, invented for this topic: " +
+        (brief.avoid || []).join(", ") +
+        ". Creative freedom inside this identity; a solution that could move unchanged into any other deck was not invented for this one."
     ];
   };
 
@@ -472,15 +473,15 @@
     if (compact) return [
       "יד חופשית בסגנון: החזר גם styleBrief קצר שהמצאת למצגת הזו לפי הנושא" +
         (audience ? " והקהל (" + audience + ")" : "") +
-        ": {\"name\":\"שם קצר\",\"concept\":\"משפט אחד\",\"palette\":{\"background\":\"#hex\",\"surface\":\"#hex\",\"ink\":\"#hex\",\"muted\":\"#hex\",\"accent\":\"#hex\",\"accent2\":\"#hex\"},\"typography\":{\"display\":\"serif|editorial|grotesque|humanist|rounded\",\"body\":\"humanist|grotesque|editorial\",\"headlineWeight\":900,\"headlineScale\":1.05,\"tracking\":\"tight|normal|wide\"},\"material\":\"in English\",\"composition\":\"in English\",\"illustrationStyle\":\"in English\",\"motif\":\"in English\",\"avoid\":[\"...\"]}. פלטה עם ניגודיות קריאה, בלי גרדיאנט סגול ובלי סימני AI גנריים."
+        ": {\"name\":\"שם קצר\",\"concept\":\"משפט אחד\",\"palette\":{\"background\":\"#hex\",\"surface\":\"#hex\",\"ink\":\"#hex\",\"muted\":\"#hex\",\"accent\":\"#hex\",\"accent2\":\"#hex\"},\"typography\":{\"display\":\"serif|editorial|grotesque|humanist|rounded\",\"body\":\"humanist|grotesque|editorial\",\"headlineWeight\":900,\"headlineScale\":1.05,\"tracking\":\"tight|normal|wide\"},\"material\":\"in English\",\"composition\":\"in English\",\"illustrationStyle\":\"in English\",\"motif\":\"in English\",\"avoid\":[\"...\"]}. פלטה עם ניגודיות קריאה, שנובעת מהנושא עצמו."
     ];
     return [
       "יד חופשית בסגנון, וזה חלק מרכזי מהמשימה: אין ערכת עיצוב קבועה מראש. המצא כיוון אמנותי ייחודי למצגת הספציפית הזו, שנובע מהנושא" +
         (audience ? " ומהקהל: " + audience : " ומהקהל שאליו היא מיועדת לפי הבקשה") +
         ". לא סגנון שמתאים לכל מצגת, אלא שפה שרק המצגת הזו הייתה מקבלת: חומר, מקום, תקופה, כלי עבודה או דימוי מהעולם של הנושא עצמו.",
       "החזר styleBrief מובנה לצד השקפים: {\"name\":\"שם קצר לכיוון, בשפת המצגת\",\"concept\":\"משפט אחד: מה הרעיון החזותי ולמה הוא נובע מהנושא ומהקהל\",\"palette\":{\"background\":\"#hex\",\"surface\":\"#hex\",\"ink\":\"#hex\",\"muted\":\"#hex\",\"accent\":\"#hex\",\"accent2\":\"#hex\"},\"typography\":{\"display\":\"serif|editorial|grotesque|humanist|rounded\",\"body\":\"humanist|grotesque|editorial|rounded\",\"headlineWeight\":700-900,\"headlineScale\":0.92-1.18,\"tracking\":\"tight|normal|wide\"},\"material\":\"חומריות באנגלית, למשל brushed steel and warm paper grain\",\"composition\":\"הרגל קומפוזיציה באנגלית\",\"illustrationStyle\":\"מדיום איור ספציפי באנגלית\",\"motif\":\"מוטיב חוזר מהנושא באנגלית\",\"avoid\":[\"מה לא לעשות במצגת הזו\"]}",
-      "כללי פלטה: ink על background חייב להיות קריא בקלות (ניגודיות גבוהה), accent אחד דומיננטי ולא שני צבעים שצועקים, surface קרוב לרקע אבל נבדל ממנו. בלי גרדיאנט סגול-אינדיגו, בלי פאנלי זכוכית, בלי תוויות pill, בלי פס צבעוני בצד כל כרטיס, בלי ניצוצות ובלי צורות מופשטות גנריות.",
-      "אסור ברירת המחדל: לא רקע כהה כחול-נייבי עם זהב וסריף, ולא שום פלטה מהדוגמאות שבפרומפט. בחר במודע בהיר או כהה, וגוון שנובע מהנושא עצמו (למזגן למשל קרח, נחושת ופלסטיק לבן; למנוע שמן ופלדה). אם הפלטה שלך דומה לערכת עיצוב קבועה קיימת, היא תידחה ותשונה אוטומטית. הטיפוגרפיה והקומפוזיציה חייבות להשתנות יחד עם הפלטה, לא רק הצבעים.",
+      "פלטה: ink על background קריא בקלות, accent אחד דומיננטי, surface קרוב לרקע אבל נבדל ממנו. כל כלי עיצובי לגיטימי כשהוא נולד מהמצגת הזו; מה שמחליש אותה הוא פתרון שחוזר בדיוק בכל מצגת בלי קשר לנושא.",
+      "בחר במודע בהיר או כהה, וגוון שנובע מהנושא עצמו (למזגן למשל קרח, נחושת ופלסטיק לבן; למנוע שמן ופלדה), לא פלטה מהדוגמאות שבפרומפט ולא ברירת מחדל שמתאימה לכל נושא. הטיפוגרפיה והקומפוזיציה נולדות יחד עם הפלטה, לא רק הצבעים מתחלפים.",
       "ה־styleBrief מחייב את כל השקפים: ה־visualPlan, תיאורי הסצנות וסגנון האיור של כל שקף נכתבים בתוך אותה שפה, כך שהמצגת עקבית אבל לא גנרית. visualStyle, אם תחזיר אותו, יהיה זהה ל־illustrationStyle שב־brief.",
       "נועז, לא רק פלטה אחרת: כותרות דרמטיות וגדולות (headlineScale בין 1.1 ל־1.45), קומפוזיציה שונה משקף לשקף, מוטיב ויזואלי אחד שחוזר בכל המצגת, ואיור גדול שממלא את השקף במקום תמונה קטנה במרכז עם הרבה ריק. layoutEnergy בוחר את האנרגיה: poster לכותרות ענק ובלוקי צבע, bleed לאיור שמגיע לקצה השקף, editorial לעמוד מגזין, technical לתרשים מדוד. אם כל השקפים נראים כמו אותה תבנית בצבעים אחרים, זה כשלון."
     ];
