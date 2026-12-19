@@ -73,16 +73,28 @@
     PS.refreshHistoryButtons();
   };
   PS.undo = function () {
-    if (!PS.state.history.length) return;
+    if (!PS.state.history.length) {
+      if (PS.toast) PS.toast("אין מה לבטל: ההיסטוריה ריקה");
+      PS.refreshHistoryButtons();
+      return false;
+    }
     PS.state.future.push(JSON.stringify(PS.state.deck));
     PS.state.deck = JSON.parse(PS.state.history.pop());
     PS.afterDeckReplace();
+    if (PS.toast) PS.toast("בוטל. Ctrl+Y או כפתור שחזור מחזירים");
+    return true;
   };
   PS.redo = function () {
-    if (!PS.state.future.length) return;
+    if (!PS.state.future.length) {
+      if (PS.toast) PS.toast("אין מה לשחזר");
+      PS.refreshHistoryButtons();
+      return false;
+    }
     PS.state.history.push(JSON.stringify(PS.state.deck));
     PS.state.deck = JSON.parse(PS.state.future.pop());
     PS.afterDeckReplace();
+    if (PS.toast) PS.toast("שוחזר");
+    return true;
   };
   PS.afterDeckReplace = function () {
     var n = PS.state.deck.slides.length;
@@ -94,9 +106,16 @@
     PS.autosave();
   };
   PS.refreshHistoryButtons = function () {
-    var u = document.getElementById("undoBtn"), r = document.getElementById("redoBtn");
-    if (u) u.disabled = !PS.state.history.length;
-    if (r) r.disabled = !PS.state.future.length;
+    /* Labeled undo/redo buttons live in the top bar and in the
+       editor toolbar: a visible path that always works, even
+       when keyboard focus is somewhere Ctrl+Z cannot reach. */
+    if (!document.querySelectorAll) return;
+    document.querySelectorAll(".undo-btn, #undoBtn").forEach(function (b) {
+      b.disabled = !PS.state.history.length;
+    });
+    document.querySelectorAll(".redo-btn, #redoBtn").forEach(function (b) {
+      b.disabled = !PS.state.future.length;
+    });
   };
 
   /* ---- persistence ----

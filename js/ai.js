@@ -333,45 +333,59 @@
     });
   }
 
-  /* Raw-text model call for from-scratch HTML building, with the
-     same overload recovery chain as outline planning. */
-  PS.callAiText = function (provider, key, model, prompt, onStatus, opts) {
-    opts = opts || {};
-    var callOpts = { retryDelays: opts.retryDelays,
-      label: opts.retryLabel,
-      timeoutMs: opts.timeoutMs || 300000 };
-    if (provider === "openai") {
-      return callModelWithRecovery(function (t, timeoutMs) {
-        return callOpenAIOnce(key, model, t, timeoutMs, true);
-      }, prompt, null, onStatus, callOpts);
-    }
-    /* reuse the Gemini chain by temporarily wrapping the raw call:
-       callGemini expects JSON, so run its recovery logic through
-       callModelWithRecovery per model instead */
-    function run(m) {
-      return callModelWithRecovery(function (t, timeoutMs) {
-        return callGeminiOnce(key, m, t, timeoutMs, true);
-      }, prompt, null, onStatus, callOpts);
-    }
-    function overloaded(err) {
-      return err && (err.status === 503 || err.status === 429 || err.isTimeout);
-    }
-    if (model === "gemini-4-hydrogen" || model === "gemini-3.8-flash") {
-      return run(model).catch(function (err) {
-        if (!overloaded(err)) throw err;
-        var next = model === "gemini-4-hydrogen" ? "gemini-3.8-flash" : "gemini-3.6-flash";
-        if (typeof onStatus === "function")
-          onStatus("המודל " + model + " עמוס כרגע, עוברים למודל גיבוי " + next + "…");
-        return run(next);
-      });
-    }
-    return run(model);
+  /* ---- general model routing: one fallback chain for every
+     AI call (scratch build, AI edit, template outline, review).
+     A busy strong model must never kill a large request: the
+     chain walks every alternative model for the provider, each
+     with its own transient retries and growing waits, then a
+     second round after a pause, because overload is usually
+     momentary. Status always names the model working now and
+     why it moved. Non-transient failures (bad key) stop at
+     once: another model with the same key would fail the same. */
+  var GEMINI_CHAIN = ["gemini-4-hydrogen", "gemini-3.8-flash",
+    "gemini-3.6-flash", "gemini-3.5-flash-lite"];
+  /* OpenAI fallback only goes to equal-or-cheaper models, so a
+     busy mini never silently escalates the user's API bill. */
+  var OPENAI_CHAIN = ["gpt-6.2-sol", "gpt-6.1-terra",
+    "gpt-6-luna", "gpt-4o-mini"];
+  PS.modelFallbackChain = function (provider, model) {
+    var known = provider === "openai" ? OPENAI_CHAIN : GEMINI_CHAIN;
+    var at = known.indexOf(model);
+    if (at < 0)
+      /* custom model first, then every known alternative */
+      return [model].concat(known);
+    if (provider === "openai") return known.slice(at);
+    /* Gemini alternatives are all free: from the selected model
+       down, then wrap to the stronger ones as a last resort. */
+    return known.slice(at).concat(known.slice(0, at));
   };
+  function isTransientModelError(err) {
+    if (!err) return false;
+    if (err.isTimeout || err.code === "TIMEOUT") return true;
+    return [429, 500, 502, 503, 504].indexOf(err.status) >= 0;
+  }
+  PS.isTransientModelError = isTransientModelError;
+  function isFallbackableModelError(err) {
+    if (!err) return false;
+    if (isTransientModelError(err)) return true;
+    /* model unavailable / empty or unusable output: the next
+       model may well succeed, so keep walking the chain */
+    if (err.status === 404 || err.code === "INVALID_OUTPUT") return true;
+    return /תשובה ריקה|bad-json|empty/.test(err.message || "");
+  }
+  function modelErrorReason(err) {
+    if (!err) return "שגיאה לא ידועה";
+    if (err.isTimeout || err.code === "TIMEOUT") return "הבקשה ארכה מדי";
+    if (err.status === 429) return "עומס או מכסה (429)";
+    if (err.status) return "שגיאת שרת " + err.status;
+    if (err.code === "INVALID_OUTPUT") return "החזיר פלט לא תקין";
+    return err.message || "שגיאה לא ידועה";
+  }
 
-  /* One model, with recovery: transient overload (429/500/503) gets
-     growing-wait retries; a timeout is NOT retried with the same
-     heavy prompt, it gets one retry with the compact prompt, which
-     asks for far less output per slide and can actually finish. */
+  /* One model, with recovery: transient overload (429/500/503)
+     gets growing-wait retries; a timeout is NOT retried with
+     the same heavy prompt, it gets one retry with the compact
+     prompt, which asks for far less output and can finish. */
   function callModelWithRecovery(callOnce, prompt, compactPrompt, onStatus, opts) {
     opts = opts || {};
     function attempt(text) {
@@ -390,51 +404,124 @@
     });
   }
 
-  /* Gemini recovery chain. The old code fell back from an overloaded
-     Hydrogen to exactly ONE Flash attempt with the full-size prompt;
-     when that attempt timed out the whole build died. Now every
-     model in the chain gets its own transient retries, a timeout on
-     the strong model also moves down the chain, and Flash gets a
-     compact-prompt retry after a timeout before 3.6 Flash is tried
-     as a last resort. */
+  /* Walk the provider's whole model chain. opts.validate(text)
+     may reject unusable output (e.g. not an HTML document) and
+     the chain moves on instead of failing the request. */
+  function callModelChain(provider, key, model, prompt, compactPrompt,
+                          onStatus, opts, rawText) {
+    opts = opts || {};
+    var chain = PS.modelFallbackChain(provider, model);
+    var rounds = Math.max(1, opts.chainRounds || 2);
+    var roundDelay = typeof opts.chainRetryDelayMs === "number"
+      ? opts.chainRetryDelayMs
+      : (opts.retryDelays ? Math.max.apply(null, opts.retryDelays.concat([1])) : 12000);
+    var tried = [];
+    function status(text) {
+      if (typeof onStatus === "function") onStatus(text);
+    }
+    function runOne(m, index, round, reason) {
+      status("המודל שעובד עכשיו: " + m +
+        " (חלופה " + (index + 1) + " מתוך " + chain.length +
+        (rounds > 1 ? ", סבב " + round + " מתוך " + rounds : "") + ")" +
+        (reason ? ". עברנו אליו כי " + reason : "") + "…");
+      var callOpts = {
+        retryDelays: opts.retryDelays,
+        timeoutMs: opts.timeoutMs,
+        label: (opts.label || "להמשיך את הבקשה") + " ב־" + m
+      };
+      /* Fallback models get the compact prompt when there is
+         one: lighter output finishes under load. */
+      var text = index === 0 && round === 1 ? prompt : (compactPrompt || prompt);
+      var compact = compactPrompt && compactPrompt !== text ? compactPrompt : null;
+      return callModelWithRecovery(function (t, timeoutMs) {
+        var once = provider === "openai"
+          ? callOpenAIOnce(key, m, t, timeoutMs, rawText)
+          : callGeminiOnce(key, m, t, timeoutMs, rawText);
+        return once.then(function (out) {
+          if (typeof opts.validate === "function" && !opts.validate(out)) {
+            var err = new Error("המודל " + m + " החזיר פלט לא תקין.");
+            err.code = "INVALID_OUTPUT";
+            throw err;
+          }
+          return out;
+        });
+      }, text, compact, onStatus, callOpts).then(function (out) {
+        status("המודל " + m + " הצליח, ממשיכים…");
+        return out;
+      });
+    }
+    function walk(index, round, reason) {
+      if (index >= chain.length) {
+        if (round < rounds) {
+          status("כל המודלים בשרשרת עמוסים כרגע (נוסו: " +
+            chain.join(", ") + "). ממתינים " +
+            Math.max(1, Math.round(roundDelay / 1000)) +
+            " שניות ומתחילים סבב נוסף מהמודל " + chain[0] + "…");
+          return sleep(roundDelay).then(function () {
+            return walk(0, round + 1, "הסבב הקודם נגמר בעומס");
+          });
+        }
+        var err = new Error("כל המודלים בשרשרת עמוסים כרגע, גם אחרי " +
+          rounds + " סבבים וניסיונות חוזרים בהשהיה. נוסו: " +
+          chain.join(", ") + ". הסיבה האחרונה: " + reason +
+          ". זו תקלת עומס זמנית, לא בעיית מפתח. חכו כמה דקות ונסו שוב, " +
+          "או הפעילו את שרת ה־Codex המקומי.");
+        err.status = 429;
+        err.chainExhausted = true;
+        err.triedModels = tried.slice();
+        throw err;
+      }
+      var m = chain[index];
+      if (tried.indexOf(m) < 0) tried.push(m);
+      return runOne(m, index, round, reason).catch(function (err) {
+        if (!isFallbackableModelError(err)) throw err;
+        var why = "המודל " + m + " לא הצליח: " + modelErrorReason(err);
+        if (index + 1 < chain.length)
+          status(why + ". עוברים אוטומטית למודל הבא בשרשרת: " +
+            chain[index + 1] + "…");
+        return walk(index + 1, round, why);
+      });
+    }
+    return walk(0, 1, "");
+  }
+  PS.callModelChain = callModelChain;
+
+  /* Raw-text model call for from-scratch HTML building and AI
+     editing, through the same general fallback chain. */
+  PS.callAiText = function (provider, key, model, prompt, onStatus, opts) {
+    opts = opts || {};
+    return callModelChain(provider, key, model, prompt, null, onStatus, {
+      retryDelays: opts.retryDelays,
+      chainRounds: opts.chainRounds,
+      chainRetryDelayMs: opts.chainRetryDelayMs,
+      timeoutMs: opts.timeoutMs || 300000,
+      label: opts.retryLabel || "להמשיך את הבקשה",
+      validate: opts.validate
+    }, true);
+  };
+
   function callGemini(key, model, prompt, compactPrompt, onStatus, opts) {
     opts = opts || {};
-    function run(m, text, compact) {
-      return callModelWithRecovery(function (t, timeoutMs) {
-        return callGeminiOnce(key, m, t, timeoutMs);
-      }, text, compact, onStatus, opts);
-    }
-    function overloadedOrTimeout(err) {
-      return err && (err.status === 503 || err.status === 429 || err.isTimeout);
-    }
-    if (model === "gemini-4-hydrogen") {
-      return run(model, prompt, null).catch(function (err) {
-        if (!overloadedOrTimeout(err)) throw err;
-        if (typeof onStatus === "function")
-          onStatus("המודל gemini-4-hydrogen עמוס כרגע, עוברים למודל גיבוי gemini-3.8-flash…");
-        return run("gemini-3.8-flash", prompt, compactPrompt).catch(function (flashErr) {
-          if (!overloadedOrTimeout(flashErr)) throw flashErr;
-          if (typeof onStatus === "function")
-            onStatus("גם gemini-3.8-flash עמוס, מנסים את gemini-3.6-flash עם בקשה קלה יותר…");
-          return run("gemini-3.6-flash", compactPrompt || prompt, null);
-        });
-      });
-    }
-    if (model === "gemini-3.8-flash") {
-      return run(model, prompt, compactPrompt).catch(function (err) {
-        if (!overloadedOrTimeout(err)) throw err;
-        if (typeof onStatus === "function")
-          onStatus("המודל gemini-3.8-flash עמוס כרגע, מנסים את gemini-3.6-flash עם בקשה קלה יותר…");
-        return run("gemini-3.6-flash", compactPrompt || prompt, null);
-      });
-    }
-    return run(model, prompt, compactPrompt);
+    return callModelChain("gemini", key, model, prompt, compactPrompt,
+      onStatus, {
+        retryDelays: opts.retryDelays,
+        chainRounds: opts.chainRounds,
+        chainRetryDelayMs: opts.chainRetryDelayMs,
+        timeoutMs: opts.timeoutMs,
+        label: opts.label || "לבנות את המתווה"
+      }, false);
   }
 
   function callOpenAI(key, model, prompt, compactPrompt, onStatus, opts) {
-    return callModelWithRecovery(function (text, timeoutMs) {
-      return callOpenAIOnce(key, model, text, timeoutMs);
-    }, prompt, compactPrompt, onStatus, opts || {});
+    opts = opts || {};
+    return callModelChain("openai", key, model, prompt, compactPrompt,
+      onStatus, {
+        retryDelays: opts.retryDelays,
+        chainRounds: opts.chainRounds,
+        chainRetryDelayMs: opts.chainRetryDelayMs,
+        timeoutMs: opts.timeoutMs,
+        label: opts.label || "לבנות את המתווה"
+      }, false);
   }
 
   /* ---- automatic visuals: icon badge + free photo per slide ---- */

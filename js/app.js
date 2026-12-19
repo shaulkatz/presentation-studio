@@ -174,8 +174,13 @@
       PS.state.deck.transition = e.target.value;
       PS.autosave();
     });
-    $("undoBtn").addEventListener("click", PS.undo);
-    $("redoBtn").addEventListener("click", PS.redo);
+    document.querySelectorAll(".undo-btn").forEach(function (b) {
+      b.addEventListener("click", PS.undo);
+    });
+    document.querySelectorAll(".redo-btn").forEach(function (b) {
+      b.addEventListener("click", PS.redo);
+    });
+    PS.refreshHistoryButtons();
     $("presentBtn").addEventListener("click", PS.startPresenter);
 
     /* Generator modal */

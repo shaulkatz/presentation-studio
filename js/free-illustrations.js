@@ -71,6 +71,14 @@
 
   function fetchWithTimeout(url, options, ms, timeoutMessage) {
     options = options || {};
+    /* Public HTTPS page -> loopback companion is Private Network
+       Access in Chrome. Naming the target address space lets
+       the browser run its PNA preflight instead of failing the
+       fetch outright; other browsers ignore the unknown field. */
+    if (/^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(String(url))) {
+      options.targetAddressSpace = "loopback";
+      options.cache = "no-store";
+    }
     var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var timer = null;
     if (controller) {
@@ -113,29 +121,47 @@
   PS.checkCompanion = function (opts) {
     opts = opts || {};
     var base = String(opts.companionUrl || PS.COMPANION_URL).replace(/\/$/, "");
-    function attempt(left) {
-      return fetchWithTimeout(base + "/health", { method: "GET" },
-        opts.timeoutMs || 1800, "השרת המקומי לא ענה בזמן.")
+    /* Some browsers/antivirus setups block one loopback spelling
+       and not the other. Probe both, remember the one that
+       answered for every later companion call. */
+    var bases = [base];
+    if (/127\.0\.0\.1/.test(base)) bases.push(base.replace("127.0.0.1", "localhost"));
+    else if (/localhost/.test(base)) bases.push(base.replace("localhost", "127.0.0.1"));
+    function probe(b) {
+      return fetchWithTimeout(b + "/health", { method: "GET" },
+        opts.timeoutMs || 5000, "השרת המקומי לא ענה בזמן.")
         .then(function (res) {
           if (!res.ok) return null;
           return res.json().catch(function () { return null; });
         })
         .then(function (data) {
-          return data && data.service === "presentation-studio-companion" ? data : null;
+          return data && data.service === "presentation-studio-companion"
+            ? data : null;
         })
-        .catch(function () { return null; })
-        .then(function (health) {
-          /* The companion's /health shells out to the Codex CLI
-             (version, login, features) whenever its 30s cache
-             expires, which on Windows can take well over the old
-             1.8s probe. That made a running server look dead and
-             silently routed AI edits to Gemini. Callers that
-             matter pass a patient timeout and one retry. */
-          if (!health && left > 0) return attempt(left - 1);
-          return health;
-        });
+        .catch(function () { return null; });
     }
-    return attempt(Math.max(0, parseInt(opts.retries, 10) || 0));
+    function attempt(left) {
+      var chain = Promise.resolve(null);
+      bases.forEach(function (b) {
+        chain = chain.then(function (health) {
+          if (health) return health;
+          return probe(b).then(function (found) {
+            if (found) PS.COMPANION_URL = b;
+            return found;
+          });
+        });
+      });
+      return chain.then(function (health) {
+        /* /health is instant on a current companion (cached,
+           background refresh). Retries still cover a server
+           that is just starting or an old companion whose
+           health shells out to the Codex CLI. */
+        if (!health && left > 0) return attempt(left - 1);
+        return health;
+      });
+    }
+    return attempt(Math.max(0,
+      typeof opts.retries === "number" ? opts.retries : 1));
   };
 
   /* Companion capability checks. A v1 companion has no /plan and no

@@ -28,11 +28,16 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
 const COMPANION_VERSION = 3;
 const COMMAND_TIMEOUT_MS = 15000;
 const MAX_BODY_BYTES = 128 * 1024;
-const MAX_PLAN_BODY_BYTES = 256 * 1024;
+const MAX_PLAN_BODY_BYTES = 4 * 1024 * 1024;
 const MAX_PROMPT_CHARS = 6000;
-const MAX_PLAN_PROMPT_CHARS = 60000;
-const MAX_BUILD_BODY_BYTES = 1024 * 1024;
-const MAX_BUILD_PROMPT_CHARS = 400000;
+const MAX_PLAN_PROMPT_CHARS = 500000;
+/* An AI edit prompt carries the whole deck HTML, embedded
+   base64 illustrations included, and easily passes 1MB. The old
+   1MB cap destroyed the socket mid-request, so the browser saw
+   a bare TypeError and the studio reported "server unavailable"
+   while the companion window sat open and running. */
+const MAX_BUILD_BODY_BYTES = 16 * 1024 * 1024;
+const MAX_BUILD_PROMPT_CHARS = 4000000;
 
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   "https://shaulkatz.github.io",
@@ -66,10 +71,17 @@ function corsHeaders(req) {
   const origin = req.headers.origin || "";
   const headers = {
     "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type",
+    /* Echo what the browser asked for: a fixed list can fail a
+       preflight that requests anything extra. */
+    "Access-Control-Allow-Headers":
+      req.headers["access-control-request-headers"] || "Content-Type",
+    /* Private Network Access: the studio is a public HTTPS page
+       calling 127.0.0.1. Chrome sends a PNA preflight and only
+       lets the real request through with this header back. */
     "Access-Control-Allow-Private-Network": "true",
     "Access-Control-Max-Age": "86400",
-    "Vary": "Origin"
+    "Vary": "Origin, Access-Control-Request-Headers, " +
+      "Access-Control-Request-Private-Network"
   };
   if (origin && isAllowedOrigin(origin)) headers["Access-Control-Allow-Origin"] = origin;
   return headers;
@@ -91,21 +103,29 @@ function sendError(req, res, status, code, message) {
 
 function readJsonBody(req, maxBytes) {
   return new Promise((resolve, reject) => {
-    let size = 0;
+    let size = 0, tooLarge = false;
     const chunks = [];
     req.on("data", (chunk) => {
       size += chunk.length;
       if (size > (maxBytes || MAX_BODY_BYTES)) {
-        const err = new Error("הבקשה גדולה מדי.");
+        /* Drain and discard, answer 413 at the end. Destroying
+           the socket here made the browser report a network
+           failure ("server unavailable") instead of the real
+           reason, with the server visibly running. */
+        tooLarge = true;
+        chunks.length = 0;
+        return;
+      }
+      if (!tooLarge) chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (tooLarge) {
+        const err = new Error("הבקשה גדולה מדי לשרת המקומי.");
         err.status = 413;
         err.code = "BODY_TOO_LARGE";
         reject(err);
-        req.destroy();
         return;
       }
-      chunks.push(chunk);
-    });
-    req.on("end", () => {
       if (!chunks.length) return resolve({});
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString("utf8")));
@@ -266,8 +286,64 @@ function runCommand(command, args, options) {
 
 let healthCache = null;
 let healthCacheAt = 0;
+let healthRefresh = null;
+/* Instant health from disk only: Codex binary presence plus the
+   auth file login writes. No CLI spawn, so /health and /ping
+   answer in milliseconds even while Codex is busy. */
+function quickHealth() {
+  if (healthCache) return healthCache;
+  const codexPath = findCodex();
+  const codexHome = process.env.CODEX_HOME || path.join(os.homedir(), ".codex");
+  const loggedIn = existingFile(path.join(codexHome, "auth.json"));
+  return {
+    ok: true,
+    service: "presentation-studio-companion",
+    version: COMPANION_VERSION,
+    capabilities: { illustrate: true, plan: true, buildHtml: true, cloudflareProxy: true },
+    codex: {
+      found: !!codexPath,
+      path: codexPath || null,
+      version: null,
+      loggedIn,
+      imageGeneration: null,
+      ready: !!codexPath && loggedIn,
+      planningReady: !!codexPath && loggedIn,
+      message: codexPath
+        ? (loggedIn
+          ? "Codex מקומי מוכן לתכנון המצגת וליצירת איורים מהמנוי."
+          : "Codex מותקן אבל לא מחובר. הריצו פעם אחת: codex login")
+        : "Codex CLI לא נמצא במחשב. התקינו אותו או הגדירו CODEX_PATH."
+    },
+    cloudflareProxy: true
+  };
+}
+/* The full health shells out to the Codex CLI three times
+   (version, login, features), each up to 15s on Windows. The
+   old /health blocked on that whenever the 30s cache expired,
+   with no dedup: concurrent probes each spawned their own CLI
+   trio, slowed each other down, and the browser probe timed
+   out, so a running server looked dead. Now the probe answers
+   instantly from cache/disk and the CLI refresh runs once, in
+   the background. */
+function refreshHealth() {
+  if (!healthRefresh) {
+    healthRefresh = codexHealth(true)
+      .catch(() => healthCache || quickHealth())
+      .then((h) => { healthRefresh = null; return h; });
+  }
+  return healthRefresh;
+}
+function fastHealth() {
+  const stale = !healthCache || Date.now() - healthCacheAt > 30000;
+  if (stale) refreshHealth();
+  return quickHealth();
+}
 async function codexHealth(force) {
-  if (!force && healthCache && Date.now() - healthCacheAt < 30000) return healthCache;
+  if (!force && healthCache && Date.now() - healthCacheAt < 300000) {
+    if (Date.now() - healthCacheAt > 30000) refreshHealth();
+    return healthCache;
+  }
+  if (!force && healthRefresh) return healthCache || quickHealth();
   const codexPath = findCodex();
   const health = {
     ok: true,
@@ -890,6 +966,13 @@ function enqueueCodex(prompt) {
 
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || "";
+  /* Visible in the companion window, so a screenshot shows
+     whether the studio's requests reach the server at all. */
+  res.on("finish", () => {
+    console.log(new Date().toLocaleTimeString(), req.method,
+      (req.url || "").split("?")[0], res.statusCode,
+      origin ? "from " + origin : "");
+  });
   if (origin && !isAllowedOrigin(origin)) {
     sendError(req, res, 403, "ORIGIN_NOT_ALLOWED", "מקור הדף אינו מורשה להשתמש בשרת המקומי.");
     return;
@@ -902,8 +985,13 @@ const server = http.createServer(async (req, res) => {
 
   const url = new URL(req.url || "/", "http://" + HOST + ":" + PORT);
   try {
+    if (req.method === "GET" && url.pathname === "/ping") {
+      sendJson(req, res, 200, fastHealth());
+      return;
+    }
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      const health = await codexHealth(url.searchParams.get("force") === "1");
+      const health = url.searchParams.get("force") === "1"
+        ? await refreshHealth() : fastHealth();
       if (url.pathname === "/") {
         const html = "<!doctype html><html lang=\"he\" dir=\"rtl\"><meta charset=\"utf-8\">" +
           "<title>שרת מלווה לסטודיו המצגות</title>" +
@@ -982,7 +1070,7 @@ if (require.main === module) {
   });
   server.listen(PORT, HOST, async () => {
     console.log("Presentation Studio companion: http://" + HOST + ":" + PORT);
-    const health = await codexHealth(true);
+    const health = await refreshHealth();
     console.log(health.codex.message);
     if (health.codex.path) console.log("Codex:", health.codex.path);
     console.log("השאירו את החלון פתוח בזמן בניית מצגות. לעצירה: Ctrl+C");
@@ -993,6 +1081,8 @@ module.exports = {
   server,
   findCodex,
   codexHealth,
+  fastHealth,
+  quickHealth,
   generateWithCodex,
   planWithCodex,
   buildHtmlWithCodex,

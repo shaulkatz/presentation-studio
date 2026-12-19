@@ -160,7 +160,7 @@ function promptOf(options) {
         requestTimeoutMs: 25, heartbeatMs: 1000,
         onStatus: () => {}
       }),
-      (err) => /לחצו שוב/.test(err.message) && /Flash/.test(err.message));
+      (err) => /כל המודלים בשרשרת עמוסים/.test(err.message) && /flash/.test(err.message) && /נסו שוב/.test(err.message));
     console.log("✓ timeout מלא מסתיים בהודעת ניסיון חוזר ברורה");
   }
 

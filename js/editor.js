@@ -448,8 +448,8 @@
         "<b>מצגת מאפס</b><br>המצגת כולה HTML אחד שהמודל כתב, בלי תבניות של המערכת. " +
         "לחצו על טקסט כדי לערוך אותו במקום. לחצו על תמונה, תרשים או בלוק כדי לבחור, " +
         "גררו להזזה (קווי עזר ורודים מראים מרכז ויישור לאלמנטים אחרים, " +
-        "האלמנט נצמד בעדינות, Alt תוך כדי גרירה מבטל הצמדה), ידיות לשינוי גודל, " +
-        "חצים מזיזים אלמנט נבחר בצעד קטן ו־Shift+חץ בצעד גדול, Esc מבטל גרירה, " +
+        "האלמנט מתמגנט לקו בעדינות בלי להילכד, Alt תוך כדי גרירה מבטל מגנט), ידיות לשינוי גודל, " +
+        "חצים מזיזים אלמנט נבחר בצעד של 5px ו־Shift+חץ בצעד של 50px, Esc מבטל גרירה, " +
         "Ctrl+Z מבטל שמירה. Alt+לחיצה בוחרת כל אלמנט. " +
         "לשינוי מבנה או עיצוב כתבו ל־AI מה לשנות, " +
         "והוא יישם על המצגת הקיימת בלי לבנות מחדש.<br><br>" +
@@ -1028,9 +1028,14 @@
     if (d.type === "ps-element-transform" && isHtml()) {
       var moved = PS.applyScratchElementTransform
         ? PS.applyScratchElementTransform(PS.state.deck.html, d) : null;
-      if (!moved || PS.countScratchSlides(moved) !==
-          PS.state.deck.slides.length) {
+      if (!moved || moved === PS.state.deck.html ||
+          PS.countScratchSlides(moved) !== PS.state.deck.slides.length) {
+        /* No change persisted: pushing history here made undo
+           restore the identical deck and look dead. Reload the
+           stage so the visual move reverts too. */
         PS.toast("ההזזה לא נשמרה: האלמנט לא נמצא בקוד המצגת");
+        if (PS.invalidateScratchStage) PS.invalidateScratchStage();
+        PS.renderStage();
         return;
       }
       PS.pushHistory();
@@ -1044,9 +1049,11 @@
     if (d.type !== "ps-text-edit" || !isHtml()) return;
     var updated = PS.applyScratchTextEdit
       ? PS.applyScratchTextEdit(PS.state.deck.html, d) : null;
-    if (!updated || PS.countScratchSlides(updated) !==
-        PS.state.deck.slides.length) {
+    if (!updated || updated === PS.state.deck.html ||
+        PS.countScratchSlides(updated) !== PS.state.deck.slides.length) {
       PS.toast("העריכה לא נשמרה: לא נמצא הטקסט המקורי בקוד המצגת");
+      if (PS.invalidateScratchStage) PS.invalidateScratchStage();
+      PS.renderStage();
       return;
     }
     PS.pushHistory();

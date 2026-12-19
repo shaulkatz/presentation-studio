@@ -1339,7 +1339,20 @@
     "e.preventDefault();e.stopPropagation();" +
     "var c=findCandidate(e.target);if(c)startEdit(c);else finish(true);},true);" +
     "document.addEventListener('keydown',function(e){" +
-    "if(!editing)return;e.stopPropagation();" +
+    "if(!editing)return;" +
+    "/* Ctrl+Z/Y while a text edit is open used to die here:" +
+    "   native contenteditable undo swallowed it and the deck" +
+    "   never reverted. Finish the edit first (its post pushes" +
+    "   history in the parent), then forward the history key," +
+    "   so one press undoes the edit at deck level. Physical" +
+    "   key via e.code for Hebrew layouts. */" +
+    "var hk=e.code==='KeyZ'?'z':e.code==='KeyY'?'y':" +
+    "(/^[zy]$/i.test(e.key||'')?e.key.toLowerCase():'');" +
+    "if((e.ctrlKey||e.metaKey)&&!e.altKey&&hk){" +
+    "e.preventDefault();e.stopPropagation();finish(true);" +
+    "try{parent.postMessage({type:'ps-history'," +
+    "redo:hk==='y'||!!e.shiftKey},'*');}catch(err){}return;}" +
+    "e.stopPropagation();" +
     "if(e.key==='Escape'){e.preventDefault();finish(false);}" +
     "else if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();finish(true);}},true);" +
     "document.addEventListener('paste',function(e){" +
@@ -1360,10 +1373,13 @@
      Dragging freezes the deck's own transitions/animations on
      the element chain (they made the element float and lag
      behind the cursor), tracks the pointer exactly once per
-     frame, snaps gently to slide center/edges and to other
-     elements with PowerPoint-style smart guides (Alt disables
-     snapping), and the selected element nudges with arrow keys
-     (1px, Shift+arrow 10px). */
+     frame, magnetizes gently to slide center/edges and to other
+     elements with PowerPoint-style smart guides: a pull zone
+     attracts the element as it nears a guide, exact alignment
+     holds a little past the capture point so it is felt, then
+     releases gradually with no jump and no trap (Alt disables
+     the magnet), and the selected element nudges with arrow keys
+     (5px, Shift+arrow 50px). */
   var DRAG_STYLE = "<style data-ps-drag-style>" +
     ".ps-drag-hover{outline:2px dashed rgba(46,160,140,.95)!important;outline-offset:3px;cursor:move!important;touch-action:none!important}" +
     ".ps-drag-selected{outline:2px solid #2ea08c!important;outline-offset:3px;touch-action:none!important}" +
@@ -1376,7 +1392,7 @@
   var DRAG_BRIDGE = "<script data-ps-drag-bridge>(function(){" +
     "var selected=null,handles=[],drag=null,hoverEl=null,guides=[];" +
     "var nudgeEl=null,nudgeChain=[],nudgeFreeze=[],nudgeTimer=null,nudgeBase='',nudgeDx=0,nudgeDy=0;" +
-    "var SNAP=7;" +
+    "var SNAP=12,SNAP_PULL=22,SNAP_HOLD=17,SNAP_RELEASE=30;" +
     "function slides(){return [].slice.call(document.querySelectorAll('section.slide,[data-slide]'));}" +
     "function address(el){var sec=el.closest('section.slide,[data-slide]');if(!sec)return null;" +
     "var path=[],n=el;while(n!==sec){var p=n.parentElement;if(!p)return null;" +
@@ -1551,29 +1567,51 @@
     "ty.push(r.top,r.top+r.height/2,r.bottom);}" +
     "return {x:tx,y:ty,cx:slideRect.left+slideRect.width/2," +
     "cy:slideRect.top+slideRect.height/2};}" +
-    "function snapMove(dx,dy){var r=drag.rect,bestX=null,bestY=null;" +
+    "function snapAxis(features,targets,center,held){" +
+    "/* Magnet, not a trap. Approaching: inside SNAP_PULL the" +
+    "   guide attracts the element with a smoothstep pull that" +
+    "   reaches exact alignment at SNAP, so capture is felt" +
+    "   without a 12px jump. Captured: alignment holds until" +
+    "   SNAP_HOLD (hysteresis, the stick is felt), then the" +
+    "   pull decays to zero at SNAP_RELEASE, so dragging out" +
+    "   releases gradually and the element catches up to the" +
+    "   pointer with no jump. Alt bypasses all of it. */" +
+    "var exact=null,pull=null;" +
+    "features.forEach(function(f,fi){targets.forEach(function(t){" +
+    "var adj=t-f,a=Math.abs(adj),cc=fi===1&&t===center;" +
+    "if(a<=SNAP&&(!exact||(cc&&!exact.cc)||" +
+    "(cc===!!exact.cc&&a<Math.abs(exact.adj))))" +
+    "exact={adj:adj,guide:t,fi:fi,cc:cc};" +
+    "else if(a<=SNAP_PULL&&(!pull||a<Math.abs(pull.adj)))" +
+    "pull={adj:adj,guide:t,fi:fi,cc:cc};});});" +
+    "if(exact)return {adj:exact.adj,guide:exact.guide,cc:exact.cc," +
+    "held:{guide:exact.guide,fi:exact.fi,cc:exact.cc}};" +
+    "if(held){var hadj=held.guide-features[held.fi],ha=Math.abs(hadj);" +
+    "if(ha<=SNAP_HOLD)return {adj:hadj,guide:held.guide,cc:held.cc,held:held};" +
+    "if(ha<=SNAP_RELEASE){var hf=(SNAP_RELEASE-ha)/(SNAP_RELEASE-SNAP_HOLD);" +
+    "return {adj:hadj*hf*hf*(3-2*hf),guide:null,cc:false,held:held};}}" +
+    "if(pull){var pa=Math.abs(pull.adj);" +
+    "var pf=(SNAP_PULL-pa)/(SNAP_PULL-SNAP);" +
+    "return {adj:pull.adj*pf*pf*(3-2*pf),guide:null,cc:false,held:null};}" +
+    "return {adj:0,guide:null,cc:false,held:null};}" +
+    "function snapMove(dx,dy){var r=drag.rect;" +
     "/* feature index 1 is the element center; a center landing" +
     "   on the slide center outranks any edge snap, so dragging" +
-    "   an image to the middle always catches center-on-center. */" +
-    "var fx=[r.left+dx,r.left+r.width/2+dx,r.right+dx];" +
-    "var fy=[r.top+dy,r.top+r.height/2+dy,r.bottom+dy];" +
-    "fx.forEach(function(f,fi){drag.snap.x.forEach(function(t){var adj=t-f;" +
-    "var cc=fi===1&&t===drag.snap.cx;" +
-    "if(Math.abs(adj)<=SNAP&&(!bestX||(cc&&!bestX.cc)||" +
-    "(cc===!!bestX.cc&&Math.abs(adj)<Math.abs(bestX.adj))))" +
-    "bestX={adj:adj,guide:t,cc:cc};});});" +
-    "fy.forEach(function(f,fi){drag.snap.y.forEach(function(t){var adj=t-f;" +
-    "var cc=fi===1&&t===drag.snap.cy;" +
-    "if(Math.abs(adj)<=SNAP&&(!bestY||(cc&&!bestY.cc)||" +
-    "(cc===!!bestY.cc&&Math.abs(adj)<Math.abs(bestY.adj))))" +
-    "bestY={adj:adj,guide:t,cc:cc};});});" +
-    "return {dx:dx+(bestX?bestX.adj:0),dy:dy+(bestY?bestY.adj:0)," +
-    "gx:bestX?bestX.guide:null,gy:bestY?bestY.guide:null," +
-    "ccx:!!(bestX&&bestX.cc),ccy:!!(bestY&&bestY.cc)};}" +
+    "   an image to the middle always catches center-on-center." +
+    "   Each axis magnetizes independently. */" +
+    "if(!drag.magnet)drag.magnet={x:null,y:null};" +
+    "var sx=snapAxis([r.left+dx,r.left+r.width/2+dx,r.right+dx]," +
+    "drag.snap.x,drag.snap.cx,drag.magnet.x);" +
+    "var sy=snapAxis([r.top+dy,r.top+r.height/2+dy,r.bottom+dy]," +
+    "drag.snap.y,drag.snap.cy,drag.magnet.y);" +
+    "drag.magnet.x=sx.held;drag.magnet.y=sy.held;" +
+    "return {dx:dx+sx.adj,dy:dy+sy.adj,gx:sx.guide,gy:sy.guide," +
+    "ccx:sx.cc,ccy:sy.cc};}" +
     "function applyMove(){if(!drag)return;" +
     "var p=drag.pending;if(!p)return;drag.pending=null;" +
     "var dx=p.x-drag.sx,dy=p.y-drag.sy;" +
     "if(drag.mode==='move'){" +
+    "if(p.alt)drag.magnet=null;" +
     "var s=p.alt?{dx:dx,dy:dy,gx:null,gy:null,ccx:false,ccy:false}:snapMove(dx,dy);" +
     "setTranslate(drag.el,drag.t.x+s.dx,drag.t.y+s.dy,drag.base);" +
     "drag.moved=Math.abs(s.dx)+Math.abs(s.dy)>0;" +
@@ -1666,7 +1704,7 @@
     "nudgeEl=selected;nudgeChain=f.chain;nudgeFreeze=f.freeze;" +
     "var bp=baseParts(computedTransform(selected),parseTranslate(selected));" +
     "nudgeBase=bp.base;nudgeDx=bp.x;nudgeDy=bp.y;}" +
-    "var step=shift?10:1;nudgeDx+=d[0]*step;nudgeDy+=d[1]*step;" +
+    "var step=shift?50:5;nudgeDx+=d[0]*step;nudgeDy+=d[1]*step;" +
     "setTranslate(selected,nudgeDx,nudgeDy,nudgeBase);" +
     "hideGuides();placeHandles();" +
     "if(nudgeTimer)clearTimeout(nudgeTimer);" +
@@ -1694,7 +1732,7 @@
     "redo:hk==='y'||!!e.shiftKey},'*');}catch(err){}return;}}" +
     "if(e.key==='Escape'){if(drag){e.preventDefault();e.stopPropagation();endDrag(false);}" +
     "else if(selected)select(null);return;}" +
-    "/* Arrow keys nudge the selected element: 1px, Shift+arrow 10px." +
+    "/* Arrow keys nudge the selected element: 5px, Shift+arrow 50px (ten presses)." +
     "   Physical direction (right arrow moves right) even in RTL." +
     "   Never while editing text, where arrows move the caret. */" +
     "if(!selected||drag)return;" +
@@ -2254,24 +2292,44 @@
     var companionAvailable = false;
     var providerCall = null; /* function(prompt) -> Promise<html text> */
 
-    function apiCall(prompt) {
+    function apiLabel() {
+      var name = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
+        ? PS.AI_PROVIDERS[opts.provider || "gemini"].name : "מודל API");
+      return name + (opts.model ? " (" + opts.model + ")" : "");
+    }
+    function apiCall(prompt, validate) {
       if (!String(opts.apiKey || "").trim())
         return Promise.reject(new Error(
           "אין Codex זמין ואין מפתח API לגיבוי. הפעילו את השרת המקומי המעודכן " +
           "(companion/start-companion.bat) או הוסיפו מפתח Gemini."));
       if (!PS.callAiText)
         return Promise.reject(new Error("מודל ה־API אינו זמין בבנייה מאפס."));
+      /* Whole provider chain: a busy strong model walks to the
+         next alternatives with retries, never dies on one 429. */
       return PS.callAiText(opts.provider || "gemini", opts.apiKey, opts.model,
         prompt, onStatus, { retryDelays: opts.retryDelays,
-          retryLabel: "לבנות את המצגת ב־" + (opts.model || "מודל ה־API"),
+          chainRounds: opts.chainRounds,
+          chainRetryDelayMs: opts.chainRetryDelayMs,
+          retryLabel: "לבנות את המצגת",
+          validate: validate,
           timeoutMs: opts.requestTimeoutMs || 300000 });
+    }
+    function codexCall(prompt, validate) {
+      return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl })
+        .then(function (text) {
+          if (typeof validate === "function" && !validate(text)) {
+            var err = new Error("Codex מקומי החזיר פלט לא תקין.");
+            err.code = "INVALID_OUTPUT";
+            throw err;
+          }
+          return text;
+        });
     }
 
     function chooseProvider() {
       var planner = opts.planner === "api" ? "api" : "codex";
       if (planner !== "codex" || !PS.checkCompanion || !PS.buildHtmlWithCodex) {
-        plannerLabel = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
-          ? PS.AI_PROVIDERS[opts.provider || "gemini"].name : "מודל API");
+        plannerLabel = apiLabel();
         providerCall = apiCall;
         return Promise.resolve(false);
       }
@@ -2282,17 +2340,21 @@
           var blocker = PS.companionScratchBlocker
             ? PS.companionScratchBlocker(health) : null;
           if (blocker) {
+            if (opts._scratchTriedApi) {
+              /* API chain already exhausted; do not loop back */
+              plannerLabel = "Codex מקומי";
+              throw new Error("הבנייה נכשלה בשני הנתיבים. מודל ה־API: " +
+                (opts._scratchApiFailure || "עומס") +
+                ". Codex מקומי: " + blocker + ".");
+            }
             onStatus("הבנייה מאפס עוברת למודל ה־API. הסיבה שלא Codex מקומי: " +
               blocker + ".");
           } else {
             plannerLabel = "Codex מקומי";
-            providerCall = function (prompt) {
-              return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl });
-            };
+            providerCall = codexCall;
             return true;
           }
-          plannerLabel = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
-            ? PS.AI_PROVIDERS[opts.provider || "gemini"].name : "מודל API");
+          plannerLabel = apiLabel();
           providerCall = apiCall;
           return false;
         });
@@ -2300,7 +2362,11 @@
 
     function generate(prompt, label) {
       onStatus(label);
-      return withHeartbeat(function () { return providerCall(prompt); })
+      return withHeartbeat(function () {
+          return providerCall(prompt, function (text) {
+            return !!PS.extractHtmlDocument(text);
+          });
+        })
         .then(function (text) {
           var html = PS.extractHtmlDocument(text);
           if (!html) throw new Error("המודל לא החזיר מסמך HTML תקין.");
@@ -2364,7 +2430,12 @@
           "בלי style או script חיצוניים לשקופיות (inline style ו־SVG בתוך השקופית מותרים), " +
           "בלי הסברים ובלי גדרות Markdown."
       ].join("\n");
-      return withHeartbeat(function () { return providerCall(fragPrompt); })
+      return withHeartbeat(function () {
+          return providerCall(fragPrompt, function (text) {
+            return PS.countScratchSlides(
+              String(text || "").replace(/```(?:html)?/gi, "")) >= 1;
+          });
+        })
         .then(function (text) {
           var raw = String(text || "").replace(/```(?:html)?/gi, "");
           var fragCount = PS.countScratchSlides(raw);
@@ -2493,17 +2564,31 @@
           return deck;
         });
     }).catch(function (err) {
-      /* Codex quota/off mid-build: one honest fallback to the API
-         model in the same from-scratch mode, never silent templates. */
+      /* Cross-provider fallback both ways, same from-scratch
+         mode, never silent templates: Codex quota/off walks to
+         the API chain, and an exhausted API chain walks back
+         to local Codex (it may have freed up, or the server was
+         started meanwhile). Each side is tried once. */
+      var failure = err && err.message ? err.message : "שגיאה";
       if (plannerLabel === "Codex מקומי" && String(opts.apiKey || "").trim() &&
-          !opts._scratchFellBack) {
-        onStatus("בנייה מאפס ב־Codex נכשלה (" +
-          (err && err.message ? err.message : "שגיאה") +
-          "), עוברים למודל ה־API באותו מצב מאפס…");
-        var retry = Object.assign({}, opts, { planner: "api",
-          _scratchFellBack: true });
-        return PS.buildScratchDeck(retry);
+          !opts._scratchTriedApi) {
+        onStatus("בנייה מאפס ב־Codex נכשלה (" + failure +
+          "), עוברים לשרשרת מודלי ה־API באותו מצב מאפס…");
+        return PS.buildScratchDeck(Object.assign({}, opts,
+          { planner: "api", _scratchTriedCodex: true,
+            _scratchCodexFailure: failure }));
       }
+      if (plannerLabel !== "Codex מקומי" && !opts._scratchTriedCodex &&
+          PS.checkCompanion && PS.buildHtmlWithCodex) {
+        onStatus("שרשרת מודלי ה־API לא הצליחה (" + failure +
+          "), מנסים את Codex המקומי לאותה בנייה…");
+        return PS.buildScratchDeck(Object.assign({}, opts,
+          { planner: "codex", _scratchTriedApi: true,
+            _scratchApiFailure: failure }));
+      }
+      if (opts._scratchCodexFailure && plannerLabel !== "Codex מקומי")
+        throw new Error("הבנייה נכשלה בשני הנתיבים. Codex מקומי: " +
+          opts._scratchCodexFailure + ". " + plannerLabel + ": " + failure);
       throw err;
     });
   };
@@ -2606,21 +2691,45 @@
         ? PS.AI_PROVIDERS[apiProvider].name : "מודל API");
       return name + (apiModel ? " (" + apiModel + ")" : "");
     }
-    function apiCall(prompt) {
+    function apiCall(prompt, validate) {
       if (!String(opts.apiKey || "").trim())
         return Promise.reject(new Error(
           "אין Codex זמין ואין מפתח API לגיבוי. הפעילו את השרת המקומי " +
           "(companion/start-companion.bat) או הוסיפו מפתח Gemini במחולל."));
       if (!PS.callAiText)
         return Promise.reject(new Error("מודל ה־API אינו זמין לעריכת AI."));
+      /* Whole provider chain: a large edit on a busy strong
+         model walks to Flash and the other alternatives with
+         retries instead of dying on one 429. */
       return PS.callAiText(apiProvider, opts.apiKey, apiModel,
         prompt, onStatus, { retryDelays: opts.retryDelays,
-          retryLabel: "ליישם את השינוי ב־" + apiModel,
+          chainRounds: opts.chainRounds,
+          chainRetryDelayMs: opts.chainRetryDelayMs,
+          retryLabel: "ליישם את השינוי",
+          validate: validate,
           timeoutMs: opts.requestTimeoutMs || 300000 });
+    }
+    function codexCall(prompt, validate) {
+      return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl })
+        .then(function (text) {
+          if (typeof validate === "function" && !validate(text)) {
+            var err = new Error("Codex מקומי החזיר פלט לא תקין, המצגת לא שונתה.");
+            err.code = "INVALID_OUTPUT";
+            throw err;
+          }
+          return text;
+        });
     }
     var providerCall = null;
     function chooseProvider() {
       function useApi(reason) {
+        if (opts._editTriedApi) {
+          /* API chain already exhausted; do not loop back */
+          plannerLabel = "Codex מקומי";
+          throw new Error("העריכה נכשלה בשני הנתיבים. " + apiLabel() +
+            ": " + (opts._apiFailure || "עומס") +
+            ". Codex מקומי: " + reason + ". המצגת לא שונתה.");
+        }
         plannerLabel = apiLabel();
         providerCall = apiCall;
         onStatus("עריכת ה־AI עוברת ל־" + plannerLabel +
@@ -2653,9 +2762,7 @@
                PS.companionScratchReady(health) ? null : "השרת המקומי לא מוכן");
           if (!blocker) {
             plannerLabel = "Codex מקומי";
-            providerCall = function (prompt) {
-              return PS.buildHtmlWithCodex(prompt, { companionUrl: opts.companionUrl });
-            };
+            providerCall = codexCall;
             onStatus("Codex מקומי זמין ועובד על העריכה" +
               (editSize.size === "small" ? " (" + editSize.reason + ")" : "") + "…");
             return true;
@@ -2666,7 +2773,9 @@
     function generate(prompt, label) {
       if (cancelled()) return Promise.reject(cancelError());
       onStatus(label);
-      return providerCall(prompt).then(function (text) {
+      return providerCall(prompt, function (text) {
+        return !!PS.extractHtmlDocument(text);
+      }).then(function (text) {
         if (cancelled()) throw cancelError();
         var html = PS.extractHtmlDocument(text);
         if (!html) throw new Error("המודל לא החזיר מסמך HTML תקין, המצגת לא שונתה.");
@@ -2725,15 +2834,27 @@
       return edited;
     }).catch(function (err) {
       if (err && err.cancelled) throw err;
+      /* Cross-provider fallback both ways, each side once:
+         Codex failure walks to the API chain, and an exhausted
+         API chain walks back to local Codex. */
       if (plannerLabel === "Codex מקומי" && String(opts.apiKey || "").trim() &&
-          !opts._editFellBack && !cancelled()) {
+          !opts._editTriedApi && !cancelled()) {
         var codexFailure = err && err.message ? err.message : "שגיאה לא ידועה";
         onStatus("עריכה ב־Codex מקומי נכשלה (" + codexFailure +
-          "), עוברים ל־" + apiLabel() + " לאותו שינוי" +
+          "), עוברים לשרשרת " + apiLabel() + " לאותו שינוי" +
           (editSize.size === "small" ? " (מודל מהיר לשינוי קטן)" : "") + "…");
         return PS.aiEditScratchDeck(Object.assign({}, opts,
-          { planner: "api", _editFellBack: true,
+          { planner: "api", _editFellBack: true, _editTriedCodex: true,
             _codexFailure: codexFailure }));
+      }
+      if (plannerLabel !== "Codex מקומי" && !opts._editTriedCodex &&
+          !cancelled() && PS.checkCompanion && PS.buildHtmlWithCodex) {
+        var apiFailure = err && err.message ? err.message : "שגיאה לא ידועה";
+        onStatus("שרשרת " + plannerLabel + " לא הצליחה (" + apiFailure +
+          "), מנסים את Codex המקומי לאותו שינוי…");
+        return PS.aiEditScratchDeck(Object.assign({}, opts,
+          { _editFellBack: false, _editTriedApi: true,
+            _apiFailure: apiFailure }));
       }
       if (opts._codexFailure && err && !err.cancelled) {
         /* Never let a Gemini 429 bury why Codex was skipped. */

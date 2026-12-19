@@ -748,8 +748,8 @@ function geminiText(text) {
     fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 1 });
     assert.ok(img.classList.contains("ps-dragging"),
       "animation/transition frozen while dragging");
-    fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
-    assert.ok(img.style.transform.includes("translate(-60px,0px)"),
+    fireD("pointermove", { target: img, clientX: 545, clientY: 275 });
+    assert.ok(img.style.transform.includes("translate(-60px,-25px)"),
       "snapped to slide center, got " + img.style.transform);
     const guides = body.descendants().filter((el) => el.classList.contains("ps-drag-guide"));
     assert.ok(guides[0].style.display === "block" && guides[0].style.left === "638.5px" &&
@@ -767,6 +767,39 @@ function geminiText(text) {
       guides[2].style.display === "block" &&
       guides[2].style.left === "627px" && guides[2].style.top === "347px",
       "ring marker at exact slide center when centers coincide");
+    /* Magnet: captured alignment holds past the capture point
+       (felt stick), then releases gradually with no jump and
+       no trap; approaching attracts before exact alignment. */
+    fireD("pointermove", { target: img, clientX: 545, clientY: 275 });
+    assert.ok(img.style.transform.includes("translate(-60px,-25px)"),
+      "magnet captured at slide center, got " + img.style.transform);
+    /* raw center 652, 12px from guide: still held exact */
+    fireD("pointermove", { target: img, clientX: 557, clientY: 275 });
+    assert.ok(img.style.transform.includes("translate(-60px,-25px)"),
+      "magnet holds past capture point, got " + img.style.transform);
+    /* raw center 660, 20px out: partial pull, guide off, the
+       element lags toward the guide instead of jumping free */
+    fireD("pointermove", { target: img, clientX: 565, clientY: 275 });
+    const pullM = img.style.transform.match(/translate\((-?[\d.]+)px,-25px\)/);
+    assert.ok(pullM && +pullM[1] < -35 && +pullM[1] > -60,
+      "magnet releases gradually, got " + img.style.transform);
+    assert.ok(guides[0].style.display === "none",
+      "no guide line while only partially pulled");
+    /* far out: fully released, exact pointer tracking, no trap */
+    fireD("pointermove", { target: img, clientX: 600, clientY: 275 });
+    assert.ok(img.style.transform.includes("translate(0px,-25px)"),
+      "magnet fully released far from guide, got " + img.style.transform);
+    /* approaching: raw center 658 is attracted toward 640
+       before exact alignment, without showing the guide yet */
+    fireD("pointermove", { target: img, clientX: 558, clientY: 275 });
+    const appM = img.style.transform.match(/translate\((-?[\d.]+)px,-25px\)/);
+    assert.ok(appM && +appM[1] < -42 && +appM[1] > -60,
+      "magnet attracts on approach, got " + img.style.transform);
+    assert.ok(guides[0].style.display === "none",
+      "no guide line until exact alignment");
+    fireD("pointermove", { target: img, clientX: 545, clientY: 275 });
+    assert.ok(img.style.transform.includes("translate(-60px,-25px)"),
+      "magnet recaptures at center, got " + img.style.transform);
     /* Alt disables snapping: exact 1:1 tracking */
     fireD("pointermove", { target: img, clientX: 563, clientY: 337, altKey: true });
     assert.ok(img.style.transform.includes("translate(-37px,37px)"),
@@ -777,7 +810,7 @@ function geminiText(text) {
       "no guide lines at all when nothing is aligned (Alt, off-center)");
     /* one axis only: centered lengthwise, not widthwise, shows
        exactly the vertical line and no horizontal line/marker */
-    fireD("pointermove", { target: img, clientX: 545, clientY: 320 });
+    fireD("pointermove", { target: img, clientX: 545, clientY: 275 });
     assert.ok(guides[0].style.display === "block" &&
       guides[1].style.display === "none" &&
       guides[2].style.display === "none",
@@ -788,39 +821,54 @@ function geminiText(text) {
       guides[1].style.display === "block" &&
       guides[2].style.display === "none",
       "centered on Y only: one horizontal line, no vertical, no ring");
-    fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
-    fireD("pointermove", { target: img, clientX: 545, clientY: 300 });
-    fireD("pointerup", { target: img, clientX: 545, clientY: 300 });
+    fireD("pointermove", { target: img, clientX: 545, clientY: 275 });
+    fireD("pointermove", { target: img, clientX: 545, clientY: 275 });
+    fireD("pointerup", { target: img, clientX: 545, clientY: 275 });
     const dragPost = postedD.filter((d) => d.type === "ps-element-transform").pop();
-    assert.deepStrictEqual([dragPost.dx, dragPost.dy], [-60, 0], "geometry posted");
+    assert.deepStrictEqual([dragPost.dx, dragPost.dy], [-60, -25], "geometry posted");
     assert.strictEqual(dragPost.freeze.length, 1,
       "animated element reported for animation freeze in saved HTML");
     assert.strictEqual(img.style.animation, "none",
       "animation stays off after release so position sticks");
     assert.ok(!img.classList.contains("ps-dragging"), "freeze class removed");
-    /* arrow keys: 1px, Shift+arrow 10px, saved on keyup */
+    /* arrow keys: 5px, Shift+arrow 50px, saved on keyup */
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-59px,0px)"),
-      "arrow nudges 1px, got " + img.style.transform);
+    assert.ok(img.style.transform.includes("translate(-55px,-25px)"),
+      "arrow nudges 5px, got " + img.style.transform);
     fireD("keydown", { target: body, key: "ArrowDown", shiftKey: true });
-    assert.ok(img.style.transform.includes("translate(-59px,10px)"),
-      "Shift+arrow nudges 10px, got " + img.style.transform);
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
+      "Shift+arrow nudges 50px, got " + img.style.transform);
     fireD("keyup", { target: body, key: "ArrowDown" });
     const nudgePost = postedD.filter((d) => d.type === "ps-element-transform").pop();
-    assert.ok(nudgePost.nudge && nudgePost.dx === -59 && nudgePost.dy === 10,
+    assert.ok(nudgePost.nudge && nudgePost.dx === -55 && nudgePost.dy === 25,
       "nudge burst saved once");
     /* arrows never steal the caret while editing text */
     docD.activeElement = { isContentEditable: true, closest: () => null };
     fireD("keydown", { target: body, key: "ArrowRight" });
-    assert.ok(img.style.transform.includes("translate(-59px,10px)"),
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
       "no nudge while editing text");
     docD.activeElement = body;
     /* Esc mid-drag reverts */
     fireD("pointerdown", { target: img, clientX: 600, clientY: 300, pointerId: 2 });
     fireD("pointermove", { target: img, clientX: 650, clientY: 350, altKey: true });
     fireD("keydown", { target: body, key: "Escape" });
-    assert.ok(img.style.transform.includes("translate(-59px,10px)"),
+    assert.ok(img.style.transform.includes("translate(-55px,25px)"),
       "Esc reverts drag, got " + img.style.transform);
+    /* visible labeled undo/redo buttons + edit-bridge history
+       forwarding + empty-history feedback */
+    const indexHtml = fs.readFileSync(path.join(root, "index.html"), "utf8");
+    assert.ok(indexHtml.includes("↶ ביטול") && indexHtml.includes("↷ שחזור"),
+      "labeled undo/redo buttons visible");
+    assert.ok((indexHtml.match(/undo-btn/g) || []).length >= 2 &&
+      (indexHtml.match(/redo-btn/g) || []).length >= 2,
+      "undo/redo in top bar and editor toolbar");
+    assert.ok(editHtmlD.includes("ps-history"),
+      "bridges forward history keys to parent");
+    const savedHistory = PS.state.history, savedFuture = PS.state.future;
+    PS.state.history = []; PS.state.future = [];
+    assert.strictEqual(PS.undo(), false, "empty undo reports, does not throw");
+    assert.strictEqual(PS.redo(), false, "empty redo reports");
+    PS.state.history = savedHistory; PS.state.future = savedFuture;
     /* freeze merge into saved HTML */
     const withAnim = scratchHtml(4).replace("</section>",
       '<img src="data:image/png;base64,AAAA" alt="רקע" ' +

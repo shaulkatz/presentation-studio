@@ -100,7 +100,11 @@ async function waitForHealth() {
       const res = await fetch(`http://127.0.0.1:${port}/health`, {
         headers: { Origin: "https://shaulkatz.github.io" }
       });
-      if (res.ok) return res;
+      if (res.ok) {
+        const data = await res.clone().json().catch(() => null);
+        if (data && data.codex && data.codex.imageGeneration === true)
+          return res;
+      }
     } catch (_) {}
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
@@ -125,6 +129,32 @@ async function waitForHealth() {
     assert.strictEqual(health.capabilities.illustrate, true);
     assert.strictEqual(health.codex.planningReady, true);
     console.log("✓ companion health v3 with plan + buildHtml capabilities");
+
+    /* instant ping + PNA preflight from the public HTTPS studio */
+    const ping = await fetch(`http://127.0.0.1:${port}/ping`, {
+      headers: { Origin: "https://shaulkatz.github.io" }
+    });
+    assert.strictEqual(ping.status, 200);
+    assert.strictEqual((await ping.json()).service,
+      "presentation-studio-companion");
+    const preflight = await fetch(`http://127.0.0.1:${port}/build-html`, {
+      method: "OPTIONS",
+      headers: {
+        Origin: "https://shaulkatz.github.io",
+        "Access-Control-Request-Method": "POST",
+        "Access-Control-Request-Headers": "content-type",
+        "Access-Control-Request-Private-Network": "true"
+      }
+    });
+    assert.strictEqual(preflight.status, 204);
+    assert.strictEqual(
+      preflight.headers.get("access-control-allow-private-network"), "true");
+    assert.strictEqual(
+      preflight.headers.get("access-control-allow-origin"),
+      "https://shaulkatz.github.io");
+    assert.ok((preflight.headers.get("access-control-allow-headers") || "")
+      .includes("content-type"), "preflight echoes requested headers");
+    console.log("✓ companion ping instant, PNA preflight answered");
 
     const blocked = await fetch(`http://127.0.0.1:${port}/health`, {
       headers: { Origin: "https://evil.example" }
@@ -223,6 +253,21 @@ async function waitForHealth() {
     assert.strictEqual(builtQuota.status, 429);
     assert.strictEqual((await builtQuota.json()).code, "CODEX_QUOTA");
     console.log("✓ companion /build-html surfaces quota as 429 for API fallback");
+
+    /* AI edit prompt with embedded illustrations passes 1MB:
+       must reach Codex, not die as "server unavailable" */
+    const big = await fetch(`http://127.0.0.1:${port}/build-html`, {
+      method: "POST",
+      headers: {
+        Origin: "https://shaulkatz.github.io",
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ prompt: "BUILD_TEST " + "x".repeat(1500000) })
+    });
+    assert.strictEqual(big.status, 200,
+      "1.5MB build prompt accepted, got " + big.status);
+    assert.ok((await big.json()).html.includes("שקופית"));
+    console.log("✓ companion accepts >1MB edit prompt with embedded images");
 
     console.log("All companion mock tests passed.");
   } finally {

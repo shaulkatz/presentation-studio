@@ -54,7 +54,7 @@ assert.strictEqual(PS.aiLoadModel("gemini"), "my-custom-model");
 assert.strictEqual(PS.aiLoadModel("openai"), "gpt-4o-mini");
 
 /* UI wiring: select + custom field exist, old free-text field is gone,
-   and the overload fallback to 3.8 Flash is still in place. */
+   and the general overload fallback chain is in place. */
 const html = fs.readFileSync(path.join(root, "index.html"), "utf8");
 assert.ok(html.includes('id="aiModelSelect"'));
 assert.ok(html.includes('id="aiModelCustom"'));
@@ -63,7 +63,8 @@ const app = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
 assert.ok(app.includes("selectedAiModel()"));
 assert.ok(!app.includes('$("aiModel")'));
 const ai = fs.readFileSync(path.join(root, "js/ai.js"), "utf8");
-assert.ok(ai.includes('model === "gemini-4-hydrogen"'));
-assert.ok(ai.includes('run("gemini-3.8-flash", prompt, compactPrompt)'));
+assert.ok(ai.includes("PS.modelFallbackChain"));
+assert.ok(ai.includes("gemini-3.5-flash-lite"));
+assert.ok(ai.includes("עוברים אוטומטית למודל הבא"));
 
 console.log("model-select tests passed");
