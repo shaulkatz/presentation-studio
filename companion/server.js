@@ -127,7 +127,7 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 14;
+const COMPANION_VERSION = 15;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -472,6 +472,29 @@ function serveStaticFile(req, res, file) {
   return true;
 }
 
+/* The studio copy's cache-buster version, read from index.html.
+   Health/status report it so a phone page left open across a
+   self-update can tell it is running stale JS (which still
+   orchestrates builds in the phone browser and dies when Safari
+   kills the long fetch) and reload itself into the new studio
+   instead of failing with "local server unavailable". */
+let studioVersionCache = { mtimeMs: 0, version: "" };
+function studioVersion(root) {
+  const file = path.join(path.resolve(root || STUDIO_ROOT), "index.html");
+  try {
+    const stat = fs.statSync(file);
+    if (studioVersionCache.mtimeMs === stat.mtimeMs)
+      return studioVersionCache.version;
+    const match = fs.readFileSync(file, "utf8")
+      .match(/js\/app\.js\?v=([A-Za-z0-9._-]+)/);
+    studioVersionCache = { mtimeMs: stat.mtimeMs,
+      version: match ? match[1] : "" };
+  } catch (_) {
+    studioVersionCache = { mtimeMs: 0, version: "" };
+  }
+  return studioVersionCache.version;
+}
+
 /* ---- stale-studio guard (v13) ----
    The phone is served the studio copy in the folder above
    companion/. If that copy predates the phone remote (no
@@ -720,6 +743,7 @@ function healthForRequest(health, access) {
       service: "presentation-studio-companion",
       version: COMPANION_VERSION,
       pairingRequired: true,
+      studioVersion: studioVersion(),
       studioFresh: studioFreshness().fresh
     };
   }
@@ -736,6 +760,7 @@ function healthForRequest(health, access) {
   if (access.authorized) remote.pairingCode = PAIRING_CODE;
   remote.studioFresh = studioFreshness().fresh;
   return Object.assign({}, health, { remote,
+    studioVersion: studioVersion(),
     studioFresh: remote.studioFresh });
 }
 
@@ -2045,6 +2070,7 @@ function remoteStatus() {
   return {
     ok: true,
     version: COMPANION_VERSION,
+    studioVersion: studioVersion(),
     startedAt: SERVER_STARTED_AT,
     pairingCode: PAIRING_CODE,
     addresses: REMOTE_ENABLED ? localAddresses() : [],
@@ -2320,6 +2346,17 @@ function startBuildJob(body) {
     err.status = 400; err.code = "NO_BUILD_REQUEST";
     throw err;
   }
+  /* Idempotent submit: if the phone sent the build, the server
+     restarted or the response was lost, and the phone resubmits
+     with the same client id, hand back the same job instead of
+     building twice or reporting the computer as unavailable. */
+  const clientBuildId = String(rawOpts.clientBuildId || "")
+    .slice(0, 128);
+  if (clientBuildId) {
+    const existing = buildJobs.find(
+      (j) => j.clientBuildId === clientBuildId);
+    if (existing) return existing;
+  }
   if (updateJob.state === "running") {
     const err = new Error("עדכון מחשב רץ עכשיו. חכו שיסתיים ואז בנו את המצגת.");
     err.status = 409; err.code = "UPDATE_RUNNING";
@@ -2332,7 +2369,8 @@ function startBuildJob(body) {
     state: "queued", statusText: "הבנייה נשלחה למחשב…",
     createdAt: Date.now(), startedAt: null, finishedAt: null,
     deckId: null, title: "", slideCount: 0, planner: "",
-    needsCompletion: false, requestedSlideCount: null, error: ""
+    needsCompletion: false, requestedSlideCount: null, error: "",
+    clientBuildId
   };
   buildJobs.unshift(job);
   buildJobs = buildJobs.slice(0, 20);
@@ -2746,6 +2784,34 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
+    /* Stale phone page gate (v15): a page left open across a
+       self-update still runs the old JS, which orchestrates the
+       whole build in the phone browser with minutes-long fetches
+       to /stage and /build-html. Safari kills those on lock or
+       app switch and the build dies as "local server
+       unavailable" while this server is visibly running. The
+       current studio sends its version on every companion call;
+       a remote page that does not match the studio copy here is
+       told to refresh once, instead of starting a build that is
+       doomed to die with the phone connection. Loopback (the
+       computer itself, and the server-side build engine calling
+       itself) is exempt. */
+    if (!access.loopback && req.method === "POST" &&
+        (url.pathname === "/stage" || url.pathname === "/build-html" ||
+         url.pathname === "/plan")) {
+      const pageVersion = String(
+        req.headers["x-ps-studio-version"] || "");
+      const currentVersion = studioVersion();
+      if (currentVersion && pageVersion !== currentVersion) {
+        sendError(req, res, 409, "STUDIO_PAGE_STALE",
+          "הדף בטלפון הוא גרסה ישנה של הסטודיו, מלפני העדכון. " +
+          "רעננו את הדף בטלפון פעם אחת (או סגרו ופתחו את הקיצור), " +
+          "ואז בנו שוב. הבנייה תרוץ על המחשב עד הסוף גם אם " +
+          "הטלפון יתנתק.");
+        return;
+      }
+    }
+
     /* Phone task remote (v12): status with link + code, self-
        update, development tasks. All behind the gate above. */
     if (req.method === "GET" && url.pathname === "/remote/status") {
@@ -3067,6 +3133,7 @@ module.exports = {
   createDeckStore,
   healthForRequest,
   studioFreshness,
+  studioVersion,
   staleStudioPage,
   /* v12 phone task remote, exported for tests */
   ensureAutostart,

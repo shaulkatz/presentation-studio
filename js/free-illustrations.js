@@ -20,6 +20,12 @@
  */
 (function () {
   PS.COMPANION_URL = "http://127.0.0.1:17321";
+  /* Must match the cache-buster in index.html. Sent on every
+     companion call so the server can refuse a long build from a
+     phone page left open across a self-update (stale JS still
+     orchestrates in the phone browser and dies on disconnect)
+     and tell it to refresh once instead. */
+  PS.STUDIO_PAGE_VERSION = "20261220-42";
   PS.CLOUDFLARE_MODELS = [
     { id: "@cf/black-forest-labs/flux-1-schnell",
       label: "FLUX.1 schnell (מהיר, הכי הרבה איורים ביום)" },
@@ -150,11 +156,13 @@
     }
     /* Phone remote: companion calls carry the pairing token.
        Only companion-shaped URLs get it, never a third party. */
-    if (/:17321\//.test(String(url)) && PS.remoteToken) {
-      var remoteToken = PS.remoteToken();
-      if (remoteToken) {
-        options.headers = Object.assign({}, options.headers || {},
-          { "x-ps-remote-token": remoteToken });
+    if (/:17321\//.test(String(url))) {
+      options.headers = Object.assign({}, options.headers || {},
+        { "x-ps-studio-version": PS.STUDIO_PAGE_VERSION });
+      if (PS.remoteToken) {
+        var remoteToken = PS.remoteToken();
+        if (remoteToken)
+          options.headers["x-ps-remote-token"] = remoteToken;
       }
     }
     var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
@@ -307,7 +315,7 @@
   PS.COMPANION_STAGED_UPDATE_HINT =
     "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה בשלבים ובלי בחירת " +
     "מודל Codex. הריצו update-companion.bat בתיקיית companion כדי " +
-    "לעדכן לגרסה 14, והשאירו את החלון פתוח. בינתיים הבנייה " +
+    "לעדכן לגרסה 15, והשאירו את החלון פתוח. בינתיים הבנייה " +
     "בשלבים עוברת למודל ה־API.";
   /* Why Codex cannot build/edit from scratch right now, in words
      the user can act on, or null when it can. The old generic

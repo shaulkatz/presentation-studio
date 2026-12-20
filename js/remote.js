@@ -46,6 +46,9 @@
     options.headers = Object.assign({}, options.headers || {});
     var token = PS.remoteToken();
     if (token) options.headers["x-ps-remote-token"] = token;
+    if (PS.STUDIO_PAGE_VERSION)
+      options.headers["x-ps-studio-version"] =
+        PS.STUDIO_PAGE_VERSION;
     if (options.body && !options.headers["Content-Type"])
       options.headers["Content-Type"] = "application/json";
     var controller = (typeof AbortController !== "undefined")
@@ -73,6 +76,79 @@
     if (PS.setRemoteStatus) PS.setRemoteStatus(text, state);
   }
   PS.remoteHealth = function () { return lastHealth; };
+
+  /* A phone page left open across a self-update keeps running
+     the old studio JS. That old code orchestrates builds in the
+     phone browser, so locking the phone kills the build with
+     "local server unavailable" even though the computer is up.
+     When health/status report a different studio version than
+     this page, save the build draft and reload once into the
+     current studio, where builds run on the computer. */
+  var DRAFT_KEY = "presentation-studio-build-draft";
+  var reloadingForVersion = "";
+  function saveBuildDraft() {
+    if (typeof document === "undefined") return;
+    function val(id) {
+      var el = document.getElementById(id);
+      return el ? el.value : "";
+    }
+    var modal = document.getElementById("generatorModal");
+    var draft = {
+      request: val("aiRequest"), slideCount: val("aiSlideCount"),
+      audience: val("aiAudience"),
+      styleGuidance: val("styleGuidance"),
+      modalOpen: !!(modal && !modal.classList.contains("hidden"))
+    };
+    try {
+      if (draft.request || draft.modalOpen)
+        localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
+    } catch (e) {}
+  }
+  function restoreBuildDraft() {
+    if (typeof document === "undefined") return;
+    var draft = null;
+    try {
+      draft = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null");
+      if (draft) localStorage.removeItem(DRAFT_KEY);
+    } catch (e) {}
+    if (!draft) return;
+    function set(id, value) {
+      var el = document.getElementById(id);
+      if (el && value) el.value = value;
+    }
+    set("aiRequest", draft.request);
+    set("aiSlideCount", draft.slideCount);
+    set("aiAudience", draft.audience);
+    set("styleGuidance", draft.styleGuidance);
+    if (draft.modalOpen) {
+      var modal = document.getElementById("generatorModal");
+      if (modal) modal.classList.remove("hidden");
+    }
+    if (draft.request && PS.toast)
+      PS.toast("הסטודיו עודכן והדף נטען מחדש. הבקשה נשמרה, " +
+        "אפשר לבנות עכשיו; הבנייה תרוץ על המחשב.", 7000);
+  }
+  function maybeReloadForNewStudio(serverVersion) {
+    if (!servedByCompanion || !serverVersion ||
+        !PS.STUDIO_PAGE_VERSION ||
+        serverVersion === PS.STUDIO_PAGE_VERSION ||
+        reloadingForVersion === serverVersion)
+      return false;
+    try {
+      if (sessionStorage.getItem("ps-reloaded-for") ===
+          serverVersion) return false;
+      sessionStorage.setItem("ps-reloaded-for", serverVersion);
+    } catch (e) {}
+    reloadingForVersion = serverVersion;
+    saveBuildDraft();
+    if (PS.toast) PS.toast("המחשב עודכן לגרסה חדשה של הסטודיו. " +
+      "טוען את הדף מחדש כדי שהבנייה תרוץ על המחשב…", 5000);
+    var url = new URL(loc.href);
+    url.searchParams.set("v", serverVersion);
+    setTimeout(function () { loc.replace(url.toString()); }, 350);
+    return true;
+  }
+  PS.maybeReloadForNewStudio = maybeReloadForNewStudio;
   function probe() {
     return remoteFetch("/health", { method: "GET" }, 3500)
       .then(function (res) {
@@ -85,6 +161,8 @@
           return null;
         }
         lastHealth = health;
+        if (maybeReloadForNewStudio(health.studioVersion))
+          return health;
         if (health.pairingRequired) {
           setStatus("צריך צימוד למחשב", "warn");
           showPairing();
@@ -436,33 +514,92 @@
     Object.keys(opts || {}).forEach(function (key) {
       if (typeof opts[key] !== "function") serializable[key] = opts[key];
     });
+    /* One client id for this submission: if the response is lost
+       (server restarting after an update, phone network blip)
+       and we resubmit, the computer hands back the same job
+       instead of building twice. */
+    if (!serializable.clientBuildId)
+      serializable.clientBuildId = "phone-" + Date.now().toString(36) +
+        "-" + Math.random().toString(36).slice(2, 10);
     if (onStatus) onStatus("שולח את הבנייה למחשב. היא תרוץ שם עד " +
       "הסוף גם אם הטלפון יתנתק…");
-    return remoteFetch("/remote/build", {
-      method: "POST", body: JSON.stringify({ opts: serializable })
-    }, 30000).then(function (res) {
-      return res.json().catch(function () { return null; })
-        .then(function (data) { return { res: res, data: data }; });
-    }).then(function (out) {
-      if (out.res.status === 404) {
-        var old = new Error("השרת על המחשב הוא גרסה ישנה בלי בנייה " +
-          "על המחשב. עדכנו אותו מהטלפון: הגדרות ← שלט מהטלפון ← " +
-          "עדכן את המחשב עכשיו.");
-        old.code = "SERVER_BUILD_UNSUPPORTED";
-        throw old;
+    function submit(attempt) {
+      return remoteFetch("/remote/build", {
+        method: "POST", body: JSON.stringify({ opts: serializable })
+      }, 30000).then(function (res) {
+        return res.json().catch(function () { return null; })
+          .then(function (data) { return { res: res, data: data }; });
+      }).then(function (out) {
+        if (out.res.status === 404) {
+          var old = new Error("השרת על המחשב הוא גרסה ישנה בלי בנייה " +
+            "על המחשב. עדכנו אותו מהטלפון: הגדרות ← שלט מהטלפון ← " +
+            "עדכן את המחשב עכשיו, ואז רעננו את הדף בטלפון.");
+          old.code = "SERVER_BUILD_UNSUPPORTED";
+          throw old;
+        }
+        if (out.res.status === 401) {
+          showPairing();
+          var unpaired = new Error("הטלפון לא מצומד למחשב. " +
+            "הקלידו את קוד הצימוד מחלון השרת, ואז בנו שוב. " +
+            "הבקשה נשמרה במסך.");
+          unpaired.terminal = true;
+          throw unpaired;
+        }
+        if (!out.res.ok || !out.data || !out.data.job)
+          throw new Error((out.data && out.data.error) ||
+            "המחשב סירב לקבל את הבנייה (שגיאה " + out.res.status + ").");
+        storeBuildJob(out.data.job.id);
+        return pollBuildJob(out.data.job.id, onStatus);
+      }).catch(function (err) {
+        if (err && (err.code === "SERVER_BUILD_UNSUPPORTED" ||
+            err.terminal)) throw err;
+        if (err instanceof TypeError) {
+          /* The computer may be restarting after an update, or
+             the submit landed and only the response was lost.
+             Wait for health, then resubmit with the same client
+             id; the server dedupes. Never die here with a bare
+             "local server unavailable" while the computer is
+             visibly serving this page. */
+          if (attempt < 6) {
+            if (onStatus) onStatus("המחשב לא ענה לרגע, אולי הוא " +
+              "מתאתחל אחרי עדכון. מחכה לו ושולח שוב…");
+            return new Promise(function (resolve) {
+              setTimeout(resolve, 5000);
+            }).then(function () { return probe(); })
+              .then(function () { return submit(attempt + 1); });
+          }
+          throw new Error("המחשב לא ענה לשליחת הבנייה גם אחרי " +
+            "כמה ניסיונות. ודאו שהוא דולק, לא במצב שינה, ושהטלפון " +
+            "על רשת הבית או ש־Tailscale פעיל בשני המכשירים, ונסו " +
+            "שוב. הבקשה נשמרה במסך.");
+        }
+        throw err;
+      });
+    }
+    /* Preflight: pairing and page freshness, so a stale page or
+       an unpaired phone gets a clear next step before any long
+       work starts, not a network error minutes in. */
+    return probe().then(function (health) {
+      if (health && health.pairingRequired) {
+        showPairing();
+        var unpaired = new Error("הטלפון לא מצומד למחשב. " +
+          "הקלידו את קוד הצימוד מחלון השרת, ואז בנו שוב. " +
+          "הבקשה נשמרה במסך.");
+        unpaired.terminal = true;
+        throw unpaired;
       }
-      if (!out.res.ok || !out.data || !out.data.job)
-        throw new Error((out.data && out.data.error) ||
-          "המחשב סירב לקבל את הבנייה (שגיאה " + out.res.status + ").");
-      storeBuildJob(out.data.job.id);
-      return pollBuildJob(out.data.job.id, onStatus);
-    }).catch(function (err) {
-      if (err && err.code === "SERVER_BUILD_UNSUPPORTED") throw err;
-      if (err instanceof TypeError)
-        throw new Error("המחשב לא ענה לשליחת הבנייה. ודאו שהוא דולק, " +
-          "לא במצב שינה, ושהטלפון על רשת הבית או ש־Tailscale פעיל " +
-          "בשני המכשירים, ונסו שוב. הבקשה נשמרה במסך.");
-      throw err;
+      if (health && health.studioVersion &&
+          PS.STUDIO_PAGE_VERSION &&
+          health.studioVersion !== PS.STUDIO_PAGE_VERSION) {
+        saveBuildDraft();
+        var stale = new Error("הדף בטלפון הוא גרסה ישנה של " +
+          "הסטודיו, מלפני העדכון. הדף ייטען מחדש והבקשה נשמרה; " +
+          "אחרי הטעינה בנו שוב והבנייה תרוץ על המחשב.");
+        stale.terminal = true;
+        maybeReloadForNewStudio(health.studioVersion);
+        throw stale;
+      }
+      return submit(0);
     });
   };
   /* Reattach after the app was closed mid-build: the deck is
@@ -642,6 +779,7 @@
       });
   }
   function onStatus(data) {
+    if (maybeReloadForNewStudio(data && data.studioVersion)) return;
     var first = !ctl.status;
     ctl.status = data;
     ctl.statusAt = Date.now();
@@ -1236,7 +1374,7 @@
         (health.version ? " (גרסה " + health.version + ")" : "") +
         " בלי שליטה מהטלפון. צריך עדכון אחרון ידני במחשב: " +
         "הריצו update-companion.bat בתיקיית companion כדי לעבור " +
-        "לגרסה 14. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
+        "לגרסה 15. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
         "על המחשב " +
         "ייעשו מכאן, מהטלפון.";
       noteKind = "warn";
@@ -1271,6 +1409,7 @@
        not only after a health probe round-trip. The probe
        below removes it if pairing turns out not to be needed. */
     if (PS.remoteNeedsPairing && !PS.remoteToken()) showPairing();
+    restoreBuildDraft();
     renderSettingsBox();
     probe().then(function (health) {
       if (health && !health.pairingRequired) {

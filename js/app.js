@@ -858,18 +858,16 @@
            computer to completion, detached from this phone, and
            the deck lands in the shared library. A disconnect,
            screen lock or app switch no longer kills it. An old
-           companion without the route falls back to building
-           here, with the update note in the status line. */
+           companion without the route is an update instruction,
+           never a silent fallback to building in this browser. */
         if (PS.remoteServedByCompanion && PS.buildDeckOnComputer)
           return PS.buildDeckOnComputer(buildOpts, buildOpts.onStatus)
             .catch(function (err) {
-              if (err && err.code === "SERVER_BUILD_UNSUPPORTED") {
-                buildOpts.onStatus("השרת על המחשב ישן, בונה כאן " +
-                  "בינתיים. עדכנו אותו מהטלפון: הגדרות ← שלט " +
-                  "מהטלפון ← עדכן את המחשב עכשיו, כדי שהבנייה " +
-                  "תרוץ על המחשב גם אם הטלפון מתנתק.");
-                return PS.aiBuildDeck(buildOpts);
-              }
+              /* Never fall back to orchestrating the build in
+                 the phone browser: that is exactly the build
+                 that dies on lock/disconnect as "local server
+                 unavailable". An old server gets a clear update
+                 instruction and the request stays on screen. */
               throw err;
             });
         return PS.aiBuildDeck(buildOpts);

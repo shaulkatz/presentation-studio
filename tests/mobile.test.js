@@ -192,9 +192,9 @@ for (const needle of [
   "presentation-studio-dev-draft",
   "data-cancel-job",
   "שלח למחשב",
-  /* old server: one last manual update to v14, then phone-only */
+  /* old server: one last manual update to v15, then phone-only */
   "update-companion.bat",
-  "לגרסה 14",
+  "לגרסה 15",
   /* v14 server-side build: submit once, poll short, reattach */
   '"/remote/build"',
   "buildDeckOnComputer",
@@ -202,7 +202,14 @@ for (const needle of [
   "resumeBuildJob",
   "SERVER_BUILD_UNSUPPORTED",
   "ממשיכה על המחשב עד הסוף",
-  "syncLibraryFromRemote"
+  "syncLibraryFromRemote",
+  /* v15: stale page across self-update reloads itself, draft
+     preserved, instead of dying as "server unavailable" */
+  "maybeReloadForNewStudio",
+  "presentation-studio-build-draft",
+  "restoreBuildDraft",
+  "clientBuildId",
+  "x-ps-studio-version"
 ]) assert(remote.includes(needle), "remote.js missing: " + needle);
 /* The build button routes to the computer when the companion
    serves the studio, and only falls back on an old server. */
@@ -210,8 +217,8 @@ for (const needle of [
   const app = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
   assert(app.includes("PS.remoteServedByCompanion && PS.buildDeckOnComputer"),
     "app.js routes phone builds to the computer");
-  assert(app.includes('err.code === "SERVER_BUILD_UNSUPPORTED"'),
-    "app.js falls back only when the server is too old");
+  assert(!app.includes("בונה כאן"),
+    "app.js never falls back to phone-orchestrated building");
 }
 /* The draft textarea is built once with the skeleton; polling
    repaints only the dynamic regions around it. */

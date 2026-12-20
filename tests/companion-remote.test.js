@@ -54,7 +54,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-remote-test-"));
     '<html><head><meta name="viewport" content="width=device-width">' +
     '</head><body>studio' +
     '<script src="js/mobile.js"></script>' +
-    '<script src="js/remote.js"></script></body></html>');
+    '<script src="js/remote.js"></script>' +
+    '<script src="js/app.js?v=test-42"></script></body></html>');
   fs.writeFileSync(path.join(studio, "css", "app.css"), "body{}");
   fs.writeFileSync(path.join(studio, "js", "app.js"), "void 0;");
   fs.writeFileSync(path.join(studio, "js", "mobile.js"), "void 0;");
@@ -100,6 +101,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-remote-test-"));
      companion updated, studio copy next to it old, so no
      pairing screen and a squeezed desktop layout. */
   assert.strictEqual(lib.studioFreshness(studio).fresh, true);
+  assert.strictEqual(lib.studioVersion(studio), "test-42",
+    "studio version read from index cache-buster");
   const stale = path.join(tmp, "stale-studio");
   fs.mkdirSync(path.join(stale, "js"), { recursive: true });
   fs.mkdirSync(path.join(stale, "css"), { recursive: true });
@@ -425,7 +428,8 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 14);
+    assert.strictEqual(health.version, 15);
+    assert.strictEqual(health.studioVersion, "test-42");
     assert.strictEqual(health.capabilities.remote, true);
     assert.strictEqual(health.capabilities.serverBuild, true);
     assert.strictEqual(health.capabilities.deckSync, true);
@@ -508,11 +512,13 @@ const children = [];
     const minimal = await (await fetch("http://127.0.0.1:18772/health",
       { headers: { Origin: selfOrigin } })).json();
     assert.deepStrictEqual(Object.keys(minimal).sort(),
-      ["ok", "pairingRequired", "service", "studioFresh", "version"],
+      ["ok", "pairingRequired", "service", "studioFresh",
+       "studioVersion", "version"],
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
     assert.strictEqual(minimal.studioFresh, true);
-    assert.strictEqual(minimal.version, 14);
+    assert.strictEqual(minimal.version, 15);
+    assert.strictEqual(minimal.studioVersion, "test-42");
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
       { headers: { Origin: selfOrigin } });
@@ -562,6 +568,32 @@ const children = [];
       "paired phone can read the pairing code away from the computer");
     assert.strictEqual(fullHealth.capabilities.remoteUpdate, true);
     assert.strictEqual(fullHealth.capabilities.devTasks, true);
+    assert.strictEqual(fullHealth.studioVersion, "test-42");
+
+    /* v15: a phone page left open across a self-update (old JS,
+       no version header) must not start a phone-orchestrated
+       long build that dies on disconnect; it is told to refresh.
+       The current page version passes the gate (and then fails
+       only because this test server has no Codex). */
+    const staleStage = await fetch("http://127.0.0.1:18772/stage", {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json" }, auth),
+      body: JSON.stringify({ prompt: "x".repeat(200), stage: "material" })
+    });
+    assert.strictEqual(staleStage.status, 409,
+      "stale phone page blocked from long build");
+    assert.strictEqual((await staleStage.json()).code,
+      "STUDIO_PAGE_STALE");
+    const freshStage = await fetch("http://127.0.0.1:18772/stage", {
+      method: "POST",
+      headers: Object.assign({ "Content-Type": "application/json",
+        "x-ps-studio-version": "test-42" }, auth),
+      body: JSON.stringify({ prompt: "x".repeat(200), stage: "material" })
+    });
+    assert.notStrictEqual(freshStage.status, 409,
+      "current phone page passes the stale gate");
+    await freshStage.text();
+    console.log("✓ v15 stale phone page: refresh, not a doomed build");
 
     const remotePut = await fetch(
       "http://127.0.0.1:18772/remote/decks/from-phone", {
@@ -788,7 +820,8 @@ const children = [];
       const status = await (await fetch(
         "http://127.0.0.1:18773/remote/status",
         { headers: auth73 })).json();
-      assert.strictEqual(status.version, 14);
+      assert.strictEqual(status.version, 15);
+      assert.strictEqual(status.studioVersion, "test-42");
       assert.strictEqual(status.pairingCode, taskCode,
         "paired phone sees the pairing code");
       assert.ok(Array.isArray(status.addresses),
@@ -910,12 +943,27 @@ process.stdin.on("end", () => {
         body: JSON.stringify({ opts: {
           request: "מצגת שמסבירה איך מזגן עובד, 4 שקופיות",
           slideCount: 4, planner: "codex", buildMode: "scratch",
-          visualMode: "none", selfReview: true, sources: []
+          visualMode: "none", selfReview: true, sources: [],
+          clientBuildId: "phone-test-1"
         } })
       });
       assert.strictEqual(submit.status, 202, "build accepted by computer");
       const buildJobId = (await submit.json()).job.id;
       assert.ok(buildJobId, "build job id returned");
+      /* Lost response + resubmit with the same client id: same
+         job back, never a second build. */
+      const resubmit = await fetch("http://127.0.0.1:18774/remote/build", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ opts: {
+          request: "מצגת שמסבירה איך מזגן עובד, 4 שקופיות",
+          slideCount: 4, planner: "codex", buildMode: "scratch",
+          visualMode: "none", selfReview: true, sources: [],
+          clientBuildId: "phone-test-1"
+        } })
+      });
+      assert.strictEqual(resubmit.status, 202);
+      assert.strictEqual((await resubmit.json()).job.id, buildJobId,
+        "resubmit with same client id returns same job");
 
       /* The phone disconnects here: no polling at all while the
          computer keeps building. */
