@@ -288,6 +288,9 @@ const unitDone = (async () => {
     ]), path.join(tmp, "zip-evil")), /לא בטוח/,
       "traversal entry rejected");
     assert.strictEqual(lib.updateExcluded("companion/decks/a.json"), true);
+    assert.strictEqual(
+      lib.updateExcluded("companion/build-checkpoints/a.json"), true,
+      "build checkpoints survive self-update");
     assert.strictEqual(lib.updateExcluded("companion/.remote-tokens.json"), true);
     assert.strictEqual(lib.updateExcluded("companion/server.js"), false);
     assert.strictEqual(lib.updateExcluded("js/remote.js"), false);
@@ -351,6 +354,42 @@ const unitDone = (async () => {
       "server requestTimeout outlives a long Codex stage");
     assert.ok(lib.LONG_CODEX_REQUEST_TIMEOUT_MS > 660000,
       "long-request budget exceeds the studio client timeout");
+    /* v18: stage 4 writing the whole document gets 30 minutes,
+       a thinking stage 20; the old shared 10-minute cap killed
+       a 12-slide build ~28 minutes in, after stages 1-3. */
+    assert.ok(lib.BUILD_TIMEOUT_MS >= 30 * 60 * 1000,
+      "document build budget is at least 30 minutes");
+    assert.ok(lib.PLAN_TIMEOUT_MS >= 20 * 60 * 1000,
+      "thinking stage budget is at least 20 minutes");
+    assert.ok(lib.server.requestTimeout > lib.BUILD_TIMEOUT_MS,
+      "socket budget outlives the document build budget");
+    /* Checkpoint round-trip: same brief, same fingerprint,
+       API keys never part of identity or storage. */
+    const cpOpts = { request: "מצגת בדיקה", slideCount: 12,
+      apiKey: "secret-1", sources: [{ name: "a", text: "x" }] };
+    const fp1 = lib.buildCheckpointFingerprint(cpOpts);
+    const fp2 = lib.buildCheckpointFingerprint(
+      Object.assign({}, cpOpts, { apiKey: "secret-2" }));
+    assert.strictEqual(fp1, fp2,
+      "checkpoint identity ignores API keys");
+    assert.notStrictEqual(fp1, lib.buildCheckpointFingerprint(
+      Object.assign({}, cpOpts, { slideCount: 13 })),
+      "different slide count is a different build");
+    const cp = { version: 1, request: "מצגת בדיקה", slideCount: 12,
+      phase: "stage-narrative",
+      stageOutputs: { material: "מ".repeat(90),
+        narrative: "נ".repeat(90) }, html: "" };
+    assert.strictEqual(lib.validBuildCheckpoint(cp), true);
+    assert.strictEqual(lib.validBuildCheckpoint({}), false);
+    try {
+      assert.strictEqual(lib.saveBuildCheckpoint(fp1, cp), true);
+      assert.deepStrictEqual(lib.loadBuildCheckpoint(fp1), cp,
+        "checkpoint survives on disk for the retry");
+    } finally {
+      lib.clearBuildCheckpoint(fp1);
+    }
+    assert.strictEqual(lib.loadBuildCheckpoint(fp1), null,
+      "cleared checkpoint is gone");
     assert.ok(!/fetch failed/i.test(
       lib.friendlyErrorMessage(new TypeError("fetch failed"))),
       "raw fetch failed is translated");
@@ -405,7 +444,7 @@ const unitDone = (async () => {
     } finally {
       slow.close();
     }
-    console.log("✓ v17 long stage: no 300s cut, Hebrew network errors");
+    console.log("✓ v17/v18 long stage: no 300s cut, 30m document budget, checkpoints");
   }
 
   /* supervisor: exit 75 restarts, exit 0 stops */
@@ -499,7 +538,7 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 17);
+    assert.strictEqual(health.version, 18);
     assert.strictEqual(health.studioVersion, "test-42");
     assert.strictEqual(health.capabilities.remote, true);
     assert.strictEqual(health.capabilities.serverBuild, true);
@@ -588,7 +627,7 @@ const children = [];
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
     assert.strictEqual(minimal.studioFresh, true);
-    assert.strictEqual(minimal.version, 17);
+    assert.strictEqual(minimal.version, 18);
     assert.strictEqual(minimal.studioVersion, "test-42");
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
@@ -891,7 +930,7 @@ const children = [];
       const status = await (await fetch(
         "http://127.0.0.1:18773/remote/status",
         { headers: auth73 })).json();
-      assert.strictEqual(status.version, 17);
+      assert.strictEqual(status.version, 18);
       assert.strictEqual(status.studioVersion, "test-42");
       assert.strictEqual(status.pairingCode, taskCode,
         "paired phone sees the pairing code");

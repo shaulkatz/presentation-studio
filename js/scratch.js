@@ -5676,9 +5676,19 @@
      from PS at call time so tests can mock fetch/companion. */
   PS.buildScratchDeck = function (opts) {
     opts = opts || {};
+    /* Resume state: a previous attempt at this same brief may
+       already have finished thinking stages or the HTML itself.
+       Those outputs are the build's memory; re-running them is
+       what turned one stage-4 timeout at ~28 minutes into a
+       total loss. A checkpoint only counts when it is for this
+       exact request and slide count. */
+    var resume = (opts.resumeCheckpoint &&
+      typeof opts.resumeCheckpoint === "object")
+      ? opts.resumeCheckpoint : null;
     if (typeof opts.seed !== "number")
-      opts = Object.assign({}, opts,
-        { seed: Math.floor(Math.random() * 1000000) });
+      opts = Object.assign({}, opts, { seed:
+        resume && typeof resume.seed === "number" ? resume.seed
+          : Math.floor(Math.random() * 1000000) });
     var request = String(opts.request || "").trim();
     var slideCount = PS.resolveSlideCount(request, opts.slideCount);
     var onStatus = typeof opts.onStatus === "function" ? opts.onStatus : function () {};
@@ -5692,6 +5702,52 @@
     var codexEffort = PS.normalizeCodexEffort
       ? PS.normalizeCodexEffort(opts.codexEffort) : "high";
     var stageOutputs = {};
+    var checkpointHtml = "";
+    var checkpointPhase = "";
+    var checkpointReviewSummary = "";
+    if (resume && String(resume.request || "").trim() === request &&
+        Number(resume.slideCount) === slideCount) {
+      var savedStages = resume.stageOutputs || {};
+      ["material", "narrative", "design-thinking"].forEach(
+        function (id) {
+          if (typeof savedStages[id] === "string" &&
+              savedStages[id].trim().length >= 80)
+            stageOutputs[id] = savedStages[id];
+        });
+      if (typeof resume.html === "string" &&
+          resume.html.length > 200 &&
+          /<section\b/i.test(resume.html)) {
+        checkpointHtml = resume.html;
+        checkpointPhase = String(resume.phase || "generated");
+        checkpointReviewSummary =
+          String(resume.reviewSummary || "");
+      }
+    }
+    function currentCheckpoint(phase) {
+      return {
+        version: 1, request: request, slideCount: slideCount,
+        seed: opts.seed, phase: phase || checkpointPhase || "stages",
+        stageOutputs: Object.assign({}, stageOutputs),
+        html: checkpointHtml || "",
+        reviewSummary: checkpointReviewSummary || "",
+        updatedAt: Date.now()
+      };
+    }
+    function emitCheckpoint(phase) {
+      checkpointPhase = phase || checkpointPhase;
+      if (typeof opts.onCheckpoint === "function") {
+        try { opts.onCheckpoint(currentCheckpoint(checkpointPhase)); }
+        catch (e) { /* checkpointing never breaks the build */ }
+      }
+    }
+    function isTimeoutError(err) {
+      return !!(err && (err.code === "TIMEOUT" ||
+        err.code === "CODEX_TIMEOUT" || err.isTimeout ||
+        /לקח יותר מדי זמן|לקחה יותר מדי זמן/.test(
+          String(err.message || ""))));
+    }
+    var timeoutRetries = typeof opts.timeoutRetries === "number"
+      ? Math.max(0, opts.timeoutRetries) : 1;
 
     function apiLabel() {
       var name = (PS.AI_PROVIDERS && PS.AI_PROVIDERS[opts.provider || "gemini"]
@@ -5739,25 +5795,41 @@
           ? (PS.codexModelLabel ? PS.codexModelLabel(codexModel) : codexModel) +
             " · " + codexEffort
           : plannerLabel) + ")…");
-      onStatus(label);
-      return withHeartbeat(function () {
-        if (plannerLabel === "Codex מקומי") {
-          if (!PS.thinkWithCodex)
-            throw new Error("גשר שלבי הבנייה ל־Codex לא נטען בעמוד.");
-          return PS.thinkWithCodex(prompt, {
-            companionUrl: opts.companionUrl, stage: stage.id,
-            model: codexModel, effort: codexEffort });
-        }
-        return apiCall(prompt, function (text) {
-          return String(text || "").trim().length >= 80;
+      function attempt(n, attemptPrompt) {
+        onStatus(n ? "שלב " + stage.number +
+          " עבר את תקציב הזמן, ממשיך מאותו שלב בלי לאבד " +
+          "את השלבים שכבר הושלמו…" : label);
+        return withHeartbeat(function () {
+          if (plannerLabel === "Codex מקומי") {
+            if (!PS.thinkWithCodex)
+              throw new Error("גשר שלבי הבנייה ל־Codex לא נטען בעמוד.");
+            return PS.thinkWithCodex(attemptPrompt, {
+              companionUrl: opts.companionUrl, stage: stage.id,
+              model: codexModel, effort: codexEffort });
+          }
+          return apiCall(attemptPrompt, function (text) {
+            return String(text || "").trim().length >= 80;
+          });
+        }).then(function (text) {
+          var clean = String(text || "").trim();
+          if (clean.length < 80)
+            throw new Error("שלב " + stage.number + " (" + stage.label +
+              ") החזיר פלט קצר מדי, הבנייה נעצרה לפני העיצוב.");
+          return clean;
+        }).catch(function (err) {
+          /* One continuation attempt for this stage only: the
+             completed stages stay checkpointed, and the model is
+             told to decide and return the complete stage output
+             instead of exploring until the cap again. */
+          if (!isTimeoutError(err) || n >= timeoutRetries) throw err;
+          return attempt(n + 1, attemptPrompt +
+            "\n\n[המשך אחרי חריגת זמן: הניסיון הקודם לשלב הזה " +
+            "עבר את תקציב הזמן בלי להחזיר פלט. ההחלטות מהשלבים " +
+            "הקודמים כבר קבועות. החזר עכשיו את תוצר השלב המלא " +
+            "והסופי, ממוקד ובלי חקירה נוספת, באותה רמת איכות.]");
         });
-      }).then(function (text) {
-        var clean = String(text || "").trim();
-        if (clean.length < 80)
-          throw new Error("שלב " + stage.number + " (" + stage.label +
-            ") החזיר פלט קצר מדי, הבנייה נעצרה לפני העיצוב.");
-        return clean;
-      });
+      }
+      return attempt(0, prompt);
     }
     /* Thin controls between stages: check the plan is complete,
        ask for one short correction only when something is
@@ -5819,6 +5891,11 @@
       var chain = Promise.resolve();
       stages.forEach(function (stage) {
         chain = chain.then(function () {
+          if (stageOutputs[stage.id]) {
+            onStatus("שלב " + stage.number + " מתוך 4 (" +
+              stage.label + ") כבר הושלם בניסיון הקודם, ממשיך ממנו…");
+            return null;
+          }
           var prompt = PS.buildStagePrompt(stage.id, Object.assign({}, opts, {
             request: request, slideCount: slideCount }),
             stageOutputs);
@@ -5826,6 +5903,7 @@
             .then(function (text) { return controlStage(stage, text); })
             .then(function (text) {
               stageOutputs[stage.id] = text;
+              emitCheckpoint("stage-" + stage.id);
             });
         });
       });
@@ -5881,17 +5959,32 @@
     }
 
     function generate(prompt, label) {
-      onStatus(label);
-      return withHeartbeat(function () {
-          return providerCall(prompt, function (text) {
-            return !!PS.extractHtmlDocument(text);
+      function attempt(n, attemptPrompt) {
+        onStatus(n ? "הכתיבה עברה את תקציב הזמן, ממשיך מאותו " +
+          "מצב עם התכנון שכבר הושלם, בלי להתחיל מאפס…" : label);
+        return withHeartbeat(function () {
+            return providerCall(attemptPrompt, function (text) {
+              return !!PS.extractHtmlDocument(text);
+            });
+          })
+          .then(function (text) {
+            var html = PS.extractHtmlDocument(text);
+            if (!html) throw new Error("המודל לא החזיר מסמך HTML תקין.");
+            return PS.sanitizeScratchHtml(html).html;
+          })
+          .catch(function (err) {
+            if (!isTimeoutError(err) || n >= timeoutRetries)
+              throw err;
+            return attempt(n + 1,
+              "[המשך אחרי חריגת זמן: הניסיון הקודם לכתוב את " +
+              "המסמך הזה עבר את תקציב הזמן. התכנון וההחלטות " +
+              "בבריף שלמטה כבר קבועים, אל תחשוב אותם מחדש. " +
+              "כתוב עכשיו את המסמך המלא והסופי ביעילות, בלי " +
+              "לוותר על איכות, על מספר השקופיות המדויק או על " +
+              "ההנפשות.]\n\n" + attemptPrompt);
           });
-        })
-        .then(function (text) {
-          var html = PS.extractHtmlDocument(text);
-          if (!html) throw new Error("המודל לא החזיר מסמך HTML תקין.");
-          return PS.sanitizeScratchHtml(html).html;
-        });
+      }
+      return attempt(0, prompt);
     }
 
     function countError(count) {
@@ -5946,14 +6039,25 @@
        free text, which is exactly a fragment. No companion
        update needed. */
     function fragmentCall(prompt) {
-      if (plannerLabel === "Codex מקומי" && PS.thinkWithCodex)
-        return PS.thinkWithCodex(prompt, {
-          companionUrl: opts.companionUrl, stage: "completion",
-          model: codexModel, effort: codexEffort });
-      return apiCall(prompt, function (text) {
-        return PS.countScratchSlides(
-          String(text || "").replace(/```(?:html)?/gi, "")) >= 1;
-      });
+      function attempt(n, attemptPrompt) {
+        var call = (plannerLabel === "Codex מקומי" && PS.thinkWithCodex)
+          ? PS.thinkWithCodex(attemptPrompt, {
+              companionUrl: opts.companionUrl, stage: "completion",
+              model: codexModel, effort: codexEffort })
+          : apiCall(attemptPrompt, function (text) {
+              return PS.countScratchSlides(
+                String(text || "").replace(/```(?:html)?/gi, "")) >= 1;
+            });
+        return call.catch(function (err) {
+          if (!isTimeoutError(err) || n >= timeoutRetries) throw err;
+          onStatus("השלמת השקופיות עברה את תקציב הזמן, ממשיך " +
+            "מאותה נקודה…");
+          return attempt(n + 1, attemptPrompt +
+            "\n\n[המשך אחרי חריגת זמן: החזר עכשיו רק את " +
+            "שקופיות ההשלמה המבוקשות, בלי תכנון מחדש.]");
+        });
+      }
+      return attempt(0, prompt);
     }
     function sourceDigest() {
       var sources = (opts.sources || []).filter(function (s) {
@@ -6149,8 +6253,13 @@
     }
 
     return chooseProvider().then(function () {
+      if (checkpointHtml) {
+        onStatus("ממשיך מה־HTML שכבר נבנה בניסיון הקודם…");
+        return null;
+      }
       return runBuildStages();
     }).then(function (buildDossier) {
+      if (checkpointHtml) return checkpointHtml;
       var prompt = PS.buildScratchPrompt({
         request: request, slideCount: slideCount, audience: opts.audience,
         visualMode: opts.visualMode, styleMode: opts.styleMode,
@@ -6168,9 +6277,26 @@
         : "שלב 4 מתוך 4: " + plannerLabel +
           " מעצב את המצגת כ־HTML מקורי, עם הנפשות וחשיפה כשעוזר להבין…");
     }).then(function (html) {
-      return ensureCount(html, 0);
-    }).then(function (html) {
-      return selfReview(html);
+      if (!checkpointHtml || checkpointHtml !== html) {
+        checkpointHtml = html;
+        emitCheckpoint("generated");
+      }
+      if (checkpointPhase === "reviewed")
+        return { html: html,
+          summary: checkpointReviewSummary ||
+            "ביקורת עצמית הושלמה בניסיון הקודם." };
+      var counted = checkpointPhase === "counted"
+        ? Promise.resolve(html) : ensureCount(html, 0);
+      return counted.then(function (countedHtml) {
+        checkpointHtml = countedHtml;
+        emitCheckpoint("counted");
+        return selfReview(countedHtml);
+      }).then(function (reviewed) {
+        checkpointHtml = reviewed.html;
+        checkpointReviewSummary = reviewed.summary || "";
+        emitCheckpoint("reviewed");
+        return reviewed;
+      });
     }).then(function (reviewed) {
       /* Reliability last line: visible source marks move into the
          speaker notes, claims still unanchored after the repair
@@ -6255,7 +6381,8 @@
           "), עוברים לשרשרת מודלי ה־API באותו מצב מאפס…");
         return PS.buildScratchDeck(Object.assign({}, opts,
           { planner: "api", _scratchTriedCodex: true,
-            _scratchCodexFailure: failure }));
+            _scratchCodexFailure: failure,
+            resumeCheckpoint: currentCheckpoint() }));
       }
       if (plannerLabel !== "Codex מקומי" && !opts._scratchTriedCodex &&
           PS.checkCompanion && PS.buildHtmlWithCodex) {
@@ -6263,11 +6390,17 @@
           "), מנסים את Codex המקומי לאותה בנייה…");
         return PS.buildScratchDeck(Object.assign({}, opts,
           { planner: "codex", _scratchTriedApi: true,
-            _scratchApiFailure: failure }));
+            _scratchApiFailure: failure,
+            resumeCheckpoint: currentCheckpoint() }));
       }
-      if (opts._scratchCodexFailure && plannerLabel !== "Codex מקומי")
-        throw new Error("הבנייה נכשלה בשני הנתיבים. Codex מקומי: " +
+      if (opts._scratchCodexFailure && plannerLabel !== "Codex מקומי") {
+        var both = new Error("הבנייה נכשלה בשני הנתיבים. Codex מקומי: " +
           opts._scratchCodexFailure + ". " + plannerLabel + ": " + failure);
+        both.buildCheckpoint = currentCheckpoint();
+        throw both;
+      }
+      if (err && typeof err === "object")
+        err.buildCheckpoint = currentCheckpoint();
       throw err;
     });
   };

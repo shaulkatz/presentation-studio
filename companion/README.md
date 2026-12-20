@@ -85,6 +85,12 @@ Codex, והסטודיו יזהה אותה ויגיד לעדכן לגרסה 12. �
 השרת ארוך, ומנוע הבנייה קורא לשרת ב־loopback בלי תקרת
 ה־headers של undici. שגיאת רשת מתורגמת לעברית לפני שהיא
 מגיעה לטלפון.
+מגרסה 18 שלב 4 (כתיבת כל ה־HTML) לא נהרג אחרי עשר דקות:
+תקציב של 30 דקות למסמך שלם ו־20 דקות לשלב חשיבה או תכנון.
+אחרי כל שלב שהושלם נשמרת נקודת המשך ב־
+`companion/build-checkpoints/` לפי טביעת הבקשה, וניסיון חוזר
+של אותה בקשה ממשיך מהשלב האחרון שהושלם או מה־HTML שכבר
+נבנה, לא מההתחלה. נקודת ההמשך נמחקת כשהמצגת נכנסת לספרייה.
 לכיבוי התקנת ההפעלה האוטומטית:
 `PRESENTATION_STUDIO_NO_AUTOSTART_INSTALL=1`.
 הוא מקבל בקשות רק מהאתר `https://shaulkatz.github.io`, מדף מקומי
@@ -123,8 +129,10 @@ node companion/server.js
 - `CODEX_PATH`: נתיב מלא ל־Codex CLI אם הוא לא ב־PATH.
 - `PRESENTATION_STUDIO_COMPANION_PORT`: פורט אחר במקום 17321.
 - `PRESENTATION_STUDIO_CODEX_TIMEOUT_MS`: זמן מרבי לאיור אחד.
-- `PRESENTATION_STUDIO_PLAN_TIMEOUT_MS`: זמן מרבי לתכנון מצגת שלמה
-  (ברירת מחדל 10 דקות).
+- `PRESENTATION_STUDIO_PLAN_TIMEOUT_MS`: זמן מרבי לשלב חשיבה
+  או לתכנון מצגת (ברירת מחדל 20 דקות).
+- `PRESENTATION_STUDIO_BUILD_TIMEOUT_MS`: זמן מרבי לכתיבת
+  מסמך המצגת השלם בשלב 4 (ברירת מחדל 30 דקות).
 - `PRESENTATION_STUDIO_CODEX_MODEL`: מודל ברירת מחדל כשלא נשלח
   מודל מהסטודיו (ברירת מחדל `gpt-6.3-astra`). מודל ריק שנשלח
   במפורש מהסטודיו פירושו ברירת המחדל של Codex במחשב.

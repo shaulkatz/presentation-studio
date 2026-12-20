@@ -25,7 +25,16 @@
      phone page left open across a self-update (stale JS still
      orchestrates in the phone browser and dies on disconnect)
      and tell it to refresh once instead. */
-  PS.STUDIO_PAGE_VERSION = "20261220-44";
+  PS.STUDIO_PAGE_VERSION = "20261221-45";
+  /* Client wait budgets for long Codex calls. They must outlive
+     the companion's own run budgets (20 minutes for a thinking
+     stage/plan, 30 for writing the whole deck document) plus
+     time queued behind another text job, or the client aborts a
+     stage the computer would have finished. The old 11-minute
+     client cap sat on top of a 10-minute server cap and killed
+     stage 4 of a 12-slide build ~28 minutes in. */
+  PS.CODEX_STAGE_TIMEOUT_MS = 35 * 60 * 1000;
+  PS.CODEX_BUILD_TIMEOUT_MS = 45 * 60 * 1000;
   PS.CLOUDFLARE_MODELS = [
     { id: "@cf/black-forest-labs/flux-1-schnell",
       label: "FLUX.1 schnell (מהיר, הכי הרבה איורים ביום)" },
@@ -315,7 +324,7 @@
   PS.COMPANION_STAGED_UPDATE_HINT =
     "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה בשלבים ובלי בחירת " +
     "מודל Codex. הריצו update-companion.bat בתיקיית companion כדי " +
-    "לעדכן לגרסה 17, והשאירו את החלון פתוח. בינתיים הבנייה " +
+    "לעדכן לגרסה 18, והשאירו את החלון פתוח. בינתיים הבנייה " +
     "בשלבים עוברת למודל ה־API.";
   /* Why Codex cannot build/edit from scratch right now, in words
      the user can act on, or null when it can. The old generic
@@ -356,7 +365,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: opts.signal
-    }, opts.timeoutMs || 660000,
+    }, opts.timeoutMs || PS.CODEX_STAGE_TIMEOUT_MS,
       "תכנון המצגת ב־Codex לקח יותר מדי זמן ועצר.")
       .then(function (res) {
         return res.json().catch(function () { return null; }).then(function (data) {
@@ -402,7 +411,8 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: opts.signal
-    }, opts.timeoutMs || 660000,
+    }, opts.timeoutMs || (fragment
+        ? PS.CODEX_STAGE_TIMEOUT_MS : PS.CODEX_BUILD_TIMEOUT_MS),
       "בניית המצגת מאפס ב־Codex לקחה יותר מדי זמן ועצרה.")
       .then(function (res) {
         return res.json().catch(function () { return null; }).then(function (data) {
@@ -449,7 +459,7 @@
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
       signal: opts.signal
-    }, opts.timeoutMs || 660000,
+    }, opts.timeoutMs || PS.CODEX_STAGE_TIMEOUT_MS,
       "שלב החשיבה בבניית המצגת ב־Codex לקח יותר מדי זמן ועצר.")
       .then(function (res) {
         return res.json().catch(function () { return null; }).then(function (data) {

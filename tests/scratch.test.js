@@ -588,6 +588,107 @@ function geminiText(text) {
     console.log("✓ ברירת מחדל מאפס: Astra 6.3 high, ארבעה שלבים, HTML שלם בלי מפתח API");
   }
 
+  /* 1b. Stage-4 timeout (the ~28-minute phone build: stages
+        1-3 done, document writing killed at the cap) continues
+        from the completed stages instead of losing them, and a
+        checkpointed retry skips finished stages/HTML entirely. */
+  {
+    let buildCalls = 0;
+    const stageIds = [];
+    const checkpoints = [];
+    let secondPrompt = "";
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) {
+        stageIds.push(JSON.parse(options.body).stage);
+        return stageResponse(options);
+      }
+      if (u.endsWith("/build-html")) {
+        buildCalls++;
+        if (buildCalls === 1)
+          return { ok: false, status: 504, json: async () => ({
+            ok: false, code: "CODEX_TIMEOUT",
+            error: "בניית המצגת מאפס ב־Codex לקחה יותר מדי זמן ועצרה." }) };
+        secondPrompt = JSON.parse(options.body).prompt;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html: scratchHtml(12) }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const deck = await PS.aiBuildDeck({
+      planner: "codex", provider: "gemini", apiKey: "",
+      request: "מצגת ארוכה", slideCount: 12, visualMode: "none",
+      selfReview: false, retryDelays: [1, 1, 1], seed: 11,
+      onStatus: () => {},
+      onCheckpoint: (cp) => checkpoints.push(cp)
+    });
+    assert.strictEqual(deck.slides.length, 12);
+    assert.strictEqual(buildCalls, 2,
+      "stage 4 continued after timeout, not restarted");
+    assert.deepStrictEqual(stageIds,
+      ["material", "narrative", "design-thinking"],
+      "completed stages ran exactly once");
+    assert.ok(secondPrompt.includes("המשך אחרי חריגת זמן") &&
+      secondPrompt.includes("=== שלב 3: חשיבה על העיצוב ==="),
+      "continuation carries the finished planning");
+    assert.ok(checkpoints.some((cp) => cp.phase === "stage-material") &&
+      checkpoints.some((cp) => cp.phase === "stage-design-thinking") &&
+      checkpoints.some((cp) => cp.phase === "generated") &&
+      checkpoints.some((cp) => cp.phase === "reviewed"),
+      "checkpoint after every completed stage and the HTML");
+    const lastCp = checkpoints[checkpoints.length - 1];
+    assert.strictEqual(lastCp.request, "מצגת ארוכה");
+    assert.strictEqual(lastCp.slideCount, 12);
+
+    /* Retry with the saved stages: no stage calls at all. */
+    let stageCalls2 = 0, buildCalls2 = 0;
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      if (u.endsWith("/stage")) { stageCalls2++; return stageResponse(options); }
+      if (u.endsWith("/build-html")) {
+        buildCalls2++;
+        return { ok: true, status: 200, json: async () => ({
+          ok: true, provider: "codex", html: scratchHtml(12) }) };
+      }
+      throw new Error("unexpected fetch " + u);
+    };
+    const resumed = await PS.aiBuildDeck({
+      planner: "codex", provider: "gemini", apiKey: "",
+      request: "מצגת ארוכה", slideCount: 12, visualMode: "none",
+      selfReview: false, retryDelays: [1, 1, 1],
+      resumeCheckpoint: Object.assign({}, lastCp, { html: "",
+        phase: "stage-design-thinking" }),
+      onStatus: () => {}
+    });
+    assert.strictEqual(resumed.slides.length, 12);
+    assert.strictEqual(stageCalls2, 0,
+      "saved stages are not re-run on retry");
+    assert.strictEqual(buildCalls2, 1, "only stage 4 runs");
+
+    /* Retry with reviewed HTML: no model calls at all. */
+    let modelCalls3 = 0;
+    context.fetch = async (url, options) => {
+      const u = String(url);
+      if (u.endsWith("/health")) return healthV3();
+      modelCalls3++;
+      throw new Error("unexpected model fetch " + u);
+    };
+    const fromHtml = await PS.aiBuildDeck({
+      planner: "codex", provider: "gemini", apiKey: "",
+      request: "מצגת ארוכה", slideCount: 12, visualMode: "none",
+      selfReview: false, retryDelays: [1, 1, 1],
+      resumeCheckpoint: lastCp,
+      onStatus: () => {}
+    });
+    assert.strictEqual(fromHtml.slides.length, 12);
+    assert.strictEqual(modelCalls3, 0,
+      "reviewed HTML checkpoint resumes without model calls");
+    console.log("✓ חריגת זמן בשלב 4 ממשיכה מהשלבים שהושלמו, " +
+      "ונקודת המשך מדלגת על עבודה שנשמרה");
+  }
+
   /* 2. Wrong slide count -> repair request -> exact. */
   {
     let calls = 0;

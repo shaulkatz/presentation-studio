@@ -93,15 +93,27 @@ const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS
    image must fail over, not hold the editor for minutes. */
 const ILLUSTRATE_TIMEOUT_MS = Number(
   process.env.PRESENTATION_STUDIO_ILLUSTRATE_TIMEOUT_MS || 90000);
-const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 600000);
-/* One /stage, /plan or /build-html request may queue behind
-   another text job and then run a full PLAN_TIMEOUT_MS Codex
-   stage; the studio client itself waits 660s. Node's default
-   http requestTimeout (300s) silently destroyed such requests
-   mid-stage. Allow twenty minutes at the socket layer; the
-   Codex run and the client timeout remain the real bounds. */
+/* One thinking stage / plan at high effort legitimately runs
+   far past the old 10-minute cap: a 12-slide phone build spent
+   ~18 minutes on stages 1-3 and then stage 4 (the whole HTML
+   document) was killed at exactly 600s, losing every completed
+   stage because they lived only in memory. Budgets are now per
+   job kind: 20 minutes for a thinking stage or plan, 30 for
+   writing the whole deck document. The studio checkpoints each
+   completed stage on this computer and resumes from it, so a
+   timeout in one stage never restarts the build from zero. */
+const PLAN_TIMEOUT_MS = Number(
+  process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 20 * 60 * 1000);
+const BUILD_TIMEOUT_MS = Number(
+  process.env.PRESENTATION_STUDIO_BUILD_TIMEOUT_MS || 30 * 60 * 1000);
+/* One /stage, /plan or /build-html request may also queue behind
+   another text job before its own Codex run starts. Node's
+   default http requestTimeout (300s) silently destroyed such
+   requests mid-stage. Allow an hour at the socket layer; the
+   Codex run budget and the client timeout remain the bounds. */
 const LONG_CODEX_REQUEST_TIMEOUT_MS = Math.max(
-  20 * 60 * 1000, PLAN_TIMEOUT_MS + 10 * 60 * 1000);
+  60 * 60 * 1000, BUILD_TIMEOUT_MS + 30 * 60 * 1000,
+  PLAN_TIMEOUT_MS + 30 * 60 * 1000);
 /* v5: fast illustration path. Illustrations run on their own
    queue (never behind a minutes-long plan/build/edit job),
    cancelled browser requests kill the Codex child instead of
@@ -149,8 +161,15 @@ const LONG_CODEX_REQUEST_TIMEOUT_MS = Math.max(
    build engine talks to this companion over a plain loopback
    http request with no 300s undici ceiling (the caller's own
    AbortSignal still bounds it). Raw network errors are also
-   translated to Hebrew before they can reach the phone. */
-const COMPANION_VERSION = 17;
+   translated to Hebrew before they can reach the phone.
+   v18: a whole-deck stage-4 build is no longer killed at ten
+   minutes (30-minute document budget, 20 for thinking stages),
+   completed build stages are checkpointed on this computer
+   under companion/build-checkpoints/, and a retry of the same
+   request resumes from the last completed stage or HTML
+   instead of starting over. Partial Codex output that already
+   contains a usable stage/document is salvaged on timeout. */
+const COMPANION_VERSION = 18;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -1540,6 +1559,8 @@ async function planWithCodex(body, opts) {
     throw err;
   } catch (err) {
     if (err && err.code === "TIMEOUT") {
+      const salvaged = salvagePlanJson(err, lastMessage);
+      if (salvaged) return salvaged;
       const timeout = new Error("תכנון המצגת ב־Codex לקח יותר מדי זמן ועצר.");
       timeout.status = 504;
       timeout.code = "CODEX_TIMEOUT";
@@ -1625,6 +1646,8 @@ async function thinkWithCodex(body, opts) {
     throw err;
   } catch (err) {
     if (err && err.code === "TIMEOUT") {
+      const salvaged = salvageStageText(err, lastMessage);
+      if (salvaged) return salvaged;
       const timeout = new Error("שלב החשיבה בבניית המצגת ב־Codex לקח יותר מדי זמן ועצר.");
       timeout.status = 504;
       timeout.code = "CODEX_TIMEOUT";
@@ -1672,6 +1695,35 @@ function extractHtmlFragment(text) {
   const start = cleaned.search(/<[a-zA-Z][\w:-]*(?:\s|>|\/>)/);
   if (start < 0) return "";
   return cleaned.slice(start).trim();
+}
+
+/* On timeout the Codex child is killed, but its stdout or the
+   last-message file may already hold a complete usable answer
+   (the model finished writing, the process just had not exited
+   cleanly). Salvage it instead of discarding minutes of work. */
+function salvageStageText(err, lastMessage) {
+  let lastText = "";
+  try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+  const text = String(lastText || (err && err.stdout) || "").trim();
+  return text.length >= 80 ? text : "";
+}
+function salvageBuildHtml(err, lastMessage, mode) {
+  let lastText = "";
+  try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+  const html = mode === "document"
+    ? (extractHtmlDocument(lastText) ||
+       extractHtmlDocument(err && err.stdout))
+    : (extractHtmlFragment(lastText) ||
+       extractHtmlFragment(err && err.stdout));
+  return html && html.length > (mode === "document" ? 200 : 10)
+    ? html : "";
+}
+function salvagePlanJson(err, lastMessage) {
+  let lastText = "";
+  try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+  const data = extractPlanJson(lastText) ||
+    extractPlanJson(err && err.stdout);
+  return data && typeof data === "object" ? data : null;
 }
 
 function buildHtmlPromptFromFields(body) {
@@ -1752,7 +1804,9 @@ async function buildHtmlWithCodex(body, opts) {
   try {
     const result = await runCommand(health.codex.path,
       codexExecArgs(body, effort, workDir, lastMessage),
-      { cwd: workDir, stdin: instruction, timeoutMs: PLAN_TIMEOUT_MS,
+      { cwd: workDir, stdin: instruction,
+        timeoutMs: mode === "document" ? BUILD_TIMEOUT_MS
+          : PLAN_TIMEOUT_MS,
         signal: opts.signal });
     const combined = result.stdout + "\n" + result.stderr;
     let lastText = "";
@@ -1776,6 +1830,8 @@ async function buildHtmlWithCodex(body, opts) {
     throw err;
   } catch (err) {
     if (err && err.code === "TIMEOUT") {
+      const salvaged = salvageBuildHtml(err, lastMessage, mode);
+      if (salvaged) return salvaged;
       const timeout = new Error("בניית המצגת מאפס ב־Codex לקחה יותר מדי זמן ועצרה.");
       timeout.status = 504;
       timeout.code = "CODEX_TIMEOUT";
@@ -2026,6 +2082,8 @@ function publicBuildJob(job) {
     slideCount: job.slideCount || 0,
     planner: job.planner || "",
     needsCompletion: !!job.needsCompletion,
+    checkpointPhase: job.checkpointPhase || "",
+    resumedFromCheckpoint: !!job.resumedFromCheckpoint,
     requestedSlideCount: job.requestedSlideCount || null,
     error: job.error ? friendlyErrorMessage(
       { message: job.error },
@@ -2274,8 +2332,90 @@ const BUILD_OPTION_FIELDS = [
   "request", "slideCount", "model", "codexModel", "codexEffort",
   "themeKey", "styleMode", "audience", "sources", "sourceScope",
   "styleGuidance", "libraryStyleId", "selfReview", "visualMode",
-  "imageModel", "imageApiKey", "freeIllustration", "seed"
+  "imageModel", "imageApiKey", "freeIllustration", "seed",
+  "resumeCheckpoint"
 ];
+/* ---- build checkpoints (v18) ----
+   A staged build is four long Codex runs plus controls and
+   illustrations. Before v18 the completed stages lived only in
+   the build engine's memory, so one stage hitting its time cap
+   (stage 4 at ten minutes, ~28 minutes into a phone build)
+   threw away all of them and "retry" started from zero. Now
+   the engine reports a checkpoint after every completed stage
+   and after the HTML exists; it is stored here, keyed by a
+   fingerprint of the brief (never API keys), and a retry of
+   the same brief resumes from the last completed stage. The
+   checkpoint is deleted when the deck lands in the library. */
+const BUILD_CHECKPOINT_DIR = path.join(
+  REMOTE_DATA_DIR, "build-checkpoints");
+const BUILD_CHECKPOINT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+function buildCheckpointFingerprint(opts) {
+  opts = opts || {};
+  const sources = (Array.isArray(opts.sources) ? opts.sources : [])
+    .map((src) => ({
+      name: String((src && src.name) || ""),
+      kind: String((src && src.kind) || ""),
+      text: String((src && src.text) || "")
+    }));
+  const identity = {
+    request: String(opts.request || "").trim(),
+    slideCount: Number(opts.slideCount) || 0,
+    audience: String(opts.audience || "").trim(),
+    buildMode: String(opts.buildMode || ""),
+    styleMode: String(opts.styleMode || ""),
+    styleGuidance: String(opts.styleGuidance || "").trim(),
+    libraryStyleId: String(opts.libraryStyleId || ""),
+    sourceScope: String(opts.sourceScope || ""),
+    codexModel: String(opts.codexModel || ""),
+    codexEffort: String(opts.codexEffort || ""),
+    sources
+  };
+  return crypto.createHash("sha256")
+    .update(JSON.stringify(identity)).digest("hex");
+}
+function buildCheckpointPath(fingerprint) {
+  return path.join(BUILD_CHECKPOINT_DIR, fingerprint + ".json");
+}
+function validBuildCheckpoint(cp) {
+  if (!cp || typeof cp !== "object") return false;
+  const stages = cp.stageOutputs;
+  const hasStage = stages && typeof stages === "object" &&
+    Object.keys(stages).some((k) =>
+      typeof stages[k] === "string" && stages[k].trim().length >= 80);
+  const hasHtml = typeof cp.html === "string" &&
+    cp.html.length > 200 && /<section\b/i.test(cp.html);
+  return !!(hasStage || hasHtml);
+}
+function loadBuildCheckpoint(fingerprint) {
+  try {
+    const data = JSON.parse(
+      fs.readFileSync(buildCheckpointPath(fingerprint), "utf8"));
+    if (!data || data.fingerprint !== fingerprint) return null;
+    if (Date.now() - Number(data.updatedAt || 0) >
+        BUILD_CHECKPOINT_MAX_AGE_MS) {
+      clearBuildCheckpoint(fingerprint);
+      return null;
+    }
+    return validBuildCheckpoint(data.checkpoint)
+      ? data.checkpoint : null;
+  } catch (_) { return null; }
+}
+function saveBuildCheckpoint(fingerprint, checkpoint) {
+  if (!validBuildCheckpoint(checkpoint)) return false;
+  try {
+    fs.mkdirSync(BUILD_CHECKPOINT_DIR, { recursive: true });
+    const file = buildCheckpointPath(fingerprint);
+    const tmp = file + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(
+      { fingerprint, updatedAt: Date.now(), checkpoint }));
+    fs.renameSync(tmp, file);
+    return true;
+  } catch (_) { return false; }
+}
+function clearBuildCheckpoint(fingerprint) {
+  try { fs.unlinkSync(buildCheckpointPath(fingerprint)); }
+  catch (_) {}
+}
 /* Never hand the phone a raw runtime message ("fetch failed",
    an errno, an undici code). Hebrew messages written for the
    user pass through; network failures become an actionable
@@ -2450,6 +2590,25 @@ async function runBuildJob(job, rawOpts) {
       new Promise((resolve) => setTimeout(resolve, 20000))
     ]).catch(() => null);
   }
+  /* Resume: a saved checkpoint for this exact brief (same
+     request, count, style and sources) means a previous attempt
+     already finished some stages on this computer. Continue
+     from there instead of paying for them again. */
+  const checkpointFingerprint = buildCheckpointFingerprint(opts);
+  job.checkpointFingerprint = checkpointFingerprint;
+  const savedCheckpoint = loadBuildCheckpoint(checkpointFingerprint);
+  if (savedCheckpoint) {
+    opts.resumeCheckpoint = savedCheckpoint;
+    job.resumedFromCheckpoint = true;
+    job.checkpointPhase = savedCheckpoint.phase || "";
+    job.statusText = "ממשיך בנייה קודמת מהשלבים שכבר הושלמו " +
+      "ונשמרו על המחשב…";
+    saveJobs();
+  }
+  opts.onCheckpoint = (checkpoint) => {
+    if (saveBuildCheckpoint(checkpointFingerprint, checkpoint))
+      job.checkpointPhase = checkpoint.phase || job.checkpointPhase;
+  };
   const PS = loadStudioEngine(opts);
   opts.companionUrl = "http://127.0.0.1:" + PORT;
   opts.onStatus = (text) => {
@@ -2474,6 +2633,8 @@ async function runBuildJob(job, rawOpts) {
   });
   if (!record)
     throw new Error("המצגת נבנתה אבל לא נשמרה לספרייה המשותפת על המחשב.");
+  clearBuildCheckpoint(checkpointFingerprint);
+  job.checkpointPhase = "";
   return { deck, record };
 }
 function startBuildJob(body) {
@@ -2537,6 +2698,14 @@ function startBuildJob(body) {
     job.state = "failed";
     job.error = friendlyErrorMessage(err,
       "הבנייה על המחשב נכשלה. נסו שוב; הבקשה נשמרה במסך.");
+    /* The completed stages are checkpointed on this computer:
+       say so, because the retry button now continues from them
+       instead of starting the whole build over. */
+    if (job.checkpointFingerprint &&
+        loadBuildCheckpoint(job.checkpointFingerprint) &&
+        !/נשמרו על המחשב/.test(job.error))
+      job.error += " השלבים שכבר הושלמו נשמרו על המחשב; " +
+        "לחיצה על נסה שוב תמשיך מהם, לא מההתחלה.";
     job.needsCompletion = !!(err && err.needsCompletion);
     job.requestedSlideCount =
       (err && err.requestedSlideCount) || null;
@@ -2638,6 +2807,7 @@ function findUpdateRoot(dir) {
 }
 const UPDATE_EXCLUDED = [
   /^companion\/decks(\/|$)/,
+  /^companion\/build-checkpoints(\/|$)/,
   /^companion\/\.remote-tokens\.json$/,
   /^companion\/\.remote-jobs\.json$/,
   /^companion\/backup-/,
@@ -3299,6 +3469,13 @@ module.exports = {
   engineFetch,
   friendlyErrorMessage,
   LONG_CODEX_REQUEST_TIMEOUT_MS,
+  PLAN_TIMEOUT_MS,
+  BUILD_TIMEOUT_MS,
+  buildCheckpointFingerprint,
+  loadBuildCheckpoint,
+  saveBuildCheckpoint,
+  clearBuildCheckpoint,
+  validBuildCheckpoint,
   remoteStatus,
   PAIRING_CODE,
   REMOTE_ENABLED,

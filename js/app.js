@@ -331,6 +331,38 @@
        cancel button, so a heavy article never freezes the page or
        leaves the user staring at an unresponsive modal. */
     var deckSources = [], sourceScope = "beyond";
+    /* Build checkpoint: completed thinking stages / HTML from a
+       failed attempt at the same brief, so "retry" continues
+       instead of restarting a half-hour build from zero. On the
+       phone the computer keeps its own checkpoint too; this copy
+       covers local builds and page reloads (best effort: a huge
+       HTML checkpoint may not fit localStorage, the stages do). */
+    var BUILD_CHECKPOINT_KEY = "presentation-studio-build-checkpoint";
+    var lastBuildCheckpoint = null;
+    try {
+      lastBuildCheckpoint = JSON.parse(
+        localStorage.getItem(BUILD_CHECKPOINT_KEY) || "null");
+    } catch (e) { lastBuildCheckpoint = null; }
+    function saveBuildCheckpoint(cp) {
+      lastBuildCheckpoint = cp || null;
+      try {
+        if (!cp) localStorage.removeItem(BUILD_CHECKPOINT_KEY);
+        else localStorage.setItem(BUILD_CHECKPOINT_KEY,
+          JSON.stringify(cp));
+      } catch (e) {
+        /* quota: keep at least the completed stages */
+        try {
+          if (cp) localStorage.setItem(BUILD_CHECKPOINT_KEY,
+            JSON.stringify(Object.assign({}, cp, { html: "" })));
+        } catch (e2) {}
+      }
+    }
+    function checkpointFor(request, slideCount) {
+      var cp = lastBuildCheckpoint;
+      return cp && String(cp.request || "").trim() ===
+          String(request || "").trim() &&
+        Number(cp.slideCount) === Number(slideCount) ? cp : null;
+    }
     var pendingSources = [], sourceQueueRunning = false;
     function renderSources() {
       var list = $("sourceList"); if (!list) return;
@@ -844,6 +876,9 @@
         imageModel: $("aiIllustrationModel") ? $("aiIllustrationModel").value : "",
         imageApiKey: provider === "gemini" ? key : PS.aiLoadKey("gemini"),
         freeIllustration: currentFreeIllustrationSettings(),
+        resumeCheckpoint: checkpointFor($("aiRequest").value,
+          chosenCount),
+        onCheckpoint: saveBuildCheckpoint,
         onStatus: function (text) {
           btn.textContent = "⏳ " + text;
           if (progress) {
@@ -877,6 +912,7 @@
             });
         return PS.aiBuildDeck(buildOpts);
       }).then(function (deck) {
+        saveBuildCheckpoint(null);
         PS.pushHistory();
         PS.state.deck = deck;
         PS.state.slideIndex = 0;
@@ -925,6 +961,8 @@
           progress.classList.remove("hidden");
         }
       }).catch(function (err) {
+        if (err && err.buildCheckpoint)
+          saveBuildCheckpoint(err.buildCheckpoint);
         if (!PS.remoteServedByCompanion && PS.notifyBuildOutcome)
           PS.notifyBuildOutcome({
             ok: false, tag: "local-build-failed-" + Date.now(),
