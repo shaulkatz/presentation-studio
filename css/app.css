@@ -296,6 +296,35 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
   box-shadow: 0 16px 40px rgba(0,0,0,.5); z-index: 400;
 }
 
+/* Build-outcome banner: the in-app layer of the completion
+   notification (js/remote.js). Bottom corner like the toast,
+   but bigger, dismissible, and kind-coloured, because it is
+   the signal the user waited minutes for. */
+.build-outcome-banner {
+  position: fixed; z-index: 500;
+  bottom: calc(18px + env(safe-area-inset-bottom));
+  inset-inline: 18px; margin-inline: auto;
+  max-width: min(480px, calc(100vw - 36px));
+  display: flex; align-items: flex-start; gap: 12px;
+  background: #1d2233; color: #f2f3f8;
+  border: 1px solid rgba(46,160,140,.65);
+  border-radius: 16px; padding: 14px 16px;
+  box-shadow: 0 18px 48px rgba(0,0,0,.55);
+  font-size: 15px; line-height: 1.55;
+}
+.build-outcome-banner[data-kind="error"] {
+  border-color: rgba(217,106,90,.7);
+}
+.build-outcome-banner b { display: block; font-size: 16.5px; }
+.build-outcome-banner span { color: #c6cadb; }
+.build-outcome-close {
+  flex: none; width: 40px; height: 40px; margin-inline-start: auto;
+  border: 1px solid #3a3f58; border-radius: 10px;
+  background: transparent; color: #e8eaf2; font-size: 15px;
+  cursor: pointer;
+}
+.remote-notify-state { color: #cfd3e4 !important; }
+
 /* Completion action lives in the toolbar, not floating over
    the slide. */
 #completeSlidesBtn {
@@ -1081,6 +1110,10 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
   .remote-job .remote-job-cancel { width: auto; min-height: 52px; }
   .remote-dev-prompt { min-height: 132px; font-size: 16px; }
   .remote-ctl-address .remote-address { min-height: 56px; }
+  /* outcome banner clears the bottom tab bar */
+  .build-outcome-banner {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+  }
 
   /* Presenter: big prev/next, clear exit, notes toggle */
   #mobilePresenterNav {

@@ -412,6 +412,210 @@
     };
   }
 
+  /* ---- build-outcome notifications ----
+     A build takes minutes and the user walks away, so its end
+     (done or failed) must announce itself. Layers, best first:
+     1. System notification, when the platform allows it:
+        secure context (https or localhost) + permission. Shown
+        through the service worker (sw.js) so a click refocuses
+        the studio; plain Notification constructor as fallback.
+     2. In-app banner + sound + vibration + title flash + app
+        badge, which work everywhere the page is alive.
+     Honest limit: on the plain-http home-network address
+     (http://192.168.x.x:17321) iOS allows no system
+     notification and no service worker, and a locked or closed
+     app runs no JS. The build still finishes on the computer;
+     the notice then fires the moment the app is reopened and
+     reattaches to the job (resumeBuildJob). The settings box
+     says exactly this instead of promising a lock-screen push
+     this address cannot deliver. */
+  var NOTIFIED_KEY = "presentation-studio-notified-builds";
+  var notifyAudio = null;
+  var swRegistration = null;
+  var baseTitle = (typeof document !== "undefined" && document.title) ||
+    "סטודיו מצגות";
+
+  function notificationSupported() {
+    return typeof window !== "undefined" &&
+      "Notification" in window && !!window.isSecureContext;
+  }
+  PS.buildNotificationState = function () {
+    var secure = typeof window !== "undefined" &&
+      !!window.isSecureContext;
+    var supported = notificationSupported();
+    return {
+      secure: secure,
+      supported: supported,
+      permission: supported ? Notification.permission : "unsupported",
+      standalone: !!(typeof navigator !== "undefined" &&
+        (navigator.standalone ||
+         (typeof window !== "undefined" && window.matchMedia &&
+          window.matchMedia("(display-mode: standalone)").matches)))
+    };
+  };
+  function unlockNotifyAudio() {
+    /* Must be created/resumed inside a user gesture (build
+       click, settings button); later, at build end, it can
+       only play if this already happened. */
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return;
+      if (!notifyAudio) notifyAudio = new Ctx();
+      if (notifyAudio.state === "suspended") notifyAudio.resume();
+    } catch (e) {}
+  }
+  function registerServiceWorker() {
+    if (swRegistration) return Promise.resolve(swRegistration);
+    if (typeof navigator === "undefined" ||
+        !("serviceWorker" in navigator) ||
+        !window.isSecureContext ||
+        !/^https?:$/.test(loc ? loc.protocol : ""))
+      return Promise.resolve(null);
+    return navigator.serviceWorker.register("sw.js")
+      .then(function (reg) { swRegistration = reg; return reg; })
+      .catch(function () { return null; });
+  }
+  /* Call from a user gesture: the build button, or the
+     settings enable button. Never blocks the build. */
+  PS.requestBuildNotifications = function () {
+    unlockNotifyAudio();
+    if (!notificationSupported())
+      return Promise.resolve(PS.buildNotificationState());
+    registerServiceWorker();
+    if (Notification.permission !== "default")
+      return Promise.resolve(PS.buildNotificationState());
+    try {
+      return Promise.resolve(Notification.requestPermission())
+        .then(function () {
+          renderSettingsBox();
+          return PS.buildNotificationState();
+        })
+        .catch(function () { return PS.buildNotificationState(); });
+    } catch (e) {
+      return Promise.resolve(PS.buildNotificationState());
+    }
+  };
+  function alreadyNotified(tag) {
+    if (!tag) return false;
+    try {
+      var seen = JSON.parse(localStorage.getItem(NOTIFIED_KEY) || "[]");
+      if (seen.indexOf(tag) >= 0) return true;
+      seen.push(tag);
+      localStorage.setItem(NOTIFIED_KEY,
+        JSON.stringify(seen.slice(-20)));
+    } catch (e) {}
+    return false;
+  }
+  function notifyBeep(ok) {
+    try {
+      if (!notifyAudio || notifyAudio.state !== "running") return;
+      var notes = ok ? [880, 1318.5] : [392, 261.6];
+      notes.forEach(function (freq, i) {
+        var osc = notifyAudio.createOscillator();
+        var gain = notifyAudio.createGain();
+        var at = notifyAudio.currentTime + i * 0.18;
+        osc.type = "sine";
+        osc.frequency.value = freq;
+        gain.gain.setValueAtTime(0.0001, at);
+        gain.gain.exponentialRampToValueAtTime(0.16, at + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, at + 0.32);
+        osc.connect(gain);
+        gain.connect(notifyAudio.destination);
+        osc.start(at);
+        osc.stop(at + 0.36);
+      });
+    } catch (e) {}
+  }
+  function showOutcomeBanner(ok, title, body) {
+    if (typeof document === "undefined" || !document.body) return;
+    var old = document.querySelector(".build-outcome-banner");
+    if (old) old.remove();
+    var banner = document.createElement("div");
+    banner.className = "build-outcome-banner";
+    banner.dataset.kind = ok ? "ok" : "error";
+    banner.setAttribute("role", "status");
+    var text = document.createElement("div");
+    var head = document.createElement("b");
+    head.textContent = title;
+    text.appendChild(head);
+    if (body) {
+      var line = document.createElement("span");
+      line.textContent = body;
+      text.appendChild(line);
+    }
+    var close = document.createElement("button");
+    close.type = "button";
+    close.className = "build-outcome-close";
+    close.setAttribute("aria-label", "סגירת ההתראה");
+    close.textContent = "✕";
+    close.addEventListener("click", function () { banner.remove(); });
+    banner.appendChild(text);
+    banner.appendChild(close);
+    document.body.appendChild(banner);
+    setTimeout(function () {
+      if (banner.parentNode) banner.remove();
+    }, 20000);
+  }
+  function flashTitle(ok) {
+    if (typeof document === "undefined" || !document.hidden) return;
+    document.title = (ok ? "✓ המצגת מוכנה — " : "✕ הבנייה נכשלה — ") +
+      baseTitle;
+  }
+  function clearOutcomeMarks() {
+    if (typeof document !== "undefined" &&
+        document.title !== baseTitle)
+      document.title = baseTitle;
+    try {
+      if (navigator.clearAppBadge) navigator.clearAppBadge();
+    } catch (e) {}
+  }
+  /* One call per build outcome, deduped by tag across reloads
+     and reattachments, so the same finished job never
+     announces itself twice. */
+  PS.notifyBuildOutcome = function (outcome) {
+    outcome = outcome || {};
+    var ok = !!outcome.ok;
+    var title = outcome.title ||
+      (ok ? "המצגת מוכנה" : "הבנייה נכשלה");
+    var body = String(outcome.body || "").slice(0, 220);
+    if (alreadyNotified(outcome.tag)) return false;
+    showOutcomeBanner(ok, title, body);
+    notifyBeep(ok);
+    try {
+      if (navigator.vibrate)
+        navigator.vibrate(ok ? [180, 90, 180] : [320, 120, 320]);
+    } catch (e) {}
+    flashTitle(ok);
+    try {
+      if (navigator.setAppBadge) navigator.setAppBadge(1);
+    } catch (e) {}
+    if (notificationSupported() &&
+        Notification.permission === "granted") {
+      var options = {
+        body: body,
+        tag: outcome.tag || "presentation-studio-build",
+        icon: "icon.svg",
+        badge: "icon.svg",
+        dir: "rtl",
+        lang: "he",
+        data: { url: loc ? loc.href : "./" }
+      };
+      registerServiceWorker().then(function (reg) {
+        if (reg && reg.showNotification)
+          return reg.showNotification(title, options);
+        var note = new Notification(title, options);
+        note.onclick = function () {
+          try { window.focus(); } catch (e) {}
+          note.close();
+        };
+        return null;
+      }).catch(function () {
+        try { new Notification(title, options); } catch (e) {}
+      });
+    }
+    return true;
+  };
+
   /* ---- server-side build (companion v14) ----
      The phone submits the brief once; the computer runs the
      whole staged build detached and saves the deck into the
@@ -443,6 +647,12 @@
         .then(function (out) {
           if (out.res.status === 404) {
             storeBuildJob("");
+            PS.notifyBuildOutcome({
+              ok: false, tag: "build-" + id + "-gone",
+              title: "הבנייה נכשלה",
+              body: (out.data && out.data.error) ||
+                "משימת הבנייה לא נמצאה על המחשב."
+            });
             var gone = new Error((out.data && out.data.error) ||
               "משימת הבנייה לא נמצאה על המחשב.");
             gone.code = "BUILD_JOB_NOT_FOUND";
@@ -460,12 +670,25 @@
               return PS.loadDeckById(job.deckId);
             }).then(function (deck) {
               if (!deck) {
+                PS.notifyBuildOutcome({
+                  ok: false, tag: "build-" + id + "-load-failed",
+                  title: "המצגת נבנתה, אבל לא נטענה כאן",
+                  body: "היא נשמרה בספרייה המשותפת על המחשב. " +
+                    "פתחו אותה מהספרייה (מצגות אחרונות)."
+                });
                 var loadErr = new Error("המצגת נבנתה על המחשב ונשמרה " +
                   "בספרייה המשותפת, אבל לא הצלחתי לטעון אותה כאן. " +
                   "פתחו אותה מהספרייה (מצגות אחרונות).");
                 loadErr.terminal = true;
                 throw loadErr;
               }
+              PS.notifyBuildOutcome({
+                ok: true, tag: "build-" + id + "-done",
+                title: "המצגת מוכנה",
+                body: (deck.title || "מצגת") + " (" +
+                  (deck.slides ? deck.slides.length : 0) +
+                  " שקופיות), נבנתה על המחשב ונשמרה בספרייה."
+              });
               if (job.planner && !deck.planner) deck.planner = job.planner;
               if (job.needsCompletion) {
                 deck.needsCompletion = true;
@@ -476,6 +699,11 @@
           }
           if (job.state === "failed") {
             storeBuildJob("");
+            PS.notifyBuildOutcome({
+              ok: false, tag: "build-" + id + "-failed",
+              title: "הבנייה נכשלה",
+              body: job.error || "הבנייה על המחשב נכשלה."
+            });
             var failed = new Error(job.error ||
               "הבנייה על המחשב נכשלה.");
             failed.terminal = true;
@@ -568,11 +796,23 @@
             }).then(function () { return probe(); })
               .then(function () { return submit(attempt + 1); });
           }
+          PS.notifyBuildOutcome({
+            ok: false,
+            tag: "build-" + serializable.clientBuildId + "-submit-failed",
+            title: "הבנייה לא התחילה",
+            body: "המחשב לא ענה לשליחת הבנייה. הבקשה נשמרה במסך."
+          });
           throw new Error("המחשב לא ענה לשליחת הבנייה גם אחרי " +
             "כמה ניסיונות. ודאו שהוא דולק, לא במצב שינה, ושהטלפון " +
             "על רשת הבית או ש־Tailscale פעיל בשני המכשירים, ונסו " +
             "שוב. הבקשה נשמרה במסך.");
         }
+        PS.notifyBuildOutcome({
+          ok: false,
+          tag: "build-" + serializable.clientBuildId + "-submit-failed",
+          title: "הבנייה נכשלה",
+          body: (err && err.message) || "המחשב סירב לקבל את הבנייה."
+        });
         throw err;
       });
     }
@@ -1062,6 +1302,14 @@
       "ולשלוח לו משימת פיתוח, בלי להיות לידו. המחשב מריץ את " +
       "Codex, הטלפון שולט.</p>" +
       '<div class="remote-ctl-note hidden" role="status"></div>' +
+      '<div class="remote-ctl-block remote-notify-block">' +
+        "<h3>התראות סיום בנייה</h3>" +
+        '<p class="remote-notify-state" role="status"></p>' +
+        '<div class="remote-ctl-actions">' +
+          '<button type="button" class="btn btn-primary ' +
+            'remote-notify-btn">אפשר התראות</button>' +
+        "</div>" +
+      "</div>" +
       '<div class="remote-ctl-main hidden">' +
         '<div class="remote-ctl-block">' +
           "<h3>כתובת וקוד צימוד</h3>" +
@@ -1110,6 +1358,8 @@
     ctl.el = {
       box: box,
       note: box.querySelector(".remote-ctl-note"),
+      notifyState: box.querySelector(".remote-notify-state"),
+      notifyBtn: box.querySelector(".remote-notify-btn"),
       main: box.querySelector(".remote-ctl-main"),
       addresses: box.querySelector(".remote-ctl-addresses"),
       pairRow: box.querySelector(".remote-ctl-pairrow"),
@@ -1141,6 +1391,22 @@
       .addEventListener("click", function () {
         probe().then(function () { fetchStatus(); });
       });
+    ctl.el.notifyBtn.addEventListener("click", function () {
+      PS.requestBuildNotifications().then(function (state) {
+        renderSettingsBox();
+        if (state.permission === "denied") {
+          toast("ההתראות חסומות. אפשר לאשר אותן בהגדרות " +
+            "הדפדפן או האפליקציה, ואז לחזור לכאן.", 7000);
+          return;
+        }
+        PS.notifyBuildOutcome({
+          ok: true, tag: "notify-test-" + Date.now(),
+          title: "התראת בדיקה",
+          body: "כך תיראה ההתראה כשהמצגת מוכנה, וכך גם אם " +
+            "הבנייה תיכשל."
+        });
+      });
+    });
     ctl.el.jobs.addEventListener("click", function (e) {
       var btn = e.target.closest
         ? e.target.closest("[data-cancel-job]") : null;
@@ -1323,6 +1589,38 @@
     }).join("");
     setHtml(ctl.el.jobs, html);
   }
+  function renderNotify() {
+    if (!ctl.el || !ctl.el.notifyState) return;
+    var state = PS.buildNotificationState();
+    var text;
+    if (state.permission === "granted") {
+      text = "התראות מערכת פעילות. כשהבנייה תסתיים או תיכשל " +
+        "תופיע התראה, גם אם עברתם לאפליקציה אחרת והסטודיו " +
+        "עדיין פתוח ברקע.";
+      ctl.el.notifyBtn.textContent = "שלח התראת בדיקה";
+    } else if (state.permission === "denied") {
+      text = "התראות המערכת חסומות במכשיר הזה. בינתיים תופיע " +
+        "הודעה בולטת בתוך הסטודיו, עם צליל ורטט היכן שנתמך. " +
+        "אפשר לאשר התראות בהגדרות הדפדפן או האפליקציה.";
+      ctl.el.notifyBtn.textContent = "בדוק שוב";
+    } else if (state.supported) {
+      text = "אפשר לאשר התראות מערכת, כדי לדעת שהמצגת מוכנה " +
+        "או שהבנייה נכשלה בלי לחכות מול המסך. האישור יתבקש גם " +
+        "בלחיצה על כפתור הבנייה.";
+      ctl.el.notifyBtn.textContent = "אפשר התראות";
+    } else {
+      /* The phone's home-network address is plain http, where
+         iOS allows no system notification. Say so plainly and
+         describe what does happen, instead of a dead button. */
+      text = "בכתובת רשת הבית הנוכחית (http) האייפון לא מאפשר " +
+        "התראות מערכת. כשהבנייה תסתיים או תיכשל תופיע הודעה " +
+        "בולטת בסטודיו עם צליל, ואם הטלפון היה נעול או " +
+        "האפליקציה סגורה, ההודעה תופיע מיד בפתיחה מחדש. " +
+        "הבנייה עצמה ממשיכה על המחשב עד הסוף בכל מקרה.";
+      ctl.el.notifyBtn.textContent = "שלח התראת בדיקה";
+    }
+    ctl.el.notifyState.textContent = text;
+  }
   function renderSettingsBox() {
     if (typeof document === "undefined") return;
     var modal = document.getElementById("settingsModal");
@@ -1374,7 +1672,7 @@
         (health.version ? " (גרסה " + health.version + ")" : "") +
         " בלי שליטה מהטלפון. צריך עדכון אחרון ידני במחשב: " +
         "הריצו update-companion.bat בתיקיית companion כדי לעבור " +
-        "לגרסה 15. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
+        "לגרסה 16. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
         "על המחשב " +
         "ייעשו מכאן, מהטלפון.";
       noteKind = "warn";
@@ -1385,6 +1683,7 @@
     ctl.el.note.textContent = note;
     ctl.el.note.dataset.kind = noteKind;
     ctl.el.note.classList.toggle("hidden", !note);
+    renderNotify();
     ctl.el.main.classList.toggle("hidden", !showMain);
     if (showMain) {
       renderAddresses();
@@ -1410,6 +1709,7 @@
        below removes it if pairing turns out not to be needed. */
     if (PS.remoteNeedsPairing && !PS.remoteToken()) showPairing();
     restoreBuildDraft();
+    registerServiceWorker();
     renderSettingsBox();
     probe().then(function (health) {
       if (health && !health.pairingRequired) {
@@ -1422,8 +1722,9 @@
     }, 30000);
     if (typeof document !== "undefined" && document.addEventListener) {
       document.addEventListener("visibilitychange", function () {
-        if (!document.hidden) probe();
+        if (!document.hidden) { clearOutcomeMarks(); probe(); }
       });
+      window.addEventListener("focus", clearOutcomeMarks);
       /* Opening settings is when the control center must be
          fresh, not up to 30s stale. The mobile "more" sheet
          clicks this same button, so one listener covers both. */

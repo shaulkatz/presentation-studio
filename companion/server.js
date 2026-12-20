@@ -127,7 +127,11 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 15;
+/* v16: sw.js (build-outcome notifications) is servable studio
+   code. The notification itself is client-side; on the plain
+   http LAN address iOS allows no system notification, so the
+   phone shows an in-app banner/sound and announces on reopen. */
+const COMPANION_VERSION = 16;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -438,7 +442,8 @@ function resolveStaticPath(pathname, root) {
   if (segments.length === 1) {
     const name = segments[0];
     const isManifest = name === "manifest.json" || name === "manifest.webmanifest";
-    if (name !== "index.html" && name !== "icon.svg" && !isManifest)
+    if (name !== "index.html" && name !== "icon.svg" &&
+        name !== "sw.js" && !isManifest)
       return null;
   } else if (segments[0] === "css") {
     if (ext !== ".css") return null;

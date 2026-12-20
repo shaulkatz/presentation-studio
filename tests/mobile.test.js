@@ -192,9 +192,9 @@ for (const needle of [
   "presentation-studio-dev-draft",
   "data-cancel-job",
   "שלח למחשב",
-  /* old server: one last manual update to v15, then phone-only */
+  /* old server: one last manual update to v16, then phone-only */
   "update-companion.bat",
-  "לגרסה 15",
+  "לגרסה 16",
   /* v14 server-side build: submit once, poll short, reattach */
   '"/remote/build"',
   "buildDeckOnComputer",
@@ -219,6 +219,166 @@ for (const needle of [
     "app.js routes phone builds to the computer");
   assert(!app.includes("בונה כאן"),
     "app.js never falls back to phone-orchestrated building");
+}
+/* --- build-outcome notifications (v16) ---
+   System notification only where the platform allows it
+   (secure context + permission, via sw.js); everywhere else
+   an in-app banner with sound/vibration, and on reopen after
+   a lock/close. Deduped by job tag. The settings box states
+   the plain-http iOS limit instead of promising push. */
+for (const needle of [
+  "PS.requestBuildNotifications",
+  "PS.notifyBuildOutcome",
+  "PS.buildNotificationState",
+  "presentation-studio-notified-builds",
+  "build-outcome-banner",
+  "התראות סיום בנייה",
+  "אפשר התראות",
+  "האייפון לא מאפשר",
+  "ההודעה תופיע מיד בפתיחה מחדש",
+  'tag: "build-" + id + "-done"',
+  'tag: "build-" + id + "-failed"',
+  "navigator.vibrate",
+  "showNotification",
+  'register("sw.js")'
+]) assert(remote.includes(needle), "remote.js notify missing: " + needle);
+for (const needle of [
+  ".build-outcome-banner {",
+  '.build-outcome-banner[data-kind="error"]',
+  ".build-outcome-close {",
+  ".remote-notify-state {"
+]) assert(css.includes(needle), "notify CSS missing: " + needle);
+assert(phone.includes(
+  "bottom: calc(76px + env(safe-area-inset-bottom))"),
+  "outcome banner clears the phone tab bar");
+{
+  const app = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+  assert(app.includes("PS.requestBuildNotifications()"),
+    "build click asks for notifications inside the gesture");
+  assert(app.includes("!PS.remoteServedByCompanion && PS.notifyBuildOutcome"),
+    "local builds announce here, remote builds in remote.js only");
+  const sw = fs.readFileSync(path.join(root, "sw.js"), "utf8");
+  new vm.Script(sw); /* syntax check */
+  for (const needle of ["notificationclick", "showNotification",
+      "skipWaiting", "clients.claim"])
+    assert(sw.includes(needle), "sw.js missing: " + needle);
+  assert(!/caches\.open|cache\.add/.test(sw),
+    "sw.js caches nothing, studio never served stale from it");
+}
+/* Behaviour: permission request, one notification per job
+   tag (done and failed), banner + vibration + system
+   notification through the service worker. */
+{
+  const store = new Map();
+  const banners = [];
+  const shown = [];
+  const vibrated = [];
+  function fakeEl() {
+    return {
+      className: "", dataset: {}, children: [], textContent: "",
+      appendChild(c) { this.children.push(c); },
+      addEventListener() {}, setAttribute() {},
+      remove() { this.removed = true; }
+    };
+  }
+  const sandbox = {
+    console, setTimeout, clearTimeout,
+    setInterval: () => 0, clearInterval: () => {},
+    Promise, JSON, Math, Date, Object, Array, String, Error,
+    TypeError, URL, AbortController,
+    fetch: () => Promise.reject(new TypeError("offline")),
+    localStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, String(v)),
+      removeItem: (k) => store.delete(k)
+    },
+    sessionStorage: {
+      getItem: () => null, setItem() {}, removeItem() {}
+    },
+    location: {
+      port: "", protocol: "https:", hostname: "example.test",
+      origin: "https://example.test", href: "https://example.test/"
+    },
+    document: {
+      readyState: "complete", title: "סטודיו מצגות", hidden: false,
+      body: { appendChild(el) { banners.push(el); } },
+      createElement: fakeEl,
+      querySelector: () => null,
+      getElementById: () => null,
+      addEventListener() {}
+    },
+    navigator: {
+      vibrate: (p) => vibrated.push(p),
+      setAppBadge() {}, clearAppBadge() {},
+      serviceWorker: {
+        register: (url) => {
+          assert.strictEqual(url, "sw.js");
+          return Promise.resolve({
+            showNotification: (title, options) => {
+              shown.push({ title, options });
+              return Promise.resolve();
+            }
+          });
+        }
+      }
+    },
+    Notification: class {
+      static permission = "default";
+      static requestPermission() {
+        sandbox.Notification.permission = "granted";
+        return Promise.resolve("granted");
+      }
+    },
+    AudioContext: class {
+      constructor() {
+        this.state = "running"; this.currentTime = 0;
+        this.destination = {};
+      }
+      resume() { return Promise.resolve(); }
+      createOscillator() {
+        return { type: "", frequency: { value: 0 },
+          connect() {}, start() {}, stop() {} };
+      }
+      createGain() {
+        return { gain: { setValueAtTime() {},
+          exponentialRampToValueAtTime() {} }, connect() {} };
+      }
+    },
+    PS: { state: {} },
+    isSecureContext: true,
+    matchMedia: () => ({ matches: true }),
+    addEventListener() {}, focus() {}
+  };
+  sandbox.window = sandbox;
+  vm.createContext(sandbox);
+  vm.runInContext(remote, sandbox);
+  (async () => {
+    const state = await sandbox.PS.requestBuildNotifications();
+    assert.strictEqual(state.permission, "granted",
+      "permission requested from the gesture");
+    assert.strictEqual(sandbox.PS.notifyBuildOutcome({
+      ok: true, tag: "build-1-done",
+      title: "המצגת מוכנה", body: "לב (12 שקופיות)"
+    }), true, "done outcome announced");
+    assert.strictEqual(sandbox.PS.notifyBuildOutcome({
+      ok: true, tag: "build-1-done",
+      title: "המצגת מוכנה", body: "שוב"
+    }), false, "same job never announced twice");
+    assert.strictEqual(sandbox.PS.notifyBuildOutcome({
+      ok: false, tag: "build-2-failed",
+      title: "הבנייה נכשלה", body: "שגיאה"
+    }), true, "failed outcome announced");
+    await new Promise((r) => setTimeout(r, 20));
+    assert.strictEqual(banners.length, 2, "one banner per outcome");
+    assert.strictEqual(banners[0].dataset.kind, "ok");
+    assert.strictEqual(banners[1].dataset.kind, "error");
+    assert.strictEqual(vibrated.length, 2, "vibration per outcome");
+    assert.strictEqual(shown.length, 2,
+      "system notification per outcome via service worker");
+    assert.strictEqual(shown[0].title, "המצגת מוכנה");
+    assert.strictEqual(shown[1].title, "הבנייה נכשלה");
+    console.log("✓ build notifications: permission, dedupe, done+failed");
+  })().catch((err) => { console.error(err); process.exit(1); });
 }
 /* The draft textarea is built once with the skeleton; polling
    repaints only the dynamic regions around it. */

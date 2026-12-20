@@ -36,11 +36,13 @@ if exist "..\index.html" if exist "%NEWROOT%\index.html" (
   copy /y "..\index.html" "backup-%STAMP%\studio\index.html" >nul
   if exist "..\manifest.webmanifest" copy /y "..\manifest.webmanifest" "backup-%STAMP%\studio\manifest.webmanifest" >nul
   if exist "..\icon.svg" copy /y "..\icon.svg" "backup-%STAMP%\studio\icon.svg" >nul
+  if exist "..\sw.js" copy /y "..\sw.js" "backup-%STAMP%\studio\sw.js" >nul
   xcopy /e /i /y /q "..\js" "backup-%STAMP%\studio\js" >nul
   xcopy /e /i /y /q "..\css" "backup-%STAMP%\studio\css" >nul
   copy /y "%NEWROOT%\index.html" "..\index.html" >nul
   if exist "%NEWROOT%\manifest.webmanifest" copy /y "%NEWROOT%\manifest.webmanifest" "..\manifest.webmanifest" >nul
   if exist "%NEWROOT%\icon.svg" copy /y "%NEWROOT%\icon.svg" "..\icon.svg" >nul
+  if exist "%NEWROOT%\sw.js" copy /y "%NEWROOT%\sw.js" "..\sw.js" >nul
   xcopy /e /i /y /q "%NEWROOT%\js" "..\js" >nul
   xcopy /e /i /y /q "%NEWROOT%\css" "..\css" >nul
   echo Studio files updated.

@@ -73,6 +73,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-remote-test-"));
     path.join(studio, "manifest.webmanifest"));
   assert.strictEqual(ok("/manifest.json"),
     path.join(studio, "manifest.json"));
+  /* v16: the notification service worker is studio code */
+  assert.strictEqual(ok("/sw.js"), path.join(studio, "sw.js"));
 
   const blocked = [
     "/companion/server.js",
@@ -428,7 +430,7 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 15);
+    assert.strictEqual(health.version, 16);
     assert.strictEqual(health.studioVersion, "test-42");
     assert.strictEqual(health.capabilities.remote, true);
     assert.strictEqual(health.capabilities.serverBuild, true);
@@ -517,7 +519,7 @@ const children = [];
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
     assert.strictEqual(minimal.studioFresh, true);
-    assert.strictEqual(minimal.version, 15);
+    assert.strictEqual(minimal.version, 16);
     assert.strictEqual(minimal.studioVersion, "test-42");
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
@@ -820,7 +822,7 @@ const children = [];
       const status = await (await fetch(
         "http://127.0.0.1:18773/remote/status",
         { headers: auth73 })).json();
-      assert.strictEqual(status.version, 15);
+      assert.strictEqual(status.version, 16);
       assert.strictEqual(status.studioVersion, "test-42");
       assert.strictEqual(status.pairingCode, taskCode,
         "paired phone sees the pairing code");

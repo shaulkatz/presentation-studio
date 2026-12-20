@@ -769,6 +769,11 @@
       });
 
     function aiCreate() {
+      /* Inside the click gesture: ask for build-outcome
+         notifications (secure contexts only) and unlock the
+         completion sound, so the end of a minutes-long build
+         announces itself even if the user walked away. */
+      if (PS.requestBuildNotifications) PS.requestBuildNotifications();
       if (pendingSources.length) {
         PS.toast("המקור עדיין נקרא. חכו שיסיים, או בטלו את הקריאה " +
           "בשורת המקור, ואז בנו את המצגת.", 7000);
@@ -904,12 +909,29 @@
            deck object and in the generator progress line; the
            finished deck opening in the editor is the signal. */
         deck.buildReport = report.join(" ");
+        /* Remote builds already announced themselves in
+           js/remote.js (deduped by job id); local builds
+           announce here. */
+        if (!PS.remoteServedByCompanion && PS.notifyBuildOutcome)
+          PS.notifyBuildOutcome({
+            ok: true, tag: "local-build-" + Date.now(),
+            title: "המצגת מוכנה",
+            body: (deck.title || "מצגת") + " (" +
+              deck.slides.length + " שקופיות)."
+          });
         if (progress) {
           progress.textContent = "המצגת נבנתה: " +
             deck.slides.length + " שקופיות.";
           progress.classList.remove("hidden");
         }
       }).catch(function (err) {
+        if (!PS.remoteServedByCompanion && PS.notifyBuildOutcome)
+          PS.notifyBuildOutcome({
+            ok: false, tag: "local-build-failed-" + Date.now(),
+            title: "הבנייה נכשלה",
+            body: err && err.message ? err.message :
+              "משהו השתבש בבנייה. הבקשה נשמרה במסך."
+          });
         /* Clear retry path: the request and settings stay filled,
            the button itself becomes the retry action. */
         errBox.textContent = err && err.message ? err.message : "משהו השתבש בבנייה. נסו שוב.";
