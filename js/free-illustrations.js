@@ -148,6 +148,15 @@
       options.targetAddressSpace = "loopback";
       options.cache = "no-store";
     }
+    /* Phone remote: companion calls carry the pairing token.
+       Only companion-shaped URLs get it, never a third party. */
+    if (/:17321\//.test(String(url)) && PS.remoteToken) {
+      var remoteToken = PS.remoteToken();
+      if (remoteToken) {
+        options.headers = Object.assign({}, options.headers || {},
+          { "x-ps-remote-token": remoteToken });
+      }
+    }
     var controller = (typeof AbortController !== "undefined") ? new AbortController() : null;
     var timer = null;
     var timedOut = false;
@@ -298,13 +307,16 @@
   PS.COMPANION_STAGED_UPDATE_HINT =
     "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה בשלבים ובלי בחירת " +
     "מודל Codex. הריצו update-companion.bat בתיקיית companion כדי " +
-    "לעדכן לגרסה 10, והשאירו את החלון פתוח. בינתיים הבנייה " +
+    "לעדכן לגרסה 11, והשאירו את החלון פתוח. בינתיים הבנייה " +
     "בשלבים עוברת למודל ה־API.";
   /* Why Codex cannot build/edit from scratch right now, in words
      the user can act on, or null when it can. The old generic
      "server is old" message hid the real cause (probe timeout,
      Codex not found, not logged in) behind a Gemini fallback. */
   PS.companionScratchBlocker = function (health) {
+    if (health && health.pairingRequired)
+      return "הטלפון עוד לא צומד למחשב. הקלידו את קוד הצימוד " +
+        "שמופיע בחלון השרת על המחשב";
     if (!health)
       return "השרת המקומי לא ענה לבדיקת הבריאות (החלון סגור, או שהוא " +
         "עדיין מתעורר). הריצו companion/start-companion.bat והשאירו אותו פתוח";

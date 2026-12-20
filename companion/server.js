@@ -2,14 +2,27 @@
 /*
  * Presentation Studio local companion.
  *
- * Runs only on 127.0.0.1 and lets the static studio use the locally
- * installed, subscription-authenticated Muse both to plan the
- * whole deck (story, style, layouts, content) and to illustrate it.
- * The studio is only the mediator: it sends the brief, renders the
- * structured plan Codex returns, and falls back to a Gemini/OpenAI
- * API key when Codex is unavailable or out of quota.
- * It also proxies Cloudflare Workers AI, because api.cloudflare.com
- * does not provide the CORS headers a browser page needs.
+ * Lets the static studio use the locally installed,
+ * subscription-authenticated Muse both to plan the whole deck
+ * (story, style, layouts, content) and to illustrate it. The studio
+ * is only the mediator: it sends the brief, renders the structured
+ * plan Codex returns, and falls back to a Gemini/OpenAI API key when
+ * Codex is unavailable or out of quota. It also proxies Cloudflare
+ * Workers AI, because api.cloudflare.com does not provide the CORS
+ * headers a browser page needs.
+ *
+ * v11: phone remote control. By default the server listens on the
+ * whole local network (0.0.0.0: LAN + Tailscale) and serves the
+ * studio itself, so a phone opens http://<computer-ip>:17321 and
+ * drives the Codex running here, like a remote control. Loopback
+ * requests keep working with no authentication, exactly as before.
+ * Non-loopback API requests must carry a pairing token
+ * (x-ps-remote-token) obtained once by entering the 6-digit code
+ * printed in this window; only token hashes are stored, in
+ * companion/.remote-tokens.json, so a paired phone stays paired
+ * across restarts. Decks saved through /remote/decks live in
+ * companion/decks/ and are shared between computer and phone.
+ * PRESENTATION_STUDIO_REMOTE=0 restores loopback-only listening.
  *
  * No dependencies. Requires Node.js 18+ (for global fetch).
  */
@@ -19,9 +32,26 @@ const http = require("http");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const crypto = require("crypto");
 const { spawn } = require("child_process");
 
-const HOST = "127.0.0.1";
+const REMOTE_ENABLED = process.env.PRESENTATION_STUDIO_REMOTE !== "0";
+const HOST = REMOTE_ENABLED ? "0.0.0.0" : "127.0.0.1";
+/* Test hook (tests/companion-remote.test.js): treat every request
+   as non-loopback, so the pairing flow can be exercised from
+   127.0.0.1. Never set in normal use. */
+const FORCE_NONLOOPBACK =
+  process.env.PRESENTATION_STUDIO_REMOTE_TEST_FORCE_NONLOOPBACK === "1";
+/* Where pairing-token hashes and shared decks live. Defaults to
+   this companion folder; tests point it at a temp directory. */
+const REMOTE_DATA_DIR = process.env.PRESENTATION_STUDIO_REMOTE_DATA_DIR
+  ? path.resolve(process.env.PRESENTATION_STUDIO_REMOTE_DATA_DIR)
+  : __dirname;
+/* The studio the phone is served: the folder above companion/.
+   Tests point it at a fixture tree. */
+const STUDIO_ROOT = process.env.PRESENTATION_STUDIO_STUDIO_ROOT
+  ? path.resolve(process.env.PRESENTATION_STUDIO_STUDIO_ROOT)
+  : path.resolve(__dirname, "..");
 const PORT = Number(process.env.PRESENTATION_STUDIO_COMPANION_PORT || 17321);
 const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS || 300000);
 /* One image should be a ~20s job. 90s is the hard ceiling for the
@@ -43,7 +73,11 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    that ends without an image is retried once inside the server
    with the flag forced and slightly higher effort before the
    studio ever falls back to the free providers. */
-/* v10: staged building and explicit Codex model selection.
+/* v11: phone remote control (see the header): LAN/Tailscale
+   listening, pairing-code tokens for non-loopback API requests,
+   the studio served statically to the phone, and a shared deck
+   library under companion/decks/.
+   v10: staged building and explicit Codex model selection.
    /stage runs one thinking stage (material, narrative, design
    thinking) as its own Codex run; /plan and /build-html accept
    the studio-selected model and effort, defaulting to
@@ -59,7 +93,7 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 10;
+const COMPANION_VERSION = 11;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -76,6 +110,9 @@ const MAX_PLAN_PROMPT_CHARS = 500000;
    while the companion window sat open and running. */
 const MAX_BUILD_BODY_BYTES = 16 * 1024 * 1024;
 const MAX_BUILD_PROMPT_CHARS = 4000000;
+/* A saved deck record carries the whole deck HTML with embedded
+   base64 illustrations; 32MB is the shared-library ceiling. */
+const MAX_DECK_BODY_BYTES = 32 * 1024 * 1024;
 
 const DEFAULT_ALLOWED_ORIGINS = new Set([
   "https://shaulkatz.github.io",
@@ -105,10 +142,29 @@ function isAllowedOrigin(origin) {
   }
 }
 
+/* v11: the phone loads the studio from this server itself, so its
+   Origin is this server's own address (http://192.168.x.x:17321 or
+   the Tailscale address). That origin is allowed only together
+   with a valid pairing token (or for the pairing/health/static
+   routes that are open by design); an arbitrary origin without a
+   token stays rejected. */
+function isSelfOrigin(origin, hostHeader) {
+  if (!origin) return false;
+  try {
+    const url = new URL(origin);
+    if (url.protocol !== "http:") return false;
+    if (hostHeader && url.host === String(hostHeader).toLowerCase()) return true;
+    return Number(url.port || 80) === PORT &&
+      localAddresses().some((entry) => entry.address === url.hostname);
+  } catch (_) {
+    return false;
+  }
+}
+
 function corsHeaders(req) {
   const origin = req.headers.origin || "";
   const headers = {
-    "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+    "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
     /* Echo what the browser asked for: a fixed list can fail a
        preflight that requests anything extra. */
     "Access-Control-Allow-Headers":
@@ -121,7 +177,9 @@ function corsHeaders(req) {
     "Vary": "Origin, Access-Control-Request-Headers, " +
       "Access-Control-Request-Private-Network"
   };
-  if (origin && isAllowedOrigin(origin)) headers["Access-Control-Allow-Origin"] = origin;
+  if (origin && (isAllowedOrigin(origin) ||
+      isSelfOrigin(origin, req.headers.host)))
+    headers["Access-Control-Allow-Origin"] = origin;
   return headers;
 }
 
@@ -177,6 +235,325 @@ function readJsonBody(req, maxBytes) {
     });
     req.on("error", reject);
   });
+}
+
+/* ---- phone remote control (v11) ----
+   Loopback is trusted exactly as before. Anything else on the
+   network must pair once with the 6-digit code printed at startup
+   and then present the issued token on every API request. Static
+   studio files are public code and need no token; the API does. */
+
+function isLoopbackAddress(address) {
+  let addr = String(address || "").trim().toLowerCase();
+  if (addr.startsWith("::ffff:")) addr = addr.slice(7);
+  if (addr === "::1" || addr === "localhost") return true;
+  const parts = addr.split(".");
+  return parts.length === 4 && parts[0] === "127" &&
+    parts.every((p) => /^\d{1,3}$/.test(p) && Number(p) <= 255);
+}
+
+/* Tailscale hands out addresses from the CGNAT range 100.64.0.0/10. */
+function isTailscaleAddress(address) {
+  const parts = String(address || "").split(".").map(Number);
+  return parts.length === 4 && parts[0] === 100 &&
+    parts[1] >= 64 && parts[1] <= 127;
+}
+
+/* Every non-internal IPv4 this computer can be reached at, as
+   ready-to-open phone URLs, Tailscale entries flagged. */
+function localAddresses(port) {
+  const entries = [];
+  const interfaces = os.networkInterfaces();
+  for (const name of Object.keys(interfaces)) {
+    for (const info of interfaces[name] || []) {
+      if (info.family !== "IPv4" || info.internal) continue;
+      entries.push({
+        url: "http://" + info.address + ":" + (port || PORT),
+        address: info.address,
+        name,
+        tailscale: isTailscaleAddress(info.address)
+      });
+    }
+  }
+  /* Home LAN first, Tailscale after: at home the LAN address is
+     the one to type; away from home only Tailscale answers. */
+  entries.sort((a, b) => Number(a.tailscale) - Number(b.tailscale));
+  return entries;
+}
+
+function timingSafeEqualString(a, b) {
+  const bufA = Buffer.from(String(a == null ? "" : a), "utf8");
+  const bufB = Buffer.from(String(b == null ? "" : b), "utf8");
+  if (bufA.length !== bufB.length) {
+    /* Still burn one comparison so length leaks nothing useful. */
+    crypto.timingSafeEqual(bufA, bufA);
+    return false;
+  }
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+/* One pairing code per server start, printed in the window and
+   handed to loopback /health so the studio on the computer can
+   show it. A restart rotates the code; issued tokens survive. */
+const PAIRING_CODE = String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+
+const MAX_PAIRED_DEVICES = 5;
+function hashToken(token) {
+  return crypto.createHash("sha256").update(String(token), "utf8").digest("hex");
+}
+
+/* Token store: only SHA-256 hashes on disk, at most
+   MAX_PAIRED_DEVICES devices (oldest dropped). A phone therefore
+   stays paired across companion restarts, and reading the file
+   does not hand out a usable token. */
+function createTokenStore(file) {
+  let cache = null;
+  function load() {
+    if (cache) return cache;
+    try {
+      const data = JSON.parse(fs.readFileSync(file, "utf8"));
+      cache = Array.isArray(data.tokens)
+        ? data.tokens.filter((t) => t && typeof t.hash === "string")
+        : [];
+    } catch (_) {
+      cache = [];
+    }
+    return cache;
+  }
+  function save() {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = file + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify({ tokens: cache }, null, 2));
+    fs.renameSync(tmp, file);
+  }
+  return {
+    issue() {
+      const token = crypto.randomBytes(32).toString("base64url");
+      const tokens = load();
+      tokens.push({ hash: hashToken(token), createdAt: Date.now() });
+      while (tokens.length > MAX_PAIRED_DEVICES) tokens.shift();
+      save();
+      return token;
+    },
+    verify(token) {
+      if (!token || typeof token !== "string") return false;
+      const presented = hashToken(token);
+      let ok = false;
+      for (const entry of load())
+        if (timingSafeEqualString(presented, entry.hash)) ok = true;
+      return ok;
+    },
+    count() { return load().length; }
+  };
+}
+const tokenStore = createTokenStore(
+  path.join(REMOTE_DATA_DIR, ".remote-tokens.json"));
+
+/* Pairing attempts: 5 failures per IP inside 10 minutes lock that
+   IP out of /remote/pair (429) until the window passes. A success
+   clears the slate. The 6-digit code is only safe with this. */
+const PAIR_MAX_FAILURES = 5;
+const PAIR_WINDOW_MS = 10 * 60 * 1000;
+function createPairingLimiter(now) {
+  const clock = now || Date.now;
+  const failures = new Map(); // ip -> [failure timestamps]
+  function recent(ip) {
+    const cutoff = clock() - PAIR_WINDOW_MS;
+    const list = (failures.get(ip) || []).filter((t) => t > cutoff);
+    if (list.length) failures.set(ip, list); else failures.delete(ip);
+    return list;
+  }
+  return {
+    isLocked(ip) { return recent(ip).length >= PAIR_MAX_FAILURES; },
+    recordFailure(ip) {
+      const list = recent(ip);
+      list.push(clock());
+      failures.set(ip, list);
+      return list.length;
+    },
+    recordSuccess(ip) { failures.delete(ip); }
+  };
+}
+const pairingLimiter = createPairingLimiter();
+
+/* ---- static studio serving ----
+   Only the studio's own public code: index.html at the root, css/
+   and js/ assets, and the web app manifest. Never companion/
+   (server, .bat files, token hashes, decks), never tests/tools,
+   never arbitrary .json. Returns the absolute file path, or null
+   when the path is not servable. */
+const STATIC_CONTENT_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".js": "text/javascript; charset=utf-8",
+  ".webmanifest": "application/manifest+json; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".svg": "image/svg+xml; charset=utf-8"
+};
+function resolveStaticPath(pathname, root) {
+  let decoded;
+  try { decoded = decodeURIComponent(String(pathname || "/")); }
+  catch (_) { return null; }
+  if (decoded.includes("\0") || decoded.includes("\\")) return null;
+  if (decoded === "/" || decoded === "") decoded = "/index.html";
+  const segments = decoded.split("/").filter(Boolean);
+  if (!segments.length) return null;
+  if (segments.some((s) => s === "." || s === ".." || s.startsWith(".")))
+    return null;
+  const ext = path.extname(segments[segments.length - 1]).toLowerCase();
+  if (segments.length === 1) {
+    const name = segments[0];
+    const isManifest = name === "manifest.json" || name === "manifest.webmanifest";
+    if (name !== "index.html" && name !== "icon.svg" && !isManifest)
+      return null;
+  } else if (segments[0] === "css") {
+    if (ext !== ".css") return null;
+  } else if (segments[0] === "js") {
+    if (ext !== ".js") return null;
+  } else {
+    return null;
+  }
+  const base = path.resolve(root || STUDIO_ROOT);
+  const file = path.resolve(base, ...segments);
+  if (file !== base && !file.startsWith(base + path.sep)) return null;
+  return file;
+}
+function serveStaticFile(req, res, file) {
+  let stat;
+  try { stat = fs.statSync(file); } catch (_) { return false; }
+  if (!stat.isFile()) return false;
+  const ext = path.extname(file).toLowerCase();
+  const headers = Object.assign({
+    "Content-Type": STATIC_CONTENT_TYPES[ext] || "application/octet-stream",
+    "Content-Length": stat.size,
+    /* The phone must never run a stale studio against a newer
+       companion; revalidate html/js/css every load. */
+    "Cache-Control": "no-cache"
+  }, corsHeaders(req));
+  res.writeHead(200, headers);
+  if (req.method === "HEAD") { res.end(); return true; }
+  fs.createReadStream(file).on("error", () => {
+    if (!res.writableEnded) res.destroy();
+  }).pipe(res);
+  return true;
+}
+
+/* ---- shared deck library ----
+   One JSON record per deck under companion/decks/<id>.json:
+   {id,title,updatedAt,slideCount,kind,deck}. Computer and phone
+   read/write the same records, so a deck built on one shows up on
+   the other. Writes are atomic (tmp + rename in the same folder). */
+const MAX_DECK_LIST = 20;
+function sanitizeDeckId(id) {
+  const clean = String(id || "").trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(clean)) return null;
+  if (clean.includes("..")) return null;
+  return clean;
+}
+function deckMetadata(record) {
+  return {
+    id: record.id,
+    title: record.title,
+    updatedAt: record.updatedAt,
+    slideCount: record.slideCount,
+    kind: record.kind
+  };
+}
+function normalizeDeckRecord(id, body) {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+  if (!body.deck || typeof body.deck !== "object") return null;
+  const updatedAt = Number(body.updatedAt);
+  const slideCount = parseInt(body.slideCount, 10);
+  return {
+    id,
+    title: String(body.title || "").slice(0, 300),
+    updatedAt: Number.isFinite(updatedAt) && updatedAt > 0
+      ? updatedAt : Date.now(),
+    slideCount: Number.isFinite(slideCount) && slideCount >= 0
+      ? slideCount : 0,
+    kind: String(body.kind || "deck").slice(0, 40),
+    deck: body.deck
+  };
+}
+function createDeckStore(dir) {
+  function fileFor(id) { return path.join(dir, id + ".json"); }
+  function readRecord(id) {
+    try {
+      const record = JSON.parse(fs.readFileSync(fileFor(id), "utf8"));
+      return record && typeof record === "object" ? record : null;
+    } catch (_) {
+      return null;
+    }
+  }
+  return {
+    list() {
+      let names;
+      try { names = fs.readdirSync(dir); } catch (_) { return []; }
+      const records = [];
+      for (const name of names) {
+        if (!name.endsWith(".json")) continue;
+        const id = sanitizeDeckId(name.slice(0, -5));
+        if (!id) continue;
+        const record = readRecord(id);
+        if (record) records.push(deckMetadata(
+          Object.assign({}, record, { id })));
+      }
+      records.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      /* Cap the listing only; older files stay on disk. */
+      return records.slice(0, MAX_DECK_LIST);
+    },
+    get(id) {
+      const record = readRecord(id);
+      return record ? Object.assign({}, record, { id }) : null;
+    },
+    put(id, body) {
+      const record = normalizeDeckRecord(id, body);
+      if (!record) return null;
+      fs.mkdirSync(dir, { recursive: true });
+      const tmp = fileFor(id) + ".tmp-" + process.pid + "-" +
+        crypto.randomBytes(4).toString("hex");
+      fs.writeFileSync(tmp, JSON.stringify(record));
+      fs.renameSync(tmp, fileFor(id));
+      return record;
+    },
+    remove(id) {
+      try { fs.unlinkSync(fileFor(id)); return true; }
+      catch (_) { return false; }
+    }
+  };
+}
+const deckStore = createDeckStore(path.join(REMOTE_DATA_DIR, "decks"));
+
+/* Who is asking, and what may they see? Loopback: everything, no
+   token, as before. Remote with a valid token: the full API.
+   Remote without: static files, /remote/pair, and a minimal
+   /health that only says pairing is required. */
+function requestAccess(req) {
+  const remoteAddress = req.socket && req.socket.remoteAddress;
+  const loopback = !FORCE_NONLOOPBACK && isLoopbackAddress(remoteAddress);
+  const token = req.headers["x-ps-remote-token"];
+  const tokenValid = !loopback && tokenStore.verify(
+    Array.isArray(token) ? token[0] : token);
+  return { loopback, tokenValid, authorized: loopback || tokenValid };
+}
+
+function healthForRequest(health, access) {
+  if (!access.authorized) {
+    return {
+      ok: true,
+      service: "presentation-studio-companion",
+      version: COMPANION_VERSION,
+      pairingRequired: true
+    };
+  }
+  const remote = {
+    enabled: REMOTE_ENABLED,
+    addresses: REMOTE_ENABLED ? localAddresses() : []
+  };
+  /* The pairing code itself is loopback-only information: the
+     person at the computer reads it off the window / studio. */
+  if (access.loopback) remote.pairingCode = PAIRING_CODE;
+  return Object.assign({}, health, { remote });
 }
 
 function existingFile(file) {
@@ -361,7 +738,7 @@ function quickHealth() {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -432,7 +809,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -1329,24 +1706,55 @@ const server = http.createServer(async (req, res) => {
       (req.url || "").split("?")[0], res.statusCode,
       origin ? "from " + origin : "");
   });
-  if (origin && !isAllowedOrigin(origin)) {
-    sendError(req, res, 403, "ORIGIN_NOT_ALLOWED", "מקור הדף אינו מורשה להשתמש בשרת המקומי.");
-    return;
-  }
+  const access = requestAccess(req);
+  const url = new URL(req.url || "/", "http://" + HOST + ":" + PORT);
+
+  /* Preflight carries no token; it is answered for the known
+     studio origins and for this server's own address (the phone).
+     The real request still has to pass the token gate below. */
   if (req.method === "OPTIONS") {
+    if (origin && !isAllowedOrigin(origin) &&
+        !isSelfOrigin(origin, req.headers.host)) {
+      sendError(req, res, 403, "ORIGIN_NOT_ALLOWED", "מקור הדף אינו מורשה להשתמש בשרת המקומי.");
+      return;
+    }
     res.writeHead(204, corsHeaders(req));
     res.end();
     return;
   }
 
-  const url = new URL(req.url || "/", "http://" + HOST + ":" + PORT);
   try {
+    /* The studio itself, served to the phone (and the computer).
+       Public code, no token; resolveStaticPath keeps companion/,
+       token hashes and decks unreachable. */
+    if (req.method === "GET" || req.method === "HEAD") {
+      const staticFile = resolveStaticPath(url.pathname);
+      if (staticFile && serveStaticFile(req, res, staticFile)) return;
+      if (staticFile && url.pathname !== "/") {
+        sendError(req, res, 404, "NOT_FOUND", "הקובץ לא נמצא בסטודיו.");
+        return;
+      }
+      /* GET / with no index.html above companion/ falls through
+         to the old status page below. */
+    }
+
+    /* API origin gate: known studio origins always; this server's
+       own address only counts together with a valid token (the
+       pairing and minimal-health routes below are the exception,
+       they are how a phone earns the token). An arbitrary origin
+       without a token is never opened. */
+    const selfOrigin = isSelfOrigin(origin, req.headers.host);
+    if (origin && !isAllowedOrigin(origin) && !selfOrigin) {
+      sendError(req, res, 403, "ORIGIN_NOT_ALLOWED", "מקור הדף אינו מורשה להשתמש בשרת המקומי.");
+      return;
+    }
+
     if (req.method === "GET" && url.pathname === "/ping") {
-      sendJson(req, res, 200, fastHealth());
+      sendJson(req, res, 200, healthForRequest(fastHealth(), access));
       return;
     }
     if (req.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
-      const health = url.searchParams.get("force") === "1"
+      const health = access.authorized && url.searchParams.get("force") === "1"
         ? await refreshHealth() : fastHealth();
       if (url.pathname === "/") {
         const html = "<!doctype html><html lang=\"he\" dir=\"rtl\"><meta charset=\"utf-8\">" +
@@ -1361,9 +1769,86 @@ const server = http.createServer(async (req, res) => {
         }, corsHeaders(req)));
         res.end(html);
       } else {
-        sendJson(req, res, 200, health);
+        sendJson(req, res, 200, healthForRequest(health, access));
       }
       return;
+    }
+
+    /* Pairing: the phone trades the 6-digit code from the
+       companion window for a long-lived token. Rate-limited per
+       IP; the code comparison is timing-safe. */
+    if (req.method === "POST" && url.pathname === "/remote/pair") {
+      const ip = String((req.socket && req.socket.remoteAddress) || "unknown");
+      if (pairingLimiter.isLocked(ip)) {
+        sendError(req, res, 429, "REMOTE_PAIRING_RATE_LIMITED",
+          "יותר מדי ניסיונות צימוד שגויים. נסו שוב בעוד 10 דקות.");
+        return;
+      }
+      const body = await readJsonBody(req);
+      const code = String(body.code == null ? "" : body.code).trim();
+      if (!timingSafeEqualString(code, PAIRING_CODE)) {
+        pairingLimiter.recordFailure(ip);
+        sendError(req, res, 401, "REMOTE_PAIRING_FAILED",
+          "קוד הצימוד אינו נכון. הקוד מופיע בחלון השרת במחשב.");
+        return;
+      }
+      pairingLimiter.recordSuccess(ip);
+      console.log("remote: מכשיר צומד מהכתובת " + ip);
+      sendJson(req, res, 200, { ok: true, token: tokenStore.issue() });
+      return;
+    }
+
+    /* Everything past here is API: loopback as always, remote
+       only with a pairing token. */
+    if (!access.authorized) {
+      sendError(req, res, 401, "REMOTE_PAIRING_REQUIRED",
+        "המכשיר לא מצומד למחשב. פתחו את הסטודיו מהטלפון והזינו את קוד הצימוד מחלון השרת.");
+      return;
+    }
+
+    /* Shared deck library (computer + paired phone). */
+    if (url.pathname === "/remote/decks" && req.method === "GET") {
+      sendJson(req, res, 200, { ok: true, decks: deckStore.list() });
+      return;
+    }
+    const deckMatch = url.pathname.match(/^\/remote\/decks\/([^/]+)$/);
+    if (deckMatch) {
+      let rawId = deckMatch[1];
+      try { rawId = decodeURIComponent(rawId); } catch (_) { /* sanitize rejects */ }
+      const id = sanitizeDeckId(rawId);
+      if (!id) {
+        sendError(req, res, 400, "BAD_DECK_ID", "מזהה המצגת אינו תקין.");
+        return;
+      }
+      if (req.method === "GET") {
+        const record = deckStore.get(id);
+        if (!record) {
+          sendError(req, res, 404, "DECK_NOT_FOUND", "המצגת לא נמצאה בספרייה המשותפת.");
+          return;
+        }
+        sendJson(req, res, 200, Object.assign({ ok: true }, record));
+        return;
+      }
+      if (req.method === "PUT") {
+        const body = await readJsonBody(req, MAX_DECK_BODY_BYTES);
+        const record = deckStore.put(id, body);
+        if (!record) {
+          sendError(req, res, 400, "BAD_DECK_RECORD",
+            "רשומת המצגת אינה תקינה: חסר תוכן מצגת (deck).");
+          return;
+        }
+        sendJson(req, res, 200, Object.assign(
+          { ok: true }, deckMetadata(record)));
+        return;
+      }
+      if (req.method === "DELETE") {
+        if (!deckStore.remove(id)) {
+          sendError(req, res, 404, "DECK_NOT_FOUND", "המצגת לא נמצאה בספרייה המשותפת.");
+          return;
+        }
+        sendJson(req, res, 200, { ok: true, id });
+        return;
+      }
     }
 
     /* Browser cancel/refresh aborts the fetch: propagate it so
@@ -1452,7 +1937,33 @@ if (require.main === module) {
     process.exit(1);
   });
   server.listen(PORT, HOST, async () => {
-    console.log("Presentation Studio companion: http://" + HOST + ":" + PORT);
+    console.log("Presentation Studio companion v" + COMPANION_VERSION +
+      ": http://127.0.0.1:" + PORT);
+    if (REMOTE_ENABLED) {
+      const addresses = localAddresses();
+      const lan = addresses.filter((a) => !a.tailscale);
+      const tailscale = addresses.filter((a) => a.tailscale);
+      console.log("");
+      console.log("שלט רחוק מהטלפון: פתחו בטלפון את אחת הכתובות:");
+      if (lan.length)
+        lan.forEach((a) => console.log("  בבית (אותו Wi-Fi):  " + a.url));
+      if (tailscale.length)
+        tailscale.forEach((a) =>
+          console.log("  מכל מקום (Tailscale): " + a.url));
+      if (!addresses.length)
+        console.log("  לא נמצאה כתובת רשת. בדקו שהמחשב מחובר ל־Wi-Fi או ל־Tailscale.");
+      console.log("");
+      console.log("קוד הצימוד לטלפון:");
+      console.log("");
+      console.log("        " + PAIRING_CODE.split("").join(" "));
+      console.log("");
+      console.log("הזינו את הקוד בסטודיו בטלפון פעם אחת; אחר כך הטלפון נשאר מצומד.");
+      console.log("אם Windows שואל על חומת האש, אשרו גישה לרשת פרטית (Private network).");
+      console.log("המחשב צריך להישאר דלוק, לא במצב שינה, עם החלון הזה פתוח.");
+      console.log("");
+    } else {
+      console.log("מצב מקומי בלבד (PRESENTATION_STUDIO_REMOTE=0): הטלפון לא יוכל להתחבר.");
+    }
     const health = await refreshHealth();
     console.log(health.codex.message);
     if (health.codex.path) console.log("Codex:", health.codex.path);
@@ -1484,5 +1995,23 @@ module.exports = {
   harvestCodexImage,
   extractBase64ImageFromRollout,
   imageMime,
-  isAllowedOrigin
+  isAllowedOrigin,
+  /* v11 remote control, exported for tests/companion-remote.test.js */
+  isLoopbackAddress,
+  isTailscaleAddress,
+  isSelfOrigin,
+  localAddresses,
+  timingSafeEqualString,
+  hashToken,
+  createTokenStore,
+  createPairingLimiter,
+  resolveStaticPath,
+  sanitizeDeckId,
+  normalizeDeckRecord,
+  deckMetadata,
+  createDeckStore,
+  healthForRequest,
+  PAIRING_CODE,
+  REMOTE_ENABLED,
+  COMPANION_VERSION
 };

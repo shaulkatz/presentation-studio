@@ -682,8 +682,13 @@
       if (status) status.textContent = "בודק את השרת המקומי…";
       PS.checkCompanion().then(function (health) {
         if (!status) return;
+        if (health && health.pairingRequired && PS.showRemotePairing)
+          PS.showRemotePairing();
+        if (PS.renderRemoteSettings) PS.renderRemoteSettings();
         status.textContent = !health
           ? "השרת המקומי לא פועל. הריצו companion/start-companion.bat והשאירו את החלון פתוח."
+          : health.pairingRequired
+            ? "הטלפון עוד לא צומד למחשב. הקלידו את קוד הצימוד מחלון השרת."
           : (PS.companionStagedBuildReady &&
              !PS.companionStagedBuildReady(health) &&
              health.codex && (health.codex.planningReady || health.codex.ready))

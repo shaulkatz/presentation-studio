@@ -1,32 +1,203 @@
 "use strict";
-/* Phone layout: stacked workspace, touch strips, full-screen
-   modals, presenter fit. CSS assertions, no browser here. */
+/* Phone app contract: bottom tab bar driving one panel under
+   an always-visible stage, compact top bar with connection
+   pill, "more" sheet firing the desktop buttons, big presenter
+   controls, pairing styles, and a PWA manifest + icon.
+   CSS/JS/manifest assertions, no browser here. */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 const root = path.join(__dirname, "..");
 const css = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
 const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
+const mobile = fs.readFileSync(path.join(root, "js/mobile.js"), "utf8");
 const scratch = fs.readFileSync(path.join(root, "js/scratch.js"), "utf8");
 
+/* --- index integration (parent-owned, asserted as contract) --- */
 assert(index.includes("viewport-fit=cover"), "viewport-fit for notched phones");
-const phone = css.slice(css.indexOf("@media (max-width: 860px)"));
-assert(phone.length > 1000, "phone media query exists");
+assert(index.includes('rel="manifest"'), "manifest linked");
+assert(index.includes("apple-mobile-web-app-capable"),
+  "iOS standalone meta");
+assert(index.includes('name="theme-color" content="#101218"'),
+  "theme-color matches the app background");
+assert(index.includes("js/mobile.js"), "mobile.js loaded");
+
+/* --- desktop stays untouched: phone chrome inert, tab rules
+       only inside the phone media query --- */
+const phoneAt = css.indexOf("@media (max-width: 860px)");
+assert(phoneAt > 0, "phone media query exists");
+const desktopCss = css.slice(0, phoneAt);
+assert(desktopCss.includes(
+  "#mobileNav, #mobileMoreSheet, #remoteStatus,"),
+  "phone chrome hidden by default on desktop");
+assert(!desktopCss.includes('body[data-mobile-tab="'),
+  "no tab panel rules outside the phone media query");
+assert(css.includes("@media (max-width: 1100px)"),
+  "small-desktop column widths kept");
+
+/* --- phone layout --- */
+const phone = css.slice(phoneAt);
 for (const needle of [
-  "#workspace { flex-direction: column; }",
-  "#stageCol { order: 1;",
-  "#rail {", "flex-direction: row; overflow-x: auto",
-  "#toolRail {", "order: 3;",
-  "#props {", "order: 4;",
-  ".modal-card, .modal-wide {", "height: 100dvh",
-  ".hud-hint { display: none; }",
-  "#presenterNotes {",
-  "min-height: 44px", "min-height: 52px",
-  "font-size: 16px",
+  /* compact top bar: actions to the sheet, present stays */
+  ".top-actions { display: contents; }",
+  ".top-actions > *:not(#presentBtn) { display: none; }",
+  "#remoteStatus {",
+  '#remoteStatus[data-state="ok"] .remote-dot',
+  '#remoteStatus[data-state="warn"] .remote-dot',
+  '#remoteStatus[data-state="off"] .remote-dot',
+  /* stage always visible, one panel per tab */
+  "#workspace { flex-direction: column; min-height: 0; }",
+  "#stageCol { order: 1; flex: none; }",
+  'body[data-mobile-tab="slides"] #rail',
+  'body[data-mobile-tab="tools"] #toolRail { display: grid; }',
+  'body[data-mobile-tab="tools"] #props,',
+  'body[data-mobile-tab="ai"] #props { display: block; }',
+  "body:not([data-mobile-tab]) #rail",
+  /* slides grid + tools grid */
+  "#thumbs {",
+  "grid-template-columns: repeat(2, 1fr)",
+  "grid-template-columns: repeat(5, 1fr)",
+  /* bottom tab bar + more sheet */
+  "#mobileNav {",
+  ".mobile-tab {",
+  "min-height: 56px",
+  ".mobile-tab.on {",
+  "#mobileMoreSheet { display: block; position: fixed;",
+  ".mobile-sheet {",
+  ".mobile-sheet-item {",
+  "min-height: 58px",
+  /* touch targets and no iOS field zoom */
+  "input, select, textarea { font-size: 16px; }",
+  ".mini-btn {",
+  "width: 48px; height: 48px",
+  ".thumb-actions button {",
+  ".rail-tool {",
+  "min-height: 64px",
+  ".seg button { min-height: 48px;",
+  ".prop-actions button { min-height: 52px;",
+  ".layer-row { min-height: 54px;",
+  ".chip { min-height: 48px;",
+  ".icon-btn { width: 48px; height: 48px;",
+  /* safe areas: notch, home indicator, landscape sides */
+  "env(safe-area-inset-top)",
+  "env(safe-area-inset-bottom)",
+  "env(safe-area-inset-right)",
+  "env(safe-area-inset-left)",
+  /* modals as full-screen sheets with sticky actions */
+  ".modal-card, .modal-wide {",
+  "height: 100dvh",
+  ".modal-actions .btn { flex: 1; min-height: 54px;",
   ".style-grid { grid-template-columns: 1fr 1fr;",
-  "env(safe-area-inset-bottom)"
+  /* presenter: big nav, clear exit, notes above the buttons */
+  "#mobilePresenterNav {",
+  ".mpn-prev {",
+  ".mpn-next {",
+  ".mpn-exit, .mpn-notes {",
+  ".hud-hint { display: none; }",
+  "#presenterNotes {"
 ]) assert(phone.includes(needle), "phone CSS missing: " + needle);
-assert(css.includes("orientation: landscape"), "landscape phone layout");
+assert(css.includes(
+  "@media (max-width: 860px) and (orientation: landscape)"),
+  "landscape phone: stage and panel side by side");
+assert(css.includes("orientation: landscape"), "landscape layout exists");
+
+/* --- pairing + settings styles (any size, js/remote.js) --- */
+for (const needle of [
+  ".remote-pair-overlay {",
+  ".remote-pair-card {",
+  ".remote-pair-code {",
+  "direction: ltr",
+  "letter-spacing: .38em",
+  "font-size: 34px",
+  ".remote-pair-error {",
+  ".remote-pair-go {",
+  ".remote-pair-hint {",
+  ".remote-settings-box {",
+  ".remote-address {",
+  ".remote-pairing-code {"
+]) assert(css.includes(needle), "remote CSS missing: " + needle);
+
+/* --- mobile.js behaviour contract --- */
+new vm.Script(mobile); /* syntax check, like node --check */
+for (const needle of [
+  '"mobileNav"',
+  '"mobileMoreSheet"',
+  '"remoteStatus"',
+  '"mobilePresenterNav"',
+  "PS.setRemoteStatus = function",
+  "PS.setMobileTab = function",
+  "PS.getMobileTab = function",
+  "PS.openMobileMore",
+  "PS.closeMobileMore",
+  "document.body.dataset.mobileTab",
+  /* five tabs */
+  'tabBtn("slides", "שקפים"',
+  'tabBtn("tools", "כלים"',
+  'tabBtn("ai", "עריכת AI"',
+  'tabBtn("new", "מצגת חדשה"',
+  'tabBtn("more", "עוד"',
+  /* actions fire the existing desktop buttons */
+  'clickById("generatorBtn")',
+  'clickById("recentBtn")',
+  'clickById("presentBtn")',
+  'clickById("settingsBtn")',
+  '"undoBtn"',
+  '"redoBtn"',
+  /* export expands from the real menu */
+  '#exportMenu [data-export="',
+  /* AI tab scrolls to the box */
+  'document.querySelector(".ai-edit-box")',
+  "scrollIntoView",
+  /* presenter buttons send the presenter's own keys */
+  'presenterKey("ArrowLeft")',
+  'presenterKey("ArrowRight")',
+  'presenterKey("Escape")',
+  'presenterKey("n")',
+  "e.stopPropagation()"
+]) assert(mobile.includes(needle), "mobile.js missing: " + needle);
+/* The AI tab must never open the keyboard by itself. */
+assert(!mobile.includes(".focus("),
+  "mobile.js never focuses a field on its own");
+
+/* --- PWA manifest + icon --- */
+const manifest = JSON.parse(
+  fs.readFileSync(path.join(root, "manifest.webmanifest"), "utf8"));
+assert.strictEqual(manifest.name, "סטודיו מצגות");
+assert.strictEqual(manifest.short_name, "סטודיו מצגות");
+assert.strictEqual(manifest.lang, "he");
+assert.strictEqual(manifest.dir, "rtl");
+assert.strictEqual(manifest.display, "standalone");
+assert.strictEqual(manifest.orientation, "any");
+assert.strictEqual(manifest.theme_color, "#101218");
+assert.strictEqual(manifest.background_color, "#101218");
+assert.strictEqual(manifest.start_url, ".");
+assert.strictEqual(manifest.scope, ".");
+assert(Array.isArray(manifest.icons) && manifest.icons.length >= 3,
+  "manifest icons present");
+const svgIcon = manifest.icons.find((i) => i.type === "image/svg+xml");
+assert(svgIcon && svgIcon.src === "icon.svg", "svg icon registered");
+assert(svgIcon.purpose.includes("any") &&
+  svgIcon.purpose.includes("maskable"), "svg icon purpose any maskable");
+for (const size of ["192x192", "512x512"]) {
+  const png = manifest.icons.find((i) => i.sizes === size);
+  assert(png, "png icon " + size + " present");
+  assert(png.src.startsWith("data:image/png;base64,"),
+    "png icon " + size + " embedded as data URI (text-only upload)");
+  const bytes = Buffer.from(png.src.split(",")[1], "base64");
+  assert.strictEqual(bytes.slice(1, 4).toString(), "PNG",
+    "png icon " + size + " is a real PNG");
+  assert.strictEqual(bytes.readUInt32BE(16), parseInt(size, 10),
+    "png icon " + size + " width");
+  assert.strictEqual(bytes.readUInt32BE(20), parseInt(size, 10),
+    "png icon " + size + " height");
+}
+const iconSvg = fs.readFileSync(path.join(root, "icon.svg"), "utf8");
+assert(iconSvg.includes('viewBox="0 0 512 512"'), "icon.svg viewBox");
+assert(iconSvg.includes("#101218"), "icon.svg dark background");
+assert(iconSvg.includes("#d4a94e"), "icon.svg gold mark");
+assert(!/gradient/i.test(iconSvg), "icon.svg has no gradient");
+
 assert(scratch.includes(".ps-drag-handle{position:fixed;left:0;top:0;width:32px"),
   "touch-sized selection handles inside the scaled deck");
 console.log("mobile.test.js ok");
