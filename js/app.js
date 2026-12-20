@@ -71,7 +71,7 @@
 
   function init() {
     fillThemeSelects();
-    PS.onSaveError = function (err) { PS.toast(err.message, 12000); };
+    PS.onSaveError = function (err) { PS.toast(err.message, 6000); };
     /* Placeholder until the newest saved deck loads from
        IndexedDB; renderAll happens after the real deck arrives,
        so an old deck can never flash in place of the latest. */
@@ -876,8 +876,17 @@
         if (deck.visualSummary || deck.visualWarning)
           report.push(deck.visualSummary || deck.visualWarning);
         if (deck.reviewSummary) report.push(deck.reviewSummary);
-        PS.toast("המצגת נבנתה (" + deck.slides.length + " שקופיות). " +
-          report.join(" "), 16000);
+        /* No technical build report over the deck: it covered
+           the slides in the editor for seconds while the user
+           was already browsing them. The report stays on the
+           deck object and in the generator progress line; the
+           finished deck opening in the editor is the signal. */
+        deck.buildReport = report.join(" ");
+        if (progress) {
+          progress.textContent = "המצגת נבנתה: " +
+            deck.slides.length + " שקופיות.";
+          progress.classList.remove("hidden");
+        }
       }).catch(function (err) {
         /* Clear retry path: the request and settings stay filled,
            the button itself becomes the retry action. */

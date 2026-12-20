@@ -89,6 +89,71 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
   const wb = PS.styleDirectionLines({ libraryStyleId: "whiteboard" }).join("\n");
   assert(/לוח מחיק חי/.test(wb) && /לא תבנית/.test(wb) &&
     /stroke by stroke/.test(wb));
+  /* style from the start, as part of the plot: palette, material,
+     illustration-to-words ratio and the general instruction */
+  for (const style of PS.STYLE_LIBRARY)
+    assert(style.palette && style.material && style.illustrationRatio &&
+      style.general, "style fields missing: " + style.id);
+  assert(/פלטת צבעים/.test(wb) && /חומר ומדיום/.test(wb) &&
+    /כמות איורים מול מילים/.test(wb) && /הכול לוח/.test(wb) &&
+    /חלק מהעלילה/.test(wb), "whiteboard: everything is board, from the start");
+  const wbStage1 = PS.buildStagePrompt("material",
+    { request: "הצג מאמר", slideCount: 15, libraryStyleId: "whiteboard" }, {});
+  assert(/הכול לוח/.test(wbStage1),
+    "style library enters the brief from stage 1");
+  /* AI guide distilled, injected by part, visual half included */
+  const guideFull = PS.styleGuidePrompt();
+  assert(/כרטיסים עם אייקון/.test(guideFull) &&
+    /pill/.test(guideFull) && /גרדיאנט סגול/.test(guideFull) &&
+    /האם בחרתי בזה, או שזה הגיע עם התבנית/.test(guideFull),
+    "distilled AI guide carries presentation tells");
+  assert(guideFull.length < 4200,
+    "guide stays compact, no slowdown: " + guideFull.length);
+  assert(/ניסוח/.test(PS.styleGuidePrompt({ part: "wording" })) &&
+    !/כרטיסים עם אייקון/.test(PS.styleGuidePrompt({ part: "wording" })),
+    "wording half only where wording is decided");
+  assert(/כרטיסים עם אייקון/.test(PS.styleGuidePrompt({ part: "visual" })),
+    "visual half for design thinking");
+  /* stage controls: slide map + coverage ledger */
+  const map9 = Array.from({ length: 9 }, (_, i) =>
+    "שקף " + (i + 1) + "/15: רעיון").join("\n");
+  assert.strictEqual(PS.stageSlideMap(map9, 15).complete, false);
+  assert.strictEqual(JSON.stringify(PS.stageSlideMap(map9, 15).missing),
+    "[10,11,12,13,14,15]", "9-row plan for 15 is caught between stages");
+  const ledgerSrc = [{ name: "paper.pdf", text:
+    "Abstract\nBackground text here.\nMethods\nCohort text.\n" +
+    "Results\nEffect text.\nDiscussion\nInterpretation.\n" +
+    "Limitations\nBias text.\nConclusions by domain\nDomain text." }];
+  const ledger = PS.sourceCoverageItems(ledgerSrc);
+  assert(ledger.length >= 5 && ledger[0].id === "C1",
+    "coverage ledger from source headings: " + JSON.stringify(ledger));
+  assert.strictEqual(
+    PS.missingCoverageIds("רק [C1] כאן", ledgerSrc).length,
+    ledger.length - 1, "unaccounted coverage items are named");
+  /* opening/closing/motion/AI-tells review */
+  const flatDeck = "<html><head><style>" +
+    ".slide{font-family:Inter}.pill{border-radius:999px}" +
+    ".card{border-left:4px solid #6366f1;background:linear-gradient(90deg,#6366f1,#8b5cf6)}" +
+    "</style></head><body>" + Array.from({ length: 8 }, (_, i) =>
+    '<section class="slide" data-slide><span class="pill">תגית</span>' +
+    "<h1>" + (i === 7 ? "תודה" : "כותרת " + (i + 1)) + "</h1>" +
+    (i === 0 ? "<p>" + "מלל פתיחה ארוך מאוד ".repeat(20) + "</p>" : "") +
+    '<p style="font-size:22px">תוכן גלוי וברור לקהל על הנושא.</p>' +
+    '<aside class="notes">הערות</aside></section>').join("") +
+    "</body></html>";
+  const flatCodes = PS.reviewScratchHtml(flatDeck, 8, {})
+    .issues.map((i) => i.code);
+  for (const code of ["opening-prose", "closing-generic", "no-motion", "ai-tells"])
+    assert(flatCodes.includes(code),
+      "review catches " + code + ": " + flatCodes.join(","));
+  /* no technical build report over the editor deck */
+  const appSrc = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+  assert(!/PS\.toast\("המצגת נבנתה/.test(appSrc) &&
+    /deck\.buildReport/.test(appSrc),
+    "build report never toasts over the slides");
+  assert(index.includes('id="completeSlidesBtn"') &&
+    index.indexOf('id="completeSlidesBtn"') < index.indexOf('id="stageWrap"'),
+    "completion button lives in the toolbar, not over the slide");
   const guidance = PS.styleDirectionLines({ styleGuidance: "ריאליסטי" }).join("\n");
   assert(/ריאליסטי/.test(guidance) && /שולטת/.test(guidance));
   const none = PS.styleDirectionLines({}).join("\n");
@@ -183,28 +248,40 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
         const stageBody = JSON.parse(options.body);
         assert.strictEqual(stageBody.model, "gpt-6.3-astra");
         assert.strictEqual(stageBody.effort, "high");
+        const p = stageBody.prompt;
+        const m = p.match(/כתוב עכשיו בדיוק (\d+) שקופיות תוכן נוספות/);
+        if (m) {
+          prompts.push(p);
+          const n = parseInt(m[1], 10);
+          const frag = Array.from({ length: n }, (_, i) =>
+            '<section class="slide" data-slide><h1>השלמה ' + prompts.length +
+            "-" + (i + 1) + '</h1><p style="font-size:22px">תוכן מהמאמר.</p>' +
+            '<aside class="notes">הערות. <cite class="source-cite" ' +
+            'data-source-ref="S1">מקור: [S1]</cite></aside></section>').join("\n");
+          return { ok: true, status: 200, json: async () => ({
+            ok: true, provider: "codex", text: frag }) };
+        }
+        const coverage = [...new Set(p.match(/\[C\d+\]/g) || [])];
+        const map = Array.from({ length: 15 }, (_, i) =>
+          "שקף " + (i + 1) + "/15: " +
+          (i === 0 ? "פתיחה דלילה" : i === 14 ? "סיום מוגדר"
+            : "טיעון, ראיה והנפשה דידקטית") +
+          (i === 1 && coverage.length ? " " + coverage.join(" ") : "")
+        ).join("\n");
         return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex",
-          text: "תוצר שלב חשיבה מפורט על המאמר, המסקנות לפי תחום, העלילה והעיצוב, עם ראיות, מספרים, רצף שקפים והנפשות שמסבירות את התוצאות." }) };
+          text: "תוצר שלב חשיבה מפורט על המאמר, המסקנות לפי תחום, העלילה והעיצוב, עם ראיות, מספרים, רצף שקפים והנפשות שמסבירות את התוצאות.\n" +
+            map + (coverage.length ? "\nכיסוי: " + coverage.join(" ") : "") }) };
       }
       if (u.endsWith("/build-html")) {
         const p = JSON.parse(options.body).prompt;
         prompts.push(p);
-        const m = p.match(/כתוב עכשיו בדיוק (\d+) שקופיות נוספות/);
-        if (!m) return { ok: true, status: 200, json: async () => ({
+        return { ok: true, status: 200, json: async () => ({
           ok: true, provider: "codex", html:
             "<!DOCTYPE html><html lang=\"he\" dir=\"rtl\"><head><title>מאמר</title>" +
             "<style>.slide{width:1280px;height:720px}</style></head><body>" +
             nested.slice(nested.indexOf("<section"), nested.indexOf("</template>") + 11) +
             "<script>window.__PS_GOTO__=function(){};</script></body></html>" }) };
-        const n = parseInt(m[1], 10);
-        const frag = Array.from({ length: n }, (_, i) =>
-          '<section class="slide" data-slide><h1>השלמה ' + prompts.length +
-          "-" + (i + 1) + '</h1><p style="font-size:22px">תוכן מהמאמר.</p>' +
-          '<aside class="notes">הערות. <cite class="source-cite" ' +
-          'data-source-ref="S1">מקור: [S1]</cite></aside></section>').join("\n");
-        return { ok: true, status: 200, json: async () => ({
-          ok: true, provider: "codex", html: frag }) };
       }
       throw new Error("unexpected fetch " + u);
     };
@@ -223,7 +300,7 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
     assert.ok(prompts[0].includes("שלב 4 מתוך 4") &&
       prompts[0].includes("מסקנות לפי תחום"),
       "article design stage receives staged thinking");
-    assert(/שקופיות 5–8 מתוך 15|שקופיות 5 עד 8/.test(prompts[1]) &&
+    assert(/שקופיות 4 עד 7 מתוך 15/.test(prompts[1]) &&
       /תקציר המקור/.test(prompts[1]) && /171/.test(prompts[1]),
       "completion chunk carries position, roles and source text");
     context.fetch = async () => { throw new Error("offline"); };
@@ -274,8 +351,8 @@ const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
                           "מסקנות לפי תחום א",
                           "סינתזה בין התחומים",
                           "המלצות לפי תחום",
-                          "כל שקף נפתח שלם",
-                          "שקף פתיחה תמיד שלם",
+                          "כל שקף נפתח קריא ובעיקרו שלם",
+                          "שקף פתיחה מוגדר",
                           "לא חושפים בלחיצות"])
       assert(domainPrompt.includes(phrase), "prompt missing: " + phrase);
     assert.strictEqual(PS.articleSlideRoles(15).filter((r) =>

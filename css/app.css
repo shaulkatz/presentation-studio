@@ -284,21 +284,24 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
   white-space: pre-wrap; cursor: default;
 }
 
+/* Toasts sit in a corner, never over the slide: a centred
+   technical message covered the deck in the editor while the
+   user was already browsing it. */
 #toast {
-  position: fixed; bottom: 26px; left: 50%; transform: translateX(-50%);
+  position: fixed; bottom: 18px; inset-inline-start: 18px;
+  max-width: min(420px, calc(100vw - 36px));
   background: #232736; color: #fff; border: 1px solid #3a3f58;
-  padding: 11px 22px; border-radius: 999px; font-size: 14px; font-weight: 600;
+  padding: 10px 16px; border-radius: 12px; font-size: 13.5px;
+  font-weight: 600; line-height: 1.5; pointer-events: none;
   box-shadow: 0 16px 40px rgba(0,0,0,.5); z-index: 400;
 }
 
+/* Completion action lives in the toolbar, not floating over
+   the slide. */
 #completeSlidesBtn {
-  position: fixed; bottom: 84px; left: 50%; transform: translateX(-50%);
   background: linear-gradient(135deg, #e9c46a, #d4a94e); color: #191204;
-  border: 1px solid #d4a94e; border-radius: 999px; padding: 12px 26px;
-  font-size: 15px; font-weight: 800; z-index: 401;
-  box-shadow: 0 16px 40px rgba(0,0,0,.5);
+  border: 1px solid #d4a94e; font-weight: 800;
 }
-#completeSlidesBtn:hover { transform: translateX(-50%) translateY(-1px); }
 
 ::-webkit-scrollbar { width: 9px; height: 9px; }
 ::-webkit-scrollbar-thumb { background: #2c3046; border-radius: 6px; }
@@ -647,11 +650,10 @@ select:focus, input:focus, textarea:focus { border-color: #d4a94e; }
     inset-inline: 12px; max-width: none; bottom: 56px;
     max-height: 46dvh; font-size: 15px; padding: 13px 16px;
   }
-  #toast, #completeSlidesBtn {
-    width: calc(100vw - 32px); text-align: center;
+  #toast {
+    max-width: calc(100vw - 32px);
     bottom: calc(18px + env(safe-area-inset-bottom));
   }
-  #completeSlidesBtn { bottom: calc(76px + env(safe-area-inset-bottom)); }
 }
 
 /* Landscape phone: stage and properties side by side,

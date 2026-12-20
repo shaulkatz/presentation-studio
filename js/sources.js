@@ -798,15 +798,21 @@
      discussion/conclusion sections near the end; a head-only cut
      presented the methods and silently dropped the point of the
      article. Keep opening + scored conclusion/discussion/domain
-     passages + ending, inside the same budget. Self-contained:
-     its source is serialised into the extraction worker. */
+     passages + evenly spaced slices through the whole middle +
+     ending, inside the same budget: head/core/tail alone still
+     amputated whole middle sections (secondary results, subgroup
+     findings) that no keyword scored, and the deck then missed
+     substantial parts of the article. Self-contained: its source
+     is serialised into the extraction worker. */
   PS.sourceCoreExcerpt = function (text, budget) {
     text = String(text || "");
     budget = Math.max(1000, parseInt(budget, 10) || 30000);
     if (text.length <= budget) return text;
-    var headBudget = Math.floor(budget * 0.34);
-    var coreBudget = Math.floor(budget * 0.42);
-    var tailBudget = Math.max(0, budget - headBudget - coreBudget - 180);
+    var headBudget = Math.floor(budget * 0.24);
+    var coreBudget = Math.floor(budget * 0.38);
+    var strataBudget = Math.floor(budget * 0.23);
+    var tailBudget = Math.max(0,
+      budget - headBudget - coreBudget - strataBudget - 260);
     var patterns = [
       { re: /conclusions?\s+by\s+(domain|field|area|category)|מסקנות\s+לפי\s+(תחום|תחומים|קטגוריה)|לפי\s+תחומים/gi, w: 100, span: 1800 },
       { re: /\b(conclusions?|concluding remarks|take[- ]home|implications?|recommendations?)\b|מסקנות|מסקנה|השלכות|המלצות|משמעות מעשית/gi, w: 70, span: 1400 },
@@ -853,12 +859,37 @@
       used += end - c.start;
     });
     chosen.sort(function (a, b) { return a.start - b.start; });
+    /* Stratified middle: slices at fixed fractions of the whole
+       text, so every stretch of the article is represented even
+       when its headings carry no scored keyword. A slice that
+       mostly overlaps the head, a chosen core passage or the
+       tail is skipped and its budget stays unused rather than
+       duplicating text. */
+    var strata = [];
+    if (strataBudget > 600) {
+      var sliceLen = Math.floor(strataBudget / 4);
+      [0.3, 0.45, 0.6, 0.75].forEach(function (frac) {
+        var start = Math.floor(text.length * frac);
+        var end = Math.min(text.length, start + sliceLen);
+        var covered = start < headBudget ||
+          end > text.length - tailBudget ||
+          chosen.some(function (c) {
+            var ov = Math.min(end, c.end) - Math.max(start, c.start);
+            return ov > (end - start) * 0.5;
+          });
+        if (!covered && end - start >= 300)
+          strata.push(text.slice(start, end).trim());
+      });
+    }
     var parts = ["[תחילת המקור]\n" + text.slice(0, headBudget)];
+    if (strata.length)
+      parts.push("[קטעים לאורך המקור, לפי סדר הופעתם]\n" +
+        strata.join("\n[...]\n"));
     if (chosen.length)
       parts.push("[לב המקור: מסקנות, דיון ותחומים שנמצאו במקור עצמו]\n" +
         chosen.map(function (c) {
           return text.slice(c.start, c.end).trim(); }).join("\n[...]\n"));
-    else
+    else if (!strata.length)
       parts.push("[אמצע המקור]\n" + text.slice(
         Math.floor(text.length / 2) - Math.floor(coreBudget / 2),
         Math.floor(text.length / 2) + Math.ceil(coreBudget / 2)));
@@ -866,6 +897,50 @@
       parts.push("[סוף המקור]\n" + text.slice(text.length - tailBudget));
     var out = parts.join("\n\n");
     return out.length <= budget ? out : out.slice(0, budget);
+  };
+
+  /* Coverage ledger: the source's own section headings and
+     domain/conclusion lines, numbered C1..Cn. Stage 1 must
+     account for every item, stage 2 must assign every item to a
+     slide, so a whole section of the article cannot silently
+     fall between the stages. Headings are detected conservatively
+     (short line, known section vocabulary or numbered heading,
+     not a sentence); when the source has no detectable headings
+     the ledger is empty and the stages rely on the article map. */
+  PS.sourceCoverageItems = function (sources) {
+    var items = [], seen = {};
+    var known = /^(abstract|background|introduction|methods?|materials and methods|study design|participants|population|intervention|exposure|outcomes?|statistical analysis|results?|findings|primary outcome|secondary outcomes?|subgroup|discussion|interpretation|strengths|limitations?|conclusions?|implications?|recommendations?|take[- ]home|references|תקציר|רקע|מבוא|שיטות|שיטה|אוכלוסייה|משתתפים|תוצאים|תוצאות|ממצאים|דיון|פרשנות|חוזקות|מגבלות|מסקנות|השלכות|המלצות|משמעות)/i;
+    (sources || []).forEach(function (s, si) {
+      if (!s || !s.text) return;
+      String(s.text).split("\n").forEach(function (raw) {
+        if (items.length >= 36) return;
+        var line = raw.replace(/\s+/g, " ").trim()
+          .replace(/^#+\s*/, "").replace(/[:：]$/, "");
+        if (line.length < 3 || line.length > 90) return;
+        if (/[.!?]$/.test(line) && line.split(" ").length > 6) return;
+        var numbered = /^\d+(\.\d+)*[.)]?\s+\S/.test(line) &&
+          line.split(" ").length <= 9;
+        var domainLine =
+          /(conclusions?\s+by\s+(domain|field|area|category)|מסקנות\s+לפי\s+תחום)/i
+            .test(line);
+        if (!known.test(line) && !numbered && !domainLine) return;
+        var key = line.toLowerCase();
+        if (seen[key]) return;
+        seen[key] = 1;
+        items.push({ id: "C" + (items.length + 1),
+          source: si + 1, label: line });
+      });
+    });
+    return items;
+  };
+  PS.coveragePromptLines = function (sources) {
+    var items = PS.sourceCoverageItems(sources);
+    if (!items.length) return [];
+    return ["רשימת כיסוי מהמקור עצמו, כל פריט חייב לקבל מענה. " +
+      "אסור שחלק שלם של המאמר ייעלם בין השלבים:"]
+      .concat(items.map(function (it) {
+        return "- [" + it.id + "] (מקור S" + it.source + ") " + it.label;
+      }));
   };
 
   /* ---- source reliability control ----
@@ -1361,13 +1436,20 @@
     return notes;
   };
 
-  PS.sourcesPromptLines = function (sources, scope) {
+  /* budget: the material stage reads the source in full; the
+     design stage already carries the material dossier, so it
+     gets a shorter core excerpt for fact-checking instead of
+     re-reading everything, which keeps stage 4 faster and its
+     attention on the plan. */
+  PS.sourcesPromptLines = function (sources, scope, budget) {
     sources = (sources || []).filter(function (s) { return s && s.text; });
     if (!sources.length) return [];
+    var cap = Math.max(4000,
+      Math.min(MAX_TOTAL, parseInt(budget, 10) || MAX_TOTAL));
     var total = 0, blocks = [];
     sources.forEach(function (s, i) {
-      if (total >= MAX_TOTAL) return;
-      var text = PS.sourceCoreExcerpt(s.text, MAX_TOTAL - total);
+      if (total >= cap) return;
+      var text = PS.sourceCoreExcerpt(s.text, cap - total);
       total += text.length;
       var rel = PS.assessSourceReliability(s);
       blocks.push("--- מקור [" + PS.sourceId(i) + "]: " + s.name +
