@@ -25,7 +25,7 @@
      phone page left open across a self-update (stale JS still
      orchestrates in the phone browser and dies on disconnect)
      and tell it to refresh once instead. */
-  PS.STUDIO_PAGE_VERSION = "20261220-43";
+  PS.STUDIO_PAGE_VERSION = "20261220-44";
   PS.CLOUDFLARE_MODELS = [
     { id: "@cf/black-forest-labs/flux-1-schnell",
       label: "FLUX.1 schnell (מהיר, הכי הרבה איורים ביום)" },
@@ -315,7 +315,7 @@
   PS.COMPANION_STAGED_UPDATE_HINT =
     "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה בשלבים ובלי בחירת " +
     "מודל Codex. הריצו update-companion.bat בתיקיית companion כדי " +
-    "לעדכן לגרסה 16, והשאירו את החלון פתוח. בינתיים הבנייה " +
+    "לעדכן לגרסה 17, והשאירו את החלון פתוח. בינתיים הבנייה " +
     "בשלבים עוברת למודל ה־API.";
   /* Why Codex cannot build/edit from scratch right now, in words
      the user can act on, or null when it can. The old generic
@@ -375,9 +375,9 @@
         });
       })
       .catch(function (err) {
-        if (err instanceof TypeError)
+        if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
           throw providerError(
-            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "החיבור לשרת המקומי על המחשב נקטע. ודאו שהמחשב דולק, לא במצב שינה, וחלון השרת פתוח, ונסו שוב.",
             "COMPANION_UNAVAILABLE");
         throw err;
       });
@@ -421,9 +421,9 @@
         });
       })
       .catch(function (err) {
-        if (err instanceof TypeError)
+        if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
           throw providerError(
-            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "החיבור לשרת המקומי על המחשב נקטע. ודאו שהמחשב דולק, לא במצב שינה, וחלון השרת פתוח, ונסו שוב.",
             "COMPANION_UNAVAILABLE");
         throw err;
       });
@@ -469,9 +469,9 @@
         });
       })
       .catch(function (err) {
-        if (err instanceof TypeError)
+        if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
           throw providerError(
-            "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+            "החיבור לשרת המקומי על המחשב נקטע. ודאו שהמחשב דולק, לא במצב שינה, וחלון השרת פתוח, ונסו שוב.",
             "COMPANION_UNAVAILABLE");
         throw err;
       });
@@ -717,9 +717,9 @@
           return PS.blendIllustrationBackground(src, opts);
         })
         .catch(function (err) {
-          if (err instanceof TypeError)
+          if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
             throw providerError(
-              "השרת המקומי לא זמין. הפעילו את companion/start-companion.bat והשאירו את החלון פתוח.",
+              "החיבור לשרת המקומי על המחשב נקטע. ודאו שהמחשב דולק, לא במצב שינה, וחלון השרת פתוח, ונסו שוב.",
               "COMPANION_UNAVAILABLE");
           throw err;
         });
@@ -830,7 +830,7 @@
         });
       })
       .catch(function (err) {
-        if (err instanceof TypeError) {
+        if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || ""))))) {
           throw providerError(
             "הדפדפן חסם קריאה ישירה ל־Cloudflare (CORS). הפעילו את השרת המקומי, " +
             "או הגדירו כתובת Worker Proxy בהגדרות.",

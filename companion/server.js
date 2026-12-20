@@ -94,6 +94,14 @@ const CODEX_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_CODEX_TIMEOUT_MS
 const ILLUSTRATE_TIMEOUT_MS = Number(
   process.env.PRESENTATION_STUDIO_ILLUSTRATE_TIMEOUT_MS || 90000);
 const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS || 600000);
+/* One /stage, /plan or /build-html request may queue behind
+   another text job and then run a full PLAN_TIMEOUT_MS Codex
+   stage; the studio client itself waits 660s. Node's default
+   http requestTimeout (300s) silently destroyed such requests
+   mid-stage. Allow twenty minutes at the socket layer; the
+   Codex run and the client timeout remain the real bounds. */
+const LONG_CODEX_REQUEST_TIMEOUT_MS = Math.max(
+  20 * 60 * 1000, PLAN_TIMEOUT_MS + 10 * 60 * 1000);
 /* v5: fast illustration path. Illustrations run on their own
    queue (never behind a minutes-long plan/build/edit job),
    cancelled browser requests kill the Codex child instead of
@@ -130,8 +138,19 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
 /* v16: sw.js (build-outcome notifications) is servable studio
    code. The notification itself is client-side; on the plain
    http LAN address iOS allows no system notification, so the
-   phone shows an in-app banner/sound and announces on reopen. */
-const COMPANION_VERSION = 16;
+   phone shows an in-app banner/sound and announces on reopen.
+   v17: long Codex stages survive past five minutes. Node's http
+   server default requestTimeout is 300s and undici's default
+   headers/body timeout is also 300s, while one thinking stage
+   legitimately runs up to PLAN_TIMEOUT_MS (600s) at high effort.
+   A phone build therefore died at ~5 minutes with a bare
+   "fetch failed" even though Codex and the server were fine.
+   The server now allows long requests, and the server-side
+   build engine talks to this companion over a plain loopback
+   http request with no 300s undici ceiling (the caller's own
+   AbortSignal still bounds it). Raw network errors are also
+   translated to Hebrew before they can reach the phone. */
+const COMPANION_VERSION = 17;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -2008,7 +2027,9 @@ function publicBuildJob(job) {
     planner: job.planner || "",
     needsCompletion: !!job.needsCompletion,
     requestedSlideCount: job.requestedSlideCount || null,
-    error: job.error || ""
+    error: job.error ? friendlyErrorMessage(
+      { message: job.error },
+      "הבנייה על המחשב נכשלה. נסו שוב; הבקשה נשמרה במסך.") : ""
   };
 }
 function saveJobs() {
@@ -2255,6 +2276,118 @@ const BUILD_OPTION_FIELDS = [
   "styleGuidance", "libraryStyleId", "selfReview", "visualMode",
   "imageModel", "imageApiKey", "freeIllustration", "seed"
 ];
+/* Never hand the phone a raw runtime message ("fetch failed",
+   an errno, an undici code). Hebrew messages written for the
+   user pass through; network failures become an actionable
+   Hebrew sentence; anything else gets the caller's fallback. */
+function friendlyErrorMessage(err, fallback) {
+  const message = String((err && err.message) || "").trim();
+  const cause = err && err.cause;
+  const code = String((err && err.code) || (cause && cause.code) || "");
+  if (/fetch failed|failed to fetch|networkerror|load failed/i.test(message) ||
+      ["UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT",
+       "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_SOCKET", "ECONNRESET",
+       "ECONNREFUSED", "EPIPE", "ETIMEDOUT", "ENOTFOUND",
+       "EAI_AGAIN"].includes(code))
+    return "החיבור לשרת המקומי על המחשב נקטע באמצע העבודה. " +
+      "ודאו שהמחשב דולק ולא במצב שינה וחלון השרת פתוח, ונסו " +
+      "לבנות שוב. הבקשה נשמרה במסך.";
+  if (message && /[\u0590-\u05FF]/.test(message)) return message;
+  return fallback || "הבנייה על המחשב נכשלה. נסו שוב; הבקשה נשמרה במסך.";
+}
+/* Fetch for the server-side build engine. Loopback companion
+   calls (/stage, /build-html, /plan, /illustrate, /health) go
+   over a plain http request with NO socket timeout: Node's
+   global fetch (undici) aborts a response whose headers take
+   over 300s by default, and a high-effort Codex stage
+   legitimately thinks longer than that before answering, so
+   the build died with "fetch failed" at five minutes. The
+   studio's own fetchWithTimeout AbortSignal still bounds every
+   call. Non-loopback URLs (Gemini, Cloudflare, Wikimedia) keep
+   the global fetch exactly as before. */
+function engineFetch(url, options) {
+  options = options || {};
+  let parsed = null;
+  try { parsed = new URL(String(url)); } catch (_) { /* global fetch */ }
+  const hostname = parsed ? parsed.hostname.replace(/^\[|\]$/g, "") : "";
+  const loopback = hostname === "127.0.0.1" ||
+    hostname === "localhost" || hostname === "::1";
+  if (!parsed || !loopback || parsed.protocol !== "http:")
+    return fetch(url, options);
+  return new Promise((resolve, reject) => {
+    const signal = options.signal || null;
+    let settled = false;
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+    const abortError = () => {
+      const err = new Error("The operation was aborted");
+      err.name = "AbortError";
+      return err;
+    };
+    if (signal && signal.aborted) { fail(abortError()); return; }
+    const headers = Object.assign({}, options.headers || {});
+    let body = options.body == null ? null : options.body;
+    if (body != null && typeof body !== "string" && !Buffer.isBuffer(body))
+      body = Buffer.from(body);
+    const hasLength = Object.keys(headers).some(
+      (k) => k.toLowerCase() === "content-length");
+    if (body != null && !hasLength)
+      headers["Content-Length"] = Buffer.byteLength(body);
+    const req = http.request({
+      hostname: hostname === "localhost" ? "127.0.0.1" : hostname,
+      port: Number(parsed.port || 80),
+      path: parsed.pathname + parsed.search,
+      method: options.method || "GET",
+      headers,
+      agent: false
+    }, (res) => {
+      const chunks = [];
+      res.on("data", (chunk) => chunks.push(chunk));
+      res.on("end", () => {
+        if (settled) return;
+        settled = true;
+        const buffer = Buffer.concat(chunks);
+        const responseHeaders = {};
+        for (const [key, value] of Object.entries(res.headers || {}))
+          if (value != null)
+            responseHeaders[key] = Array.isArray(value)
+              ? value.join(", ") : String(value);
+        try {
+          resolve(new Response(buffer.length ? buffer : null, {
+            status: res.statusCode || 200,
+            statusText: res.statusMessage || "",
+            headers: responseHeaders
+          }));
+        } catch (err) { reject(err); }
+      });
+      res.on("error", (err) => {
+        const wrapped = new TypeError("fetch failed");
+        wrapped.cause = err;
+        fail(wrapped);
+      });
+    });
+    /* No socket timeout at all: a thinking stage is silent for
+       minutes by design. fetchWithTimeout in the studio aborts
+       through the signal when its own budget expires. */
+    req.setTimeout(0);
+    const onAbort = () => {
+      req.destroy();
+      fail(abortError());
+    };
+    if (signal && signal.addEventListener)
+      signal.addEventListener("abort", onAbort, { once: true });
+    req.on("error", (err) => {
+      if (signal && signal.aborted) { fail(abortError()); return; }
+      const wrapped = new TypeError("fetch failed");
+      wrapped.cause = err;
+      fail(wrapped);
+    });
+    req.end(body == null ? undefined : body);
+  });
+}
 function loadStudioEngine(opts) {
   const storage = new Map();
   const free = (opts && opts.freeIllustration) || {};
@@ -2268,7 +2401,7 @@ function loadStudioEngine(opts) {
     if (seedStorage[key]) storage.set(key, String(seedStorage[key]));
   const context = {
     console, setTimeout, clearTimeout, setInterval, clearInterval,
-    Promise, AbortController, fetch, URL, TextEncoder, TextDecoder,
+    Promise, AbortController, fetch: engineFetch, URL, TextEncoder, TextDecoder,
     btoa, atob,
     localStorage: {
       getItem: (k) => storage.has(k) ? storage.get(k) : null,
@@ -2402,7 +2535,8 @@ function startBuildJob(body) {
     console.log("remote build done:", job.id, job.deckId);
   }).catch((err) => {
     job.state = "failed";
-    job.error = (err && err.message) || "הבנייה על המחשב נכשלה.";
+    job.error = friendlyErrorMessage(err,
+      "הבנייה על המחשב נכשלה. נסו שוב; הבקשה נשמרה במסך.");
     job.needsCompletion = !!(err && err.needsCompletion);
     job.requestedSlideCount =
       (err && err.requestedSlideCount) || null;
@@ -3019,9 +3153,17 @@ const server = http.createServer(async (req, res) => {
     sendError(req, res, 404, "NOT_FOUND", "הנתיב לא נמצא בשרת המלווה.");
   } catch (err) {
     sendError(req, res, err.status || 500, err.code || "COMPANION_ERROR",
-      err.message || "שגיאה בשרת המלווה.");
+      friendlyErrorMessage(err, "שגיאה בשרת המלווה. נסו שוב."));
   }
 });
+
+/* Long Codex requests must outlive Node's 300s defaults (see
+   LONG_CODEX_REQUEST_TIMEOUT_MS): a /stage at high effort is
+   silent for minutes and is bounded by the Codex timeout and
+   the client's own AbortSignal, not by the socket. */
+server.requestTimeout = LONG_CODEX_REQUEST_TIMEOUT_MS;
+server.headersTimeout = 120000;
+server.timeout = 0;
 
 if (require.main === module) {
   server.on("error", (err) => {
@@ -3154,6 +3296,9 @@ module.exports = {
   startBuildJob,
   publicBuildJob,
   loadStudioEngine,
+  engineFetch,
+  friendlyErrorMessage,
+  LONG_CODEX_REQUEST_TIMEOUT_MS,
   remoteStatus,
   PAIRING_CODE,
   REMOTE_ENABLED,

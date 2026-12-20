@@ -339,6 +339,75 @@ const unitDone = (async () => {
     console.log("✓ self-update: applies studio+companion, keeps decks/tokens");
   }
 
+  /* v17 long-stage regression: a high-effort Codex stage is
+     silent for over five minutes. Node's http requestTimeout
+     and undici's headers timeout both default to 300s, so the
+     phone build died at ~5 minutes with a bare "fetch failed".
+     The server must allow long requests, the engine fetch must
+     wait for a slow loopback answer, honour abort, and raw
+     network wording must never reach the phone. */
+  {
+    assert.ok(lib.server.requestTimeout >= 20 * 60 * 1000,
+      "server requestTimeout outlives a long Codex stage");
+    assert.ok(lib.LONG_CODEX_REQUEST_TIMEOUT_MS > 660000,
+      "long-request budget exceeds the studio client timeout");
+    assert.ok(!/fetch failed/i.test(
+      lib.friendlyErrorMessage(new TypeError("fetch failed"))),
+      "raw fetch failed is translated");
+    assert.ok(/[\u0590-\u05FF]/.test(
+      lib.friendlyErrorMessage(new TypeError("fetch failed"))),
+      "translated error is Hebrew");
+    assert.strictEqual(lib.friendlyErrorMessage(
+      new Error("הודעה בעברית למשתמש")), "הודעה בעברית למשתמש",
+      "Hebrew user messages pass through");
+    assert.ok(!/boom/i.test(lib.friendlyErrorMessage(
+      new Error("boom"), "נפילה בעברית")), "unknown errors use fallback");
+    assert.strictEqual(lib.publicBuildJob(
+      { id: "j1", state: "failed", error: "fetch failed" }).error
+      .includes("fetch failed"), false,
+      "stored raw job error is sanitized on read");
+
+    const slow = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => { body += d; });
+      req.on("end", () => {
+        /* slower than any short probe; the point is the engine
+           fetch waits for headers instead of a 300s-style cut */
+        setTimeout(() => {
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ ok: true, echo: body }));
+        }, 1200);
+      });
+    });
+    await new Promise((r) => slow.listen(0, "127.0.0.1", r));
+    try {
+      const port = slow.address().port;
+      const res = await lib.engineFetch(
+        "http://127.0.0.1:" + port + "/stage", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ prompt: "x" }),
+          targetAddressSpace: "loopback", cache: "no-store"
+        });
+      assert.strictEqual(res.ok, true);
+      const data = await res.json();
+      assert.strictEqual(data.ok, true);
+      assert.ok(data.echo.includes('"prompt"'), "body crossed intact");
+
+      const controller = new AbortController();
+      const pending = lib.engineFetch(
+        "http://127.0.0.1:" + port + "/stage",
+        { method: "POST", body: "{}", signal: controller.signal });
+      setTimeout(() => controller.abort(), 100);
+      await assert.rejects(pending,
+        (err) => err && err.name === "AbortError",
+        "caller abort still bounds the engine fetch");
+    } finally {
+      slow.close();
+    }
+    console.log("✓ v17 long stage: no 300s cut, Hebrew network errors");
+  }
+
   /* supervisor: exit 75 restarts, exit 0 stops */
   {
     const counter = path.join(tmp, "supervisor-count.txt");
@@ -430,7 +499,7 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 16);
+    assert.strictEqual(health.version, 17);
     assert.strictEqual(health.studioVersion, "test-42");
     assert.strictEqual(health.capabilities.remote, true);
     assert.strictEqual(health.capabilities.serverBuild, true);
@@ -519,7 +588,7 @@ const children = [];
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
     assert.strictEqual(minimal.studioFresh, true);
-    assert.strictEqual(minimal.version, 16);
+    assert.strictEqual(minimal.version, 17);
     assert.strictEqual(minimal.studioVersion, "test-42");
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
@@ -822,7 +891,7 @@ const children = [];
       const status = await (await fetch(
         "http://127.0.0.1:18773/remote/status",
         { headers: auth73 })).json();
-      assert.strictEqual(status.version, 16);
+      assert.strictEqual(status.version, 17);
       assert.strictEqual(status.studioVersion, "test-42");
       assert.strictEqual(status.pairingCode, taskCode,
         "paired phone sees the pairing code");

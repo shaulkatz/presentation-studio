@@ -1609,9 +1609,9 @@
         return finished;
       });
     }).catch(function (err) {
-      if (err instanceof TypeError)
+      if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
         throw new Error("אין חיבור לרשת או שהבקשה נחסמה. בדקו את החיבור ונסו שוב.");
-      if (err && (err.message === "bad-json" || err.message === "empty" || err instanceof SyntaxError))
+      if (err && (err.message === "bad-json" || err.message === "empty" || (err && err.name === "SyntaxError")))
         throw new Error("התשובה מהמודל לא הייתה תקינה. נסו שוב — בדרך כלל ניסיון נוסף עובד.");
       throw err;
     });

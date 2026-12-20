@@ -229,7 +229,7 @@
           };
         });
     }).catch(function (err) {
-      if (err instanceof TypeError)
+      if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
         throw new Error("אין חיבור לרשת או שהחיפוש נחסם. בדקו את החיבור ונסו שוב.");
       throw err;
     });
@@ -352,7 +352,7 @@
         })
       : attemptOnce();
     return run.catch(function (err) {
-      if (err instanceof TypeError)
+      if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || "")))))
         throw new Error("אין חיבור לרשת או שהבקשה נחסמה. בדקו את החיבור ונסו שוב.");
       throw err;
     });

@@ -635,6 +635,19 @@
     try { return localStorage.getItem(BUILD_JOB_KEY) || ""; }
     catch (e) { return ""; }
   }
+  /* An older companion could store a raw runtime message as the
+     job error ("fetch failed" from a five-minute socket cut).
+     The phone never shows that: network wording becomes an
+     actionable Hebrew sentence, Hebrew passes through. */
+  function friendlyBuildError(message) {
+    var text = String(message || "").trim();
+    if (!text || /fetch failed|failed to fetch|networkerror|load failed/i.test(text))
+      return "החיבור לשרת המקומי על המחשב נקטע באמצע הבנייה. " +
+        "ודאו שהמחשב דולק ולא במצב שינה וחלון השרת פתוח, " +
+        "עדכנו את המחשב מהטלפון (הגדרות ← שלט מהטלפון) ונסו " +
+        "לבנות שוב. הבקשה נשמרה במסך.";
+    return text;
+  }
   function pollBuildJob(id, onStatus) {
     var reconnecting = false;
     function poll() {
@@ -702,10 +715,9 @@
             PS.notifyBuildOutcome({
               ok: false, tag: "build-" + id + "-failed",
               title: "הבנייה נכשלה",
-              body: job.error || "הבנייה על המחשב נכשלה."
+              body: friendlyBuildError(job.error)
             });
-            var failed = new Error(job.error ||
-              "הבנייה על המחשב נכשלה.");
+            var failed = new Error(friendlyBuildError(job.error));
             failed.terminal = true;
             failed.needsCompletion = !!job.needsCompletion;
             failed.requestedSlideCount = job.requestedSlideCount;
@@ -781,7 +793,7 @@
       }).catch(function (err) {
         if (err && (err.code === "SERVER_BUILD_UNSUPPORTED" ||
             err.terminal)) throw err;
-        if (err instanceof TypeError) {
+        if ((err && (err.name === "TypeError" || /fetch failed|failed to fetch|networkerror|load failed/i.test(String(err.message || ""))))) {
           /* The computer may be restarting after an update, or
              the submit landed and only the response was lost.
              Wait for health, then resubmit with the same client
@@ -1672,7 +1684,7 @@
         (health.version ? " (גרסה " + health.version + ")" : "") +
         " בלי שליטה מהטלפון. צריך עדכון אחרון ידני במחשב: " +
         "הריצו update-companion.bat בתיקיית companion כדי לעבור " +
-        "לגרסה 16. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
+        "לגרסה 17. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
         "על המחשב " +
         "ייעשו מכאן, מהטלפון.";
       noteKind = "warn";

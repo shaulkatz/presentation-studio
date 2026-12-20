@@ -192,9 +192,9 @@ for (const needle of [
   "presentation-studio-dev-draft",
   "data-cancel-job",
   "שלח למחשב",
-  /* old server: one last manual update to v16, then phone-only */
+  /* old server: one last manual update to v17, then phone-only */
   "update-companion.bat",
-  "לגרסה 16",
+  "לגרסה 17",
   /* v14 server-side build: submit once, poll short, reattach */
   '"/remote/build"',
   "buildDeckOnComputer",

@@ -934,7 +934,12 @@
           });
         /* Clear retry path: the request and settings stay filled,
            the button itself becomes the retry action. */
-        errBox.textContent = err && err.message ? err.message : "משהו השתבש בבנייה. נסו שוב.";
+        errBox.textContent = err && err.message &&
+          !/fetch failed|failed to fetch|networkerror|load failed/i.test(err.message)
+          ? err.message
+          : "החיבור לשרת המקומי על המחשב נקטע באמצע הבנייה. " +
+            "ודאו שהמחשב דולק ולא במצב שינה וחלון השרת פתוח, ונסו " +
+            "לבנות שוב. הבקשה נשמרה במסך.";
         errBox.classList.remove("hidden");
         if (progress) {
           progress.textContent = "הבנייה נעצרה. הבקשה וההגדרות נשמרו, אפשר ללחוץ שוב על הכפתור כדי לנסות שוב.";
