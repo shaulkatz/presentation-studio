@@ -166,6 +166,173 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-remote-test-"));
   console.log("✓ deck store: sorted metadata, atomic writes, cap 20");
 }
 
+/* ---------- v12: phone task remote (unit) ---------- */
+function makeZip(entries) {
+  /* Minimal stored-entry ZIP writer for update fixtures. */
+  const crcTable = [];
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    crcTable[n] = c >>> 0;
+  }
+  const crc32 = (buf) => {
+    let c = 0xffffffff;
+    for (const byte of buf) c = crcTable[(c ^ byte) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  };
+  const locals = [], centrals = [];
+  let offset = 0;
+  for (const [name, text] of entries) {
+    const nameBuf = Buffer.from(name, "utf8");
+    const data = Buffer.from(text, "utf8");
+    const crc = crc32(data);
+    const local = Buffer.alloc(30);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    locals.push(local, nameBuf, data);
+    const central = Buffer.alloc(46);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    centrals.push(central, nameBuf);
+    offset += 30 + nameBuf.length + data.length;
+  }
+  const centralSize = centrals.reduce((sum, b) => sum + b.length, 0);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(centralSize, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, ...centrals, eocd]);
+}
+
+const unitDone = (async () => {
+  /* autostart launcher: written once, idempotent, Windows-shaped */
+  {
+    const appData = path.join(tmp, "appdata");
+    const companionDir = path.join(tmp, "autostart-companion");
+    fs.mkdirSync(companionDir, { recursive: true });
+    fs.writeFileSync(path.join(companionDir, "start-companion.bat"), "@echo off");
+    const first = lib.ensureAutostart(
+      { platform: "win32", appData, companionDir, force: true });
+    assert.strictEqual(first.installed, true);
+    const launcher = path.join(appData, "Microsoft", "Windows",
+      "Start Menu", "Programs", "Startup",
+      "Presentation Studio Companion.vbs");
+    assert.ok(fs.existsSync(launcher), "startup launcher written");
+    assert.ok(fs.readFileSync(launcher, "utf8")
+      .includes("start-companion.bat"), "launcher points at companion");
+    const again = lib.ensureAutostart(
+      { platform: "win32", appData, companionDir, force: true });
+    assert.strictEqual(again.installed, true, "autostart install idempotent");
+    assert.strictEqual(lib.ensureAutostart({ platform: "linux" }).installed,
+      null, "non-Windows autostart is a no-op");
+    console.log("✓ autostart: server installs its own logon launcher");
+  }
+
+  /* zip extraction + self-update apply, preserving decks/tokens */
+  {
+    const dest = path.join(tmp, "zip-out");
+    const files = lib.extractZip(makeZip([
+      ["presentation-studio-main/index.html", "<html>new</html>"],
+      ["presentation-studio-main/companion/server.js",
+        "const COMPANION_VERSION = 99;\n"]
+    ]), dest);
+    assert.strictEqual(files.length, 2);
+    assert.ok(lib.findUpdateRoot(dest), "update root found in zip");
+    assert.throws(() => lib.extractZip(makeZip([
+      ["../evil.txt", "x"]
+    ]), path.join(tmp, "zip-evil")), /לא בטוח/,
+      "traversal entry rejected");
+    assert.strictEqual(lib.updateExcluded("companion/decks/a.json"), true);
+    assert.strictEqual(lib.updateExcluded("companion/.remote-tokens.json"), true);
+    assert.strictEqual(lib.updateExcluded("companion/server.js"), false);
+    assert.strictEqual(lib.updateExcluded("js/remote.js"), false);
+    console.log("✓ update zip: extract, root, traversal + exclusion guards");
+  }
+  {
+    const studioRoot = path.join(tmp, "update-studio");
+    fs.mkdirSync(path.join(studioRoot, "companion", "decks"),
+      { recursive: true });
+    fs.mkdirSync(path.join(studioRoot, "js"), { recursive: true });
+    fs.writeFileSync(path.join(studioRoot, "index.html"), "old index");
+    fs.writeFileSync(path.join(studioRoot, "companion", "server.js"),
+      "const COMPANION_VERSION = 12;\n");
+    fs.writeFileSync(path.join(studioRoot, "companion", "decks", "keep.json"),
+      "deck-keep");
+    fs.writeFileSync(path.join(studioRoot, "companion", ".remote-tokens.json"),
+      "token-keep");
+    const zipPath = path.join(tmp, "update.zip");
+    fs.writeFileSync(zipPath, makeZip([
+      ["presentation-studio-main/index.html", "new index"],
+      ["presentation-studio-main/js/remote.js", "new remote"],
+      ["presentation-studio-main/companion/server.js",
+        "const COMPANION_VERSION = 99;\n"],
+      ["presentation-studio-main/companion/decks/evil.json", "overwrite"],
+      ["presentation-studio-main/companion/.remote-tokens.json", "overwrite"]
+    ]));
+    const result = await lib.performSelfUpdate({
+      url: zipPath, studioRoot,
+      companionDir: path.join(studioRoot, "companion"),
+      dataDir: path.join(tmp, "update-data")
+    });
+    assert.strictEqual(result.toVersion, 99);
+    assert.strictEqual(result.studioMode, true);
+    assert.strictEqual(fs.readFileSync(
+      path.join(studioRoot, "index.html"), "utf8"), "new index");
+    assert.strictEqual(fs.readFileSync(
+      path.join(studioRoot, "js", "remote.js"), "utf8"), "new remote");
+    assert.strictEqual(fs.readFileSync(
+      path.join(studioRoot, "companion", "decks", "keep.json"), "utf8"),
+      "deck-keep", "shared decks survive self-update");
+    assert.strictEqual(fs.existsSync(
+      path.join(studioRoot, "companion", "decks", "evil.json")), false,
+      "update never writes into decks/");
+    assert.strictEqual(fs.readFileSync(
+      path.join(studioRoot, "companion", ".remote-tokens.json"), "utf8"),
+      "token-keep", "pairing tokens survive self-update");
+    assert.ok(fs.existsSync(path.join(result.backupDir, "index.html")),
+      "overwritten files backed up");
+    console.log("✓ self-update: applies studio+companion, keeps decks/tokens");
+  }
+
+  /* supervisor: exit 75 restarts, exit 0 stops */
+  {
+    const counter = path.join(tmp, "supervisor-count.txt");
+    const fakeServer = path.join(tmp, "fake-server.js");
+    fs.writeFileSync(fakeServer, [
+      "const fs = require('fs');",
+      "const file = " + JSON.stringify(counter) + ";",
+      "let n = 0; try { n = Number(fs.readFileSync(file, 'utf8')); } catch (_) {}",
+      "fs.writeFileSync(file, String(n + 1));",
+      "process.exit(n === 0 ? 75 : 0);"
+    ].join("\n"));
+    const supervisor = spawn(process.execPath,
+      [path.join(root, "companion", "supervisor.js")], {
+        env: Object.assign({}, process.env, {
+          PRESENTATION_STUDIO_SUPERVISOR_SERVER: fakeServer
+        }),
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    const code = await new Promise((resolve) =>
+      supervisor.on("exit", resolve));
+    assert.strictEqual(code, 0, "supervisor stops on intentional exit");
+    assert.strictEqual(fs.readFileSync(counter, "utf8"), "2",
+      "supervisor restarted the server after exit 75");
+    console.log("✓ supervisor: restart on update, stop on exit 0");
+  }
+})().catch((err) => { console.error(err); process.exit(1); });
+
 /* ---------- HTTP: real server processes ---------- */
 function startServer(port, extraEnv) {
   const dataDir = fs.mkdtempSync(path.join(tmp, "data-"));
@@ -230,7 +397,7 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 11);
+    assert.strictEqual(health.version, 12);
     assert.strictEqual(health.capabilities.remote, true);
     assert.strictEqual(health.capabilities.deckSync, true);
     assert.strictEqual(health.remote.enabled, true);
@@ -315,7 +482,7 @@ const children = [];
       ["ok", "pairingRequired", "service", "version"],
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
-    assert.strictEqual(minimal.version, 11);
+    assert.strictEqual(minimal.version, 12);
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
       { headers: { Origin: selfOrigin } });
@@ -361,8 +528,10 @@ const children = [];
       { headers: auth })).json();
     assert.ok(fullHealth.codex, "token health is full");
     assert.strictEqual(fullHealth.capabilities.remote, true);
-    assert.strictEqual(fullHealth.remote.pairingCode, undefined,
-      "pairing code never sent to a remote device");
+    assert.match(fullHealth.remote.pairingCode, /^\d{6}$/,
+      "paired phone can read the pairing code away from the computer");
+    assert.strictEqual(fullHealth.capabilities.remoteUpdate, true);
+    assert.strictEqual(fullHealth.capabilities.devTasks, true);
 
     const remotePut = await fetch(
       "http://127.0.0.1:18772/remote/decks/from-phone", {
@@ -387,7 +556,7 @@ const children = [];
                    "x-ps-remote-token": token } });
     assert.strictEqual(evilOrigin.status, 403,
       "valid token does not open arbitrary origins");
-    console.log("✓ paired phone: full health w/o code, decks, origin still gated");
+    console.log("✓ paired phone: full health with code, decks, origin still gated");
 
     /* rate limit: 5 wrong codes, then 429 even for the right code */
     for (let i = 0; i < 5; i++) {
@@ -436,8 +605,135 @@ const children = [];
       "shared decks survive restart too");
     console.log("✓ restart: pairing and decks persist");
 
+    /* --- v12: status, dev task, self-update from the phone --- */
+    {
+      const fakeCodex = path.join(tmp, "fake-codex");
+      fs.writeFileSync(fakeCodex, [
+        "#!/usr/bin/env node",
+        "const fs = require('fs');",
+        "const args = process.argv.slice(2);",
+        "if (args[0] === '--version') { console.log('codex 1.0'); process.exit(0); }",
+        "if (args[0] === 'login') { console.log('Logged in'); process.exit(0); }",
+        "if (args[0] === 'features') { console.log('image_generation stable true'); process.exit(0); }",
+        "let input = '';",
+        "process.stdin.on('data', (d) => { input += d; });",
+        "process.stdin.on('end', () => {",
+        "  fs.writeFileSync('dev-done.txt', input.includes('תקן את הכפתור') ? 'done' : 'missing');",
+        "  const out = args[args.indexOf('-o') + 1];",
+        "  fs.writeFileSync(out, 'המשימה הושלמה: הכפתור תוקן, הבדיקות עברו.');",
+        "});"
+      ].join("\n"));
+      fs.chmodSync(fakeCodex, 0o755);
+      const codexHome = path.join(tmp, "codex-home");
+      fs.mkdirSync(codexHome, { recursive: true });
+      fs.writeFileSync(path.join(codexHome, "auth.json"), "{}");
+      const zipPath = path.join(tmp, "http-update.zip");
+      fs.writeFileSync(zipPath, makeZip([
+        ["presentation-studio-main/index.html", "<html>studio v99</html>"],
+        ["presentation-studio-main/companion/server.js",
+          "const COMPANION_VERSION = 99;\n"]
+      ]));
+      const tasks = startServer(18773, {
+        PRESENTATION_STUDIO_REMOTE_TEST_FORCE_NONLOOPBACK: "1",
+        CODEX_PATH: fakeCodex,
+        CODEX_HOME: codexHome,
+        PRESENTATION_STUDIO_UPDATE_URL: zipPath,
+        PRESENTATION_STUDIO_UPDATE_NO_RESTART: "1"
+      });
+      children.push(tasks);
+      await waitFor(18773, tasks);
+      const taskCode = pairingCodeFromLog(tasks);
+      const origin73 = "http://127.0.0.1:18773";
+
+      const denied = await fetch("http://127.0.0.1:18773/remote/status",
+        { headers: { Origin: origin73 } });
+      assert.strictEqual(denied.status, 401,
+        "unpaired device gets no status/link/code");
+      const deniedUpdate = await fetch(
+        "http://127.0.0.1:18773/remote/update", {
+          method: "POST",
+          headers: { Origin: origin73, "Content-Type": "application/json" },
+          body: "{}"
+        });
+      assert.strictEqual(deniedUpdate.status, 401,
+        "unpaired device cannot trigger an update");
+      const deniedDev = await fetch("http://127.0.0.1:18773/remote/dev", {
+        method: "POST",
+        headers: { Origin: origin73, "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt: "x" })
+      });
+      assert.strictEqual(deniedDev.status, 401,
+        "unpaired device cannot send dev tasks");
+
+      const pair73 = await fetch("http://127.0.0.1:18773/remote/pair", {
+        method: "POST",
+        headers: { Origin: origin73, "Content-Type": "application/json" },
+        body: JSON.stringify({ code: taskCode })
+      });
+      const token73 = (await pair73.json()).token;
+      const auth73 = { Origin: origin73, "x-ps-remote-token": token73 };
+
+      const status = await (await fetch(
+        "http://127.0.0.1:18773/remote/status",
+        { headers: auth73 })).json();
+      assert.strictEqual(status.version, 12);
+      assert.strictEqual(status.pairingCode, taskCode,
+        "paired phone sees the pairing code");
+      assert.ok(Array.isArray(status.addresses),
+        "paired phone sees the addresses");
+      assert.strictEqual(status.update.state, "idle");
+      assert.deepStrictEqual(status.devJobs, []);
+
+      const devPost = await fetch("http://127.0.0.1:18773/remote/dev", {
+        method: "POST",
+        headers: Object.assign({ "Content-Type": "application/json" }, auth73),
+        body: JSON.stringify({ prompt: "תקן את הכפתור בעורך" })
+      });
+      assert.strictEqual(devPost.status, 202);
+      const jobId = (await devPost.json()).job.id;
+      let job = null;
+      for (let i = 0; i < 50; i++) {
+        job = (await (await fetch(
+          "http://127.0.0.1:18773/remote/dev/" + jobId,
+          { headers: auth73 })).json()).job;
+        if (job.state === "done" || job.state === "failed") break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.strictEqual(job.state, "done",
+        "dev task completes: " + JSON.stringify(job));
+      assert.ok(job.result.includes("הושלמה"), "dev result back on phone");
+      assert.strictEqual(fs.readFileSync(
+        path.join(tmp, "studio", "dev-done.txt"), "utf8"), "done",
+        "Codex task ran in the studio folder on the computer");
+
+      const updatePost = await fetch(
+        "http://127.0.0.1:18773/remote/update", {
+          method: "POST",
+          headers: Object.assign({ "Content-Type": "application/json" }, auth73),
+          body: "{}"
+        });
+      assert.strictEqual(updatePost.status, 202);
+      let update = null;
+      for (let i = 0; i < 50; i++) {
+        update = (await (await fetch(
+          "http://127.0.0.1:18773/remote/update",
+          { headers: auth73 })).json()).update;
+        if (update.state === "done" || update.state === "failed") break;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.strictEqual(update.state, "done",
+        "phone-triggered update completes: " + JSON.stringify(update));
+      assert.strictEqual(update.toVersion, 99);
+      assert.ok(fs.readFileSync(
+        path.join(tmp, "studio", "index.html"), "utf8").includes("v99"),
+        "studio files updated on the computer");
+      console.log("✓ v12 phone tasks: status/code, dev task, self-update, gate");
+      tasks.kill("SIGTERM");
+    }
+
     console.log("All companion remote tests passed.");
   } finally {
+    await unitDone;
     for (const child of children) {
       try { child.kill("SIGTERM"); } catch (_) {}
     }

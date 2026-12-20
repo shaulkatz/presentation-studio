@@ -29,6 +29,9 @@ if not exist "%SHORTCUT%" (
   exit /b 1
 )
 
+schtasks /create /tn "Presentation Studio Companion" /sc onlogon /tr "\"%COMPANION_DIR%start-companion.bat\"" /rl limited /f >nul 2>nul
+if errorlevel 1 echo Note: the logon scheduled task could not be created; the Startup shortcut still works.
+
 echo Autostart installed.
 echo The companion server will start minimized every time you sign in to Windows.
 echo Keep this companion folder where it is. If you move it, run this file again.

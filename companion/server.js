@@ -11,6 +11,16 @@
  * Workers AI, because api.cloudflare.com does not provide the CORS
  * headers a browser page needs.
  *
+ * v12: phone task remote. A paired phone can see the addresses
+ * and pairing code, trigger a self-update of the computer (download
+ * the latest studio+companion from GitHub, back up, apply, restart
+ * through the supervisor), and send development tasks that Codex
+ * runs in the studio folder on this computer, with job status and
+ * results back on the phone. On Windows the server also installs
+ * its own logon autostart launcher once, and companion/
+ * supervisor.js restarts it after crashes and self-updates, so it
+ * comes up by itself. The computer still has to be on and awake.
+ *
  * v11: phone remote control. By default the server listens on the
  * whole local network (0.0.0.0: LAN + Tailscale) and serves the
  * studio itself, so a phone opens http://<computer-ip>:17321 and
@@ -93,7 +103,7 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 11;
+const COMPANION_VERSION = 12;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -550,9 +560,13 @@ function healthForRequest(health, access) {
     enabled: REMOTE_ENABLED,
     addresses: REMOTE_ENABLED ? localAddresses() : []
   };
-  /* The pairing code itself is loopback-only information: the
-     person at the computer reads it off the window / studio. */
-  if (access.loopback) remote.pairingCode = PAIRING_CODE;
+  /* The pairing code goes to loopback and to an already-paired
+     phone (access.authorized is checked by the caller path that
+     builds this object for /health): the owner away from the
+     computer can read the link and code on the phone and pair
+     another device. An unpaired remote device never sees it;
+     its health stays minimal. */
+  if (access.authorized) remote.pairingCode = PAIRING_CODE;
   return Object.assign({}, health, { remote });
 }
 
@@ -738,7 +752,7 @@ function quickHealth() {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true, remoteUpdate: true, devTasks: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -809,7 +823,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true, remoteUpdate: true, devTasks: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -1697,6 +1711,548 @@ function enqueueCodex(prompt, opts) {
     { lane: "illustration", signal: opts.signal });
 }
 
+/* ---- phone task remote (v12) ----
+   A paired phone is the owner's remote control, not just a deck
+   viewer: it can read the link + pairing code, order this
+   computer to update itself, and send development tasks that
+   Codex runs here in the studio folder. Everything below sits
+   behind the same gate as the rest of the API: loopback, or a
+   paired device token. An unpaired device gets none of it. */
+const zlib = require("zlib");
+const COMPANION_DIR = process.env.PRESENTATION_STUDIO_COMPANION_DIR
+  ? path.resolve(process.env.PRESENTATION_STUDIO_COMPANION_DIR)
+  : __dirname;
+const UPDATE_ZIP_URL = process.env.PRESENTATION_STUDIO_UPDATE_URL ||
+  "https://github.com/shaulkatz/presentation-studio/archive/refs/heads/main.zip";
+const DEV_TASK_TIMEOUT_MS = Number(
+  process.env.PRESENTATION_STUDIO_DEV_TIMEOUT_MS || 30 * 60 * 1000);
+const MAX_DEV_PROMPT_CHARS = 8000;
+const MAX_UPDATE_ZIP_BYTES = 64 * 1024 * 1024;
+const SERVER_STARTED_AT = Date.now();
+
+/* Logon autostart, installed by the server itself once (Windows):
+   a hidden VBS launcher in the user's Startup folder pointing at
+   start-companion.bat (which runs the supervisor). After the one
+   manual update to v12 the owner never has to start the server
+   by hand again; signing in to Windows brings it up, and the
+   supervisor brings it back after crashes and self-updates.
+   PRESENTATION_STUDIO_NO_AUTOSTART_INSTALL=1 opts out. */
+function autostartLauncherContent(companionDir) {
+  const bat = path.join(companionDir, "start-companion.bat")
+    .replace(/"/g, '""');
+  return "' Presentation Studio companion: start minimized at logon.\r\n" +
+    "CreateObject(\"Wscript.Shell\").Run \"\"\"" + bat + "\"\"\", 7, False\r\n";
+}
+function autostartPaths(opts) {
+  opts = opts || {};
+  const appData = opts.appData || process.env.APPDATA || "";
+  const startupDir = appData
+    ? path.join(appData, "Microsoft", "Windows", "Start Menu",
+        "Programs", "Startup")
+    : "";
+  return {
+    startupDir,
+    launcher: startupDir
+      ? path.join(startupDir, "Presentation Studio Companion.vbs") : ""
+  };
+}
+function ensureAutostart(opts) {
+  opts = opts || {};
+  const platform = opts.platform || process.platform;
+  if (platform !== "win32")
+    return { installed: null,
+      message: "הפעלה אוטומטית מותקנת ב־Windows בלבד." };
+  if (!opts.force &&
+      process.env.PRESENTATION_STUDIO_NO_AUTOSTART_INSTALL === "1")
+    return { installed: false,
+      message: "התקנת ההפעלה האוטומטית כובתה בהגדרות השרת." };
+  const companionDir = opts.companionDir || COMPANION_DIR;
+  if (!existingFile(path.join(companionDir, "start-companion.bat")))
+    return { installed: false,
+      message: "לא נמצא start-companion.bat ליד השרת, ההפעלה האוטומטית לא הותקנה." };
+  const paths = autostartPaths(opts);
+  if (!paths.launcher)
+    return { installed: false,
+      message: "לא נמצאה תיקיית Startup של Windows." };
+  try {
+    fs.mkdirSync(paths.startupDir, { recursive: true });
+    const content = autostartLauncherContent(companionDir);
+    let current = "";
+    try { current = fs.readFileSync(paths.launcher, "utf8"); } catch (_) {}
+    if (current !== content) fs.writeFileSync(paths.launcher, content);
+    return { installed: true,
+      message: "השרת עולה לבד בכל התחברות ל־Windows." };
+  } catch (err) {
+    return { installed: false,
+      message: "התקנת ההפעלה האוטומטית נכשלה: " + err.message };
+  }
+}
+let autostartStatus = { installed: null, message: "טרם נבדק." };
+
+/* ---- job state (update + development tasks) ---- */
+const JOBS_FILE = path.join(REMOTE_DATA_DIR, ".remote-jobs.json");
+let updateJob = { state: "idle", message: "לא הופעל עדכון מהטלפון עדיין.",
+  startedAt: null, finishedAt: null,
+  fromVersion: COMPANION_VERSION, toVersion: null };
+let devJobs = [];
+const devAborters = new Map();
+function saveJobs() {
+  if (require.main !== module) return; /* unit tests import, not serve */
+  try {
+    fs.mkdirSync(path.dirname(JOBS_FILE), { recursive: true });
+    const tmp = JOBS_FILE + ".tmp-" + process.pid;
+    fs.writeFileSync(tmp, JSON.stringify(
+      { updateJob, devJobs: devJobs.slice(0, 20) }, null, 2));
+    fs.renameSync(tmp, JOBS_FILE);
+  } catch (_) { /* job state is a convenience, never fatal */ }
+}
+function loadJobs() {
+  try {
+    const data = JSON.parse(fs.readFileSync(JOBS_FILE, "utf8"));
+    if (data.updateJob && typeof data.updateJob === "object")
+      updateJob = Object.assign({}, updateJob, data.updateJob);
+    if (Array.isArray(data.devJobs)) devJobs = data.devJobs;
+  } catch (_) { /* first run */ }
+  /* A job that was running when the server stopped (self-update
+     restart included) did not finish; say so instead of leaving
+     the phone polling a ghost forever. */
+  let changed = false;
+  if (updateJob.state === "running") {
+    updateJob.state = "done";
+    updateJob.message = "העדכון הושלם והשרת הופעל מחדש. " +
+      "אם הגרסה למטה חדשה, העדכון הצליח.";
+    updateJob.finishedAt = updateJob.finishedAt || Date.now();
+    changed = true;
+  }
+  for (const job of devJobs) {
+    if (job.state === "running" || job.state === "queued") {
+      job.state = "failed";
+      job.error = "השרת הופעל מחדש באמצע המשימה, היא לא הושלמה.";
+      job.finishedAt = job.finishedAt || Date.now();
+      changed = true;
+    }
+  }
+  if (changed) saveJobs();
+}
+loadJobs();
+function publicDevJob(job) {
+  return {
+    id: job.id, prompt: job.prompt, state: job.state,
+    createdAt: job.createdAt, startedAt: job.startedAt || null,
+    finishedAt: job.finishedAt || null,
+    result: job.result || "", error: job.error || ""
+  };
+}
+function remoteStatus() {
+  const health = fastHealth();
+  return {
+    ok: true,
+    version: COMPANION_VERSION,
+    startedAt: SERVER_STARTED_AT,
+    pairingCode: PAIRING_CODE,
+    addresses: REMOTE_ENABLED ? localAddresses() : [],
+    codex: {
+      ready: !!(health.codex.ready || health.codex.planningReady),
+      message: health.codex.message
+    },
+    update: updateJob,
+    devJobs: devJobs.slice(0, 20).map(publicDevJob),
+    autostart: autostartStatus
+  };
+}
+
+/* ---- development tasks from the phone ----
+   Codex runs in the studio folder on this computer, workspace-
+   write, one task at a time in the text queue (never colliding
+   with a deck build). The phone polls the job and reads the
+   result; cancel kills the Codex process. */
+async function runDevTask(job, body) {
+  const health = await codexHealth(false);
+  if (!health.codex.found || !health.codex.loggedIn) {
+    const err = new Error(health.codex.message);
+    err.status = 503;
+    err.code = health.codex.found ? "CODEX_NOT_LOGGED_IN" : "CODEX_NOT_FOUND";
+    throw err;
+  }
+  const instruction = [
+    "You are developing the Presentation Studio in this folder, from a task the owner sent from their phone while away from the computer.",
+    "Work only inside this studio folder. Read the relevant code first, make the change generally (fix the rule, not one deck), run the relevant tests (node tests/<name>.test.js) and node --check on changed JS, and rebuild the standalone file with node tools/build-standalone.js when studio code changed.",
+    "Do NOT push to GitHub and do not commit; the owner reviews and publishes. Do not touch companion/decks, token files, or anything outside this folder.",
+    "Finish with a short summary in Hebrew: what changed, which files, which tests passed, and anything the owner must do on the computer (for example run update-companion.bat) or test.",
+    "",
+    "Owner task (verbatim):",
+    job.prompt
+  ].join("\n");
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "presentation-studio-dev-"));
+  const lastMessage = path.join(tmpDir, "last-message.txt");
+  const effort = normalizeCodexEffort(body,
+    process.env.PRESENTATION_STUDIO_DEV_EFFORT || "high");
+  const args = ["exec", "--skip-git-repo-check",
+    "--sandbox", "workspace-write", "--cd", STUDIO_ROOT,
+    "-c", "project_doc_max_bytes=0"];
+  const model = normalizeCodexModel(body);
+  if (model) args.push("-m", model);
+  args.push("-c", 'model_reasoning_effort="' + effort + '"',
+    "-o", lastMessage, "-");
+  try {
+    const aborter = devAborters.get(job.id);
+    const result = await runCommand(health.codex.path, args, {
+      cwd: STUDIO_ROOT, stdin: instruction,
+      timeoutMs: DEV_TASK_TIMEOUT_MS,
+      signal: aborter ? aborter.signal : undefined
+    });
+    let lastText = "";
+    try { lastText = fs.readFileSync(lastMessage, "utf8"); } catch (_) {}
+    const text = String(lastText || result.stdout || "").trim();
+    if (result.code === 0 && text) return text.slice(0, 12000);
+    const failure = classifyCodexFailure(
+      result.stdout + "\n" + result.stderr, result.code);
+    const err = new Error(failure.code === "CODEX_FAILED"
+      ? "Codex לא השלים את משימת הפיתוח" +
+        (result.code != null ? " (קוד יציאה " + result.code + ")" : "") + "."
+      : failure.message);
+    err.status = failure.status;
+    err.code = failure.code;
+    throw err;
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+function startDevTask(body) {
+  const prompt = String((body && body.prompt) || "").trim();
+  if (!prompt) {
+    const err = new Error("חסרה משימת פיתוח.");
+    err.status = 400; err.code = "NO_DEV_TASK";
+    throw err;
+  }
+  if (prompt.length > MAX_DEV_PROMPT_CHARS) {
+    const err = new Error("משימת הפיתוח ארוכה מדי.");
+    err.status = 400; err.code = "DEV_TASK_TOO_LONG";
+    throw err;
+  }
+  normalizeCodexModel(body || {}); /* validate before queueing */
+  if (updateJob.state === "running") {
+    const err = new Error("עדכון מחשב רץ עכשיו. חכו שיסתיים ואז שלחו את המשימה.");
+    err.status = 409; err.code = "UPDATE_RUNNING";
+    throw err;
+  }
+  const job = {
+    id: "dev-" + Date.now().toString(36) + "-" +
+      crypto.randomBytes(3).toString("hex"),
+    prompt, state: "queued", createdAt: Date.now(),
+    startedAt: null, finishedAt: null, result: "", error: ""
+  };
+  const aborter = new AbortController();
+  devAborters.set(job.id, aborter);
+  devJobs.unshift(job);
+  devJobs = devJobs.slice(0, 20);
+  saveJobs();
+  enqueueCodexJob(async () => {
+    job.state = "running";
+    job.startedAt = Date.now();
+    saveJobs();
+    console.log("remote dev task started:", prompt.slice(0, 120));
+    return runDevTask(job, body || {});
+  }, { signal: aborter.signal }).then((text) => {
+    job.state = "done";
+    job.result = text;
+    job.finishedAt = Date.now();
+    console.log("remote dev task done:", job.id);
+  }).catch((err) => {
+    job.finishedAt = Date.now();
+    if (err && err.code === "ABORTED") {
+      job.state = "cancelled";
+      job.error = "המשימה בוטלה מהטלפון.";
+    } else if (err && err.code === "TIMEOUT") {
+      job.state = "failed";
+      job.error = "משימת הפיתוח לקחה יותר מדי זמן ועצרה.";
+    } else {
+      job.state = "failed";
+      job.error = (err && err.message) || "משימת הפיתוח נכשלה.";
+    }
+    console.log("remote dev task " + job.state + ":", job.id, job.error);
+  }).finally(() => {
+    devAborters.delete(job.id);
+    saveJobs();
+  });
+  return job;
+}
+function cancelDevTask(id) {
+  const job = devJobs.find((j) => j.id === id);
+  if (!job) return null;
+  if (job.state === "queued" || job.state === "running") {
+    const aborter = devAborters.get(job.id);
+    if (aborter) aborter.abort();
+    if (job.state === "queued") {
+      job.state = "cancelled";
+      job.error = "המשימה בוטלה מהטלפון לפני שהתחילה.";
+      job.finishedAt = Date.now();
+      saveJobs();
+    }
+  }
+  return job;
+}
+
+/* ---- self-update from the phone ----
+   Download the latest studio zip, verify it, back up what will
+   be overwritten, apply it over this installation (shared decks
+   and pairing tokens are never touched), then restart through
+   the supervisor. A bad download changes nothing. */
+function extractZip(buffer, destDir) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22)
+    throw new Error("קובץ העדכון שהורד אינו תקין.");
+  /* End of central directory: scan back over the comment. */
+  let eocd = -1;
+  for (let i = buffer.length - 22; i >= 0 && i >= buffer.length - 22 - 65536; i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) { eocd = i; break; }
+  }
+  if (eocd < 0) throw new Error("קובץ העדכון שהורד אינו ZIP תקין.");
+  const count = buffer.readUInt16LE(eocd + 10);
+  let offset = buffer.readUInt32LE(eocd + 16);
+  if (count > 5000) throw new Error("קובץ העדכון גדול מדי.");
+  const files = [];
+  let total = 0;
+  for (let n = 0; n < count; n++) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50)
+      throw new Error("קובץ העדכון שהורד פגום.");
+    const method = buffer.readUInt16LE(offset + 10);
+    const compressedSize = buffer.readUInt32LE(offset + 20);
+    const size = buffer.readUInt32LE(offset + 24);
+    const nameLen = buffer.readUInt16LE(offset + 28);
+    const extraLen = buffer.readUInt16LE(offset + 30);
+    const commentLen = buffer.readUInt16LE(offset + 32);
+    const localOffset = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString("utf8", offset + 46, offset + 46 + nameLen)
+      .replace(/\\/g, "/");
+    offset += 46 + nameLen + extraLen + commentLen;
+    if (!name || name.endsWith("/")) continue;
+    const segments = name.split("/").filter(Boolean);
+    if (name.startsWith("/") || segments.some((s) => s === ".." || s === "."))
+      throw new Error("קובץ העדכון מכיל נתיב לא בטוח: " + name);
+    total += size;
+    if (total > MAX_UPDATE_ZIP_BYTES)
+      throw new Error("קובץ העדכון גדול מדי.");
+    if (buffer.readUInt32LE(localOffset) !== 0x04034b50)
+      throw new Error("קובץ העדכון שהורד פגום.");
+    const localNameLen = buffer.readUInt16LE(localOffset + 26);
+    const localExtraLen = buffer.readUInt16LE(localOffset + 28);
+    const dataStart = localOffset + 30 + localNameLen + localExtraLen;
+    const compressed = buffer.subarray(dataStart, dataStart + compressedSize);
+    let data;
+    if (method === 0) data = Buffer.from(compressed);
+    else if (method === 8) data = zlib.inflateRawSync(compressed);
+    else throw new Error("שיטת דחיסה לא נתמכת בקובץ העדכון.");
+    if (data.length !== size)
+      throw new Error("קובץ העדכון שהורד פגום: " + name);
+    const target = path.resolve(destDir, ...segments);
+    if (!target.startsWith(path.resolve(destDir) + path.sep))
+      throw new Error("קובץ העדכון מכיל נתיב לא בטוח: " + name);
+    fs.mkdirSync(path.dirname(target), { recursive: true });
+    fs.writeFileSync(target, data);
+    files.push(segments.join("/"));
+  }
+  return files;
+}
+async function downloadUpdateZip(url) {
+  const source = String(url || UPDATE_ZIP_URL);
+  if (!/^https?:\/\//i.test(source)) {
+    const file = source.startsWith("file://")
+      ? new URL(source).pathname : source;
+    return fs.readFileSync(file);
+  }
+  const response = await fetch(source, {
+    headers: { "User-Agent": "presentation-studio-companion" }
+  });
+  if (!response.ok)
+    throw new Error("הורדת העדכון נכשלה (שגיאה " + response.status + ").");
+  const buffer = Buffer.from(await response.arrayBuffer());
+  if (buffer.length > MAX_UPDATE_ZIP_BYTES)
+    throw new Error("קובץ העדכון גדול מדי.");
+  return buffer;
+}
+function findUpdateRoot(dir) {
+  const looksRight = (d) =>
+    existingFile(path.join(d, "companion", "server.js")) &&
+    existingFile(path.join(d, "index.html"));
+  if (looksRight(dir)) return dir;
+  let entries = [];
+  try { entries = fs.readdirSync(dir, { withFileTypes: true }); } catch (_) {}
+  for (const entry of entries) {
+    if (entry.isDirectory() && looksRight(path.join(dir, entry.name)))
+      return path.join(dir, entry.name);
+  }
+  return null;
+}
+const UPDATE_EXCLUDED = [
+  /^companion\/decks(\/|$)/,
+  /^companion\/\.remote-tokens\.json$/,
+  /^companion\/\.remote-jobs\.json$/,
+  /^companion\/backup-/,
+  /^\.git(\/|$)/,
+  /(^|\/)node_modules(\/|$)/
+];
+function updateExcluded(rel) {
+  return UPDATE_EXCLUDED.some((re) => re.test(rel));
+}
+function listTreeFiles(root, prefix) {
+  const out = [];
+  let entries = [];
+  try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch (_) {
+    return out;
+  }
+  for (const entry of entries) {
+    const rel = prefix ? prefix + "/" + entry.name : entry.name;
+    if (entry.isDirectory()) out.push(...listTreeFiles(
+      path.join(root, entry.name), rel));
+    else if (entry.isFile()) out.push(rel);
+  }
+  return out;
+}
+function copyRelFile(fromRoot, toRoot, rel) {
+  const target = path.join(toRoot, ...rel.split("/"));
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.copyFileSync(path.join(fromRoot, ...rel.split("/")), target);
+}
+async function checkJsSyntax(file) {
+  const result = await runCommand(process.execPath,
+    ["--check", file], { timeoutMs: 30000 });
+  if (result.code !== 0)
+    throw new Error("קובץ השרת בעדכון נכשל בבדיקת תחביר, שום דבר לא שונה.");
+}
+async function performSelfUpdate(opts) {
+  opts = opts || {};
+  const studioRoot = opts.studioRoot || STUDIO_ROOT;
+  const companionDir = opts.companionDir || COMPANION_DIR;
+  const tmpDir = fs.mkdtempSync(
+    path.join(os.tmpdir(), "presentation-studio-update-"));
+  try {
+    updateJob.message = "מוריד את הגרסה האחרונה מהמחשב…";
+    saveJobs();
+    const zip = await downloadUpdateZip(opts.url);
+    const extractDir = path.join(tmpDir, "extracted");
+    fs.mkdirSync(extractDir, { recursive: true });
+    extractZip(zip, extractDir);
+    const updateRoot = findUpdateRoot(extractDir);
+    if (!updateRoot)
+      throw new Error("ההורדה לא הכילה סטודיו תקין, שום דבר לא שונה.");
+    await checkJsSyntax(path.join(updateRoot, "companion", "server.js"));
+    const serverText = fs.readFileSync(
+      path.join(updateRoot, "companion", "server.js"), "utf8");
+    const versionMatch = serverText.match(/COMPANION_VERSION\s*=\s*(\d+)/);
+    updateJob.toVersion = versionMatch ? Number(versionMatch[1]) : null;
+
+    /* Whole-studio install (index.html next to companion/): update
+       everything the phone is served, so phone and computer move
+       together. Companion-only install: update companion/ only,
+       exactly like update-companion.bat, and never scatter studio
+       files into an unrelated parent folder. */
+    const studioMode = existingFile(path.join(studioRoot, "index.html"));
+    const sourceRoot = studioMode ? updateRoot
+      : path.join(updateRoot, "companion");
+    const targetRoot = studioMode ? studioRoot : companionDir;
+    const relFiles = listTreeFiles(sourceRoot)
+      .filter((rel) => !updateExcluded(
+        studioMode ? rel : "companion/" + rel));
+    if (!relFiles.length)
+      throw new Error("העדכון ריק, שום דבר לא שונה.");
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+    const backupDir = path.join(opts.dataDir || REMOTE_DATA_DIR,
+      "backup-update-" + stamp);
+    updateJob.message = "מגבה את הקבצים הנוכחיים ומתקין את העדכון…";
+    saveJobs();
+    const backedUp = [];
+    for (const rel of relFiles) {
+      if (existingFile(path.join(targetRoot, ...rel.split("/")))) {
+        copyRelFile(targetRoot, backupDir, rel);
+        backedUp.push(rel);
+      }
+    }
+    try {
+      for (const rel of relFiles) copyRelFile(sourceRoot, targetRoot, rel);
+      await checkJsSyntax(path.join(
+        studioMode ? path.join(targetRoot, "companion") : targetRoot,
+        "server.js"));
+    } catch (err) {
+      for (const rel of backedUp) {
+        try { copyRelFile(backupDir, targetRoot, rel); } catch (_) {}
+      }
+      throw new Error("התקנת העדכון נכשלה והקבצים הקודמים שוחזרו: " +
+        err.message);
+    }
+    updateJob.state = "done";
+    updateJob.finishedAt = Date.now();
+    updateJob.message = "העדכון הותקן" +
+      (updateJob.toVersion ? " לגרסה " + updateJob.toVersion : "") +
+      ". השרת מופעל מחדש לבד, חכו כמה שניות ורעננו.";
+    saveJobs();
+    console.log("remote update installed:", updateJob.message);
+    return { studioMode, files: relFiles.length,
+      toVersion: updateJob.toVersion, backupDir };
+  } finally {
+    try { fs.rmSync(tmpDir, { recursive: true, force: true }); } catch (_) {}
+  }
+}
+function scheduleServerRestart() {
+  if (process.env.PRESENTATION_STUDIO_UPDATE_NO_RESTART === "1") return;
+  setTimeout(() => {
+    if (process.env.PRESENTATION_STUDIO_SUPERVISED !== "1") {
+      /* Started by hand (node server.js): leave a detached helper
+         that relaunches the companion after this process exits.
+         Under the supervisor, exit code 75 is the restart signal
+         and no helper is needed. */
+      const helper = path.join(os.tmpdir(),
+        "presentation-studio-restart-" + process.pid + ".js");
+      const bat = path.join(COMPANION_DIR, "start-companion.bat");
+      fs.writeFileSync(helper, [
+        "const { spawn } = require('child_process');",
+        "setTimeout(() => {",
+        "  if (process.platform === 'win32') {",
+        "    spawn(process.env.ComSpec || 'cmd.exe',",
+        "      ['/c', 'start', '/min', '', " + JSON.stringify(bat) + "],",
+        "      { detached: true, stdio: 'ignore', windowsHide: true }).unref();",
+        "  } else {",
+        "    spawn(process.execPath, [" +
+          JSON.stringify(path.join(COMPANION_DIR, "server.js")) + "],",
+        "      { cwd: " + JSON.stringify(COMPANION_DIR) +
+          ", detached: true, stdio: 'ignore' }).unref();",
+        "  }",
+        "}, 900);"
+      ].join("\n"));
+      spawn(process.execPath, [helper],
+        { detached: true, stdio: "ignore", windowsHide: true }).unref();
+    }
+    try { server.close(() => process.exit(75)); } catch (_) {
+      process.exit(75);
+    }
+    setTimeout(() => process.exit(75), 3000).unref();
+  }, 1200).unref();
+}
+function startSelfUpdate() {
+  if (updateJob.state === "running") return updateJob;
+  if (devJobs.some((j) => j.state === "running" || j.state === "queued") ||
+      codexQueueDepth.text > 0 || codexQueueDepth.illustration > 0) {
+    const err = new Error("עבודה רצה עכשיו במחשב (בנייה או משימת פיתוח). חכו שתסתיים ואז עדכנו.");
+    err.status = 409; err.code = "DEV_TASK_RUNNING";
+    throw err;
+  }
+  updateJob = { state: "running", message: "מתחיל עדכון…",
+    startedAt: Date.now(), finishedAt: null,
+    fromVersion: COMPANION_VERSION, toVersion: null };
+  saveJobs();
+  performSelfUpdate().then(() => {
+    scheduleServerRestart();
+  }).catch((err) => {
+    updateJob.state = "failed";
+    updateJob.finishedAt = Date.now();
+    updateJob.message = (err && err.message) || "העדכון נכשל.";
+    saveJobs();
+    console.log("remote update failed:", updateJob.message);
+  });
+  return updateJob;
+}
+
 const server = http.createServer(async (req, res) => {
   const origin = req.headers.origin || "";
   /* Visible in the companion window, so a screenshot shows
@@ -1804,6 +2360,62 @@ const server = http.createServer(async (req, res) => {
       sendError(req, res, 401, "REMOTE_PAIRING_REQUIRED",
         "המכשיר לא מצומד למחשב. פתחו את הסטודיו מהטלפון והזינו את קוד הצימוד מחלון השרת.");
       return;
+    }
+
+    /* Phone task remote (v12): status with link + code, self-
+       update, development tasks. All behind the gate above. */
+    if (req.method === "GET" && url.pathname === "/remote/status") {
+      sendJson(req, res, 200, remoteStatus());
+      return;
+    }
+    if (url.pathname === "/remote/update") {
+      if (req.method === "GET") {
+        sendJson(req, res, 200, { ok: true, update: updateJob });
+        return;
+      }
+      if (req.method === "POST") {
+        await readJsonBody(req).catch(() => ({}));
+        const job = startSelfUpdate();
+        sendJson(req, res, 202, { ok: true, update: job });
+        return;
+      }
+    }
+    if (url.pathname === "/remote/dev") {
+      if (req.method === "GET") {
+        sendJson(req, res, 200, { ok: true,
+          devJobs: devJobs.slice(0, 20).map(publicDevJob) });
+        return;
+      }
+      if (req.method === "POST") {
+        const body = await readJsonBody(req);
+        const job = startDevTask(body);
+        sendJson(req, res, 202, { ok: true, job: publicDevJob(job) });
+        return;
+      }
+    }
+    const devMatch = url.pathname.match(/^\/remote\/dev\/([^/]+)(\/cancel)?$/);
+    if (devMatch) {
+      let id = devMatch[1];
+      try { id = decodeURIComponent(id); } catch (_) {}
+      if (req.method === "GET" && !devMatch[2]) {
+        const job = devJobs.find((j) => j.id === id);
+        if (!job) {
+          sendError(req, res, 404, "DEV_TASK_NOT_FOUND", "משימת הפיתוח לא נמצאה.");
+          return;
+        }
+        sendJson(req, res, 200, { ok: true, job: publicDevJob(job) });
+        return;
+      }
+      if (req.method === "POST" && devMatch[2]) {
+        await readJsonBody(req).catch(() => ({}));
+        const job = cancelDevTask(id);
+        if (!job) {
+          sendError(req, res, 404, "DEV_TASK_NOT_FOUND", "משימת הפיתוח לא נמצאה.");
+          return;
+        }
+        sendJson(req, res, 200, { ok: true, job: publicDevJob(job) });
+        return;
+      }
     }
 
     /* Shared deck library (computer + paired phone). */
@@ -1931,11 +2543,26 @@ if (require.main === module) {
         "פועל, והוא זה שעונה לסטודיו, לא החלון הזה. אם הוא ישן, " +
         "עריכות יהיו אטיות. סגרו את כל חלונות השרת הישנים והריצו " +
         "שוב את start-companion.bat מהתיקייה החדשה.");
-    } else {
-      console.error("השרת המלווה לא הצליח להתחיל:", err.message);
+      /* Another instance already serves the studio: exit 0 so
+         the supervisor stops instead of restarting into the same
+         occupied port forever. */
+      process.exit(0);
     }
+    console.error("השרת המלווה לא הצליח להתחיל:", err.message);
     process.exit(1);
   });
+  /* Intentional stop (Ctrl+C, supervisor shutdown): exit 0 so
+     the supervisor knows not to restart. Exit 75 is reserved for
+     "restart me" after a self-update. */
+  for (const signal of ["SIGINT", "SIGTERM"]) {
+    process.on(signal, () => {
+      try { server.close(() => process.exit(0)); } catch (_) {
+        process.exit(0);
+      }
+      setTimeout(() => process.exit(0), 2000).unref();
+    });
+  }
+  autostartStatus = ensureAutostart();
   server.listen(PORT, HOST, async () => {
     console.log("Presentation Studio companion v" + COMPANION_VERSION +
       ": http://127.0.0.1:" + PORT);
@@ -1967,6 +2594,8 @@ if (require.main === module) {
     const health = await refreshHealth();
     console.log(health.codex.message);
     if (health.codex.path) console.log("Codex:", health.codex.path);
+    console.log("הפעלה אוטומטית:", autostartStatus.message);
+    console.log("מהטלפון המצומד אפשר גם לעדכן את המחשב ולשלוח משימות פיתוח, בהגדרות ← שלט מהטלפון.");
     console.log("השאירו את החלון פתוח בזמן בניית מצגות. לעצירה: Ctrl+C");
   });
 }
@@ -2011,6 +2640,18 @@ module.exports = {
   deckMetadata,
   createDeckStore,
   healthForRequest,
+  /* v12 phone task remote, exported for tests */
+  ensureAutostart,
+  autostartLauncherContent,
+  extractZip,
+  findUpdateRoot,
+  updateExcluded,
+  performSelfUpdate,
+  startSelfUpdate,
+  startDevTask,
+  cancelDevTask,
+  publicDevJob,
+  remoteStatus,
   PAIRING_CODE,
   REMOTE_ENABLED,
   COMPANION_VERSION

@@ -9,9 +9,15 @@ if errorlevel 1 (
   exit /b 1
 )
 echo Starting Presentation Studio companion server...
-echo Keep this window open while building presentations.
+echo Keep this window open. The supervisor restarts the server
+echo by itself after a phone-triggered update or a crash.
+echo The phone link and pairing code are printed below.
 echo.
-node server.js
+if exist "supervisor.js" (
+  node supervisor.js
+) else (
+  node server.js
+)
 echo.
 echo Server stopped.
 pause

@@ -20,12 +20,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -Command "$m = [regex]::Match((Get
 for /f %%i in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd-HHmmss"') do set "STAMP=%%i"
 if not defined STAMP set "STAMP=%RANDOM%-%RANDOM%"
 mkdir "backup-%STAMP%" 2>nul
-for %%F in (server.js start-companion.bat install-autostart.bat uninstall-autostart.bat README.md cloudflare-worker.js wrangler.toml.example) do if exist "%%F" copy /y "%%F" "backup-%STAMP%\%%F" >nul
+for %%F in (server.js supervisor.js start-companion.bat install-autostart.bat uninstall-autostart.bat README.md cloudflare-worker.js wrangler.toml.example) do if exist "%%F" copy /y "%%F" "backup-%STAMP%\%%F" >nul
 echo Current files backed up to backup-%STAMP%
 echo Stopping the old companion server...
 powershell -NoProfile -ExecutionPolicy Bypass -Command "Get-NetTCPConnection -LocalPort 17321 -State Listen -ErrorAction SilentlyContinue | ForEach-Object { $p = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $_.OwningProcess) -ErrorAction SilentlyContinue; Stop-Process -Id $_.OwningProcess -Force -ErrorAction SilentlyContinue; if ($p) { $par = Get-CimInstance Win32_Process -Filter ('ProcessId=' + $p.ParentProcessId) -ErrorAction SilentlyContinue; if ($par -and $par.Name -eq 'cmd.exe' -and $par.CommandLine -like '*start-companion*') { Stop-Process -Id $par.ProcessId -Force -ErrorAction SilentlyContinue } } }"
 ping -n 2 127.0.0.1 >nul
-for %%F in (server.js start-companion.bat install-autostart.bat uninstall-autostart.bat README.md cloudflare-worker.js wrangler.toml.example) do if exist "%NEW%\%%F" copy /y "%NEW%\%%F" "%%F" >nul
+for %%F in (server.js supervisor.js start-companion.bat install-autostart.bat uninstall-autostart.bat README.md cloudflare-worker.js wrangler.toml.example) do if exist "%NEW%\%%F" copy /y "%NEW%\%%F" "%%F" >nul
 echo Companion files updated. Starting the new server minimized...
 start /min "" "start-companion.bat"
 powershell -NoProfile -ExecutionPolicy Bypass -Command "$ok = $false; for ($i = 0; $i -lt 20; $i++) { Start-Sleep -Milliseconds 750; try { $h = Invoke-RestMethod -Uri 'http://127.0.0.1:17321/health' -TimeoutSec 3; if ($h.version) { Write-Host ('Done. Companion version ' + $h.version + ' is running.'); $ok = $true; break } } catch {} }; if (-not $ok) { Write-Host 'Files were updated, but the server did not answer yet.'; Write-Host 'Open start-companion.bat in this folder and check its window.'; exit 1 }"

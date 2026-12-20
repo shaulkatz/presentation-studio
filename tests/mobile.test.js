@@ -13,6 +13,7 @@ const css = fs.readFileSync(path.join(root, "css/app.css"), "utf8");
 const index = fs.readFileSync(path.join(root, "index.html"), "utf8");
 const mobile = fs.readFileSync(path.join(root, "js/mobile.js"), "utf8");
 const scratch = fs.readFileSync(path.join(root, "js/scratch.js"), "utf8");
+const remote = fs.readFileSync(path.join(root, "js/remote.js"), "utf8");
 
 /* --- index integration (parent-owned, asserted as contract) --- */
 assert(index.includes("viewport-fit=cover"), "viewport-fit for notched phones");
@@ -159,6 +160,70 @@ for (const needle of [
 /* The AI tab must never open the keyboard by itself. */
 assert(!mobile.includes(".focus("),
   "mobile.js never focuses a field on its own");
+
+/* --- phone control center (js/remote.js, companion v12) --- */
+new vm.Script(remote); /* syntax check, like node --check */
+for (const needle of [
+  /* server contract */
+  '"/remote/status"',
+  '"/remote/update"',
+  '"/remote/dev"',
+  '"/cancel"',
+  "remoteUpdate",
+  "devTasks",
+  /* lives in the existing settings box */
+  '"remoteSettingsBox"',
+  "מרכז שליטה במחשב",
+  /* addresses as links, pairing code visible when paired */
+  'target="_blank"',
+  "remote-pairing-code",
+  "העתק קוד",
+  /* Codex + autostart facts */
+  "Codex מוכן על המחשב",
+  "הפעלה אוטומטית",
+  /* update: confirm first, then watch through the restart */
+  "עדכן את המחשב עכשיו",
+  "בטוח? לחצו שוב כדי לעדכן",
+  "updateWatch",
+  "sawDown",
+  "UPDATE_GIVE_UP_MS",
+  /* dev tasks: draft survives re-render/polling, cancel works */
+  'id="remoteDevPrompt"',
+  "presentation-studio-dev-draft",
+  "data-cancel-job",
+  "שלח למחשב",
+  /* old server: one last manual update to v12, then phone-only */
+  "update-companion.bat",
+  "לגרסה 12"
+]) assert(remote.includes(needle), "remote.js missing: " + needle);
+/* The draft textarea is built once with the skeleton; polling
+   repaints only the dynamic regions around it. */
+assert(remote.includes("if (!ctl.el || ctl.el.box !== box) buildBox(box);"),
+  "settings skeleton built once, draft never rebuilt");
+assert.strictEqual(
+  (remote.match(/el\.prompt\.value =/g) || []).length, 2,
+  "textarea value written only at build (restore) and after send");
+for (const needle of [
+  ".remote-ctl-note {",
+  '.remote-ctl-note[data-kind="warn"]',
+  ".remote-ctl-block h3 {",
+  ".remote-ctl-address .remote-address {",
+  ".remote-ctl-pairrow {",
+  ".remote-ctl-fact {",
+  '.remote-ctl-dot[data-state="running"]',
+  ".remote-ctl-actions .btn {",
+  "min-height: 56px",
+  ".remote-dev-prompt {",
+  "min-height: 118px",
+  ".remote-job {",
+  ".remote-job .remote-job-cancel {",
+  ".remote-job-details pre {",
+  "prefers-reduced-motion"
+]) assert(css.includes(needle), "control-center CSS missing: " + needle);
+for (const needle of [
+  ".remote-ctl-actions .btn { flex-basis: 100%; min-height: 58px; }",
+  ".remote-dev-prompt { min-height: 132px; font-size: 16px; }"
+]) assert(phone.includes(needle), "phone control-center CSS: " + needle);
 
 /* --- PWA manifest + icon --- */
 const manifest = JSON.parse(

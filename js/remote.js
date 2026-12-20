@@ -10,6 +10,9 @@
  *    carries it. The deck library syncs through the companion, so a
  *    deck built on the phone is in the library on the PC and the
  *    other way round.
+ * Settings carry a control center for the PC itself: addresses
+ * and pairing code, Codex/autostart state, companion update and
+ * dev tasks, all from the phone (see the settings section).
  */
 (function () {
   var TOKEN_KEY = "presentation-studio-remote-token";
@@ -91,6 +94,7 @@
           setStatus("המחשב מחובר, Codex לא מוכן", "warn");
         }
         renderSettingsBox();
+        maybeFetchStatus();
         return health;
       })
       .catch(function () {
@@ -312,12 +316,709 @@
       return origDelete(id);
     };
   }
+  /* ---- settings: phone control center for the PC ----
+   * Inside the existing settings box: the addresses and pairing
+   * code (visible on a paired phone too, so another device can
+   * be paired away from the PC), Codex and autostart state, a
+   * one-tap companion update, and dev tasks that run on the PC
+   * with Codex. Server contract (companion v12, token or
+   * loopback only):
+   *   GET  /remote/status        -> {ok, version, pairingCode,
+   *     addresses:[{url,tailscale}], codex:{ready,message},
+   *     update:{state,message,startedAt,finishedAt,fromVersion,
+   *     toVersion}, devJobs:[{id,prompt,state,createdAt,
+   *     startedAt,finishedAt,result,error}],
+   *     autostart:{installed,message}}
+   *   POST /remote/update        -> 202 {ok, update}
+   *   POST /remote/dev {prompt}  -> 202 {ok, job}
+   *   POST /remote/dev/:id/cancel -> {ok, job}
+   * The box skeleton is built once and only the dynamic regions
+   * are repainted, so polling and re-renders never wipe the dev
+   * textarea draft or steal its focus. */
+  var DEV_DRAFT_KEY = "presentation-studio-dev-draft";
+  var POLL_MS = 3000;
+  var UPDATE_GIVE_UP_MS = 4 * 60 * 1000;
+  var DOWN_GIVE_UP_MS = 3 * 60 * 1000;
+  var ctl = {
+    el: null,
+    status: null,          /* last /remote/status payload */
+    statusAt: 0,
+    fetchAttemptAt: 0,
+    fetching: false,
+    pollTimer: null,
+    statusUnsupported: false, /* old server: no /remote/status */
+    downSince: null,       /* first failed poll while work runs */
+    updateWatch: null,     /* {startedAt, fromVersion, sawDown} */
+    confirmingUpdate: false,
+    confirmTimer: null,
+    updateError: "",
+    sendingDev: false,
+    devError: "",
+    cancelling: {},
+    notice: null,          /* {text, kind} until next good fetch */
+    seenJobStates: null,   /* id -> state, for done/failed toasts */
+    prevUpdateState: null,
+    pollStopped: false /* gave up waiting; probe revives */
+  };
 
-  /* ---- settings: how to reach this PC from the phone ---- */
   function esc(s) {
     return String(s == null ? "" : s)
       .replace(/&/g, "&amp;").replace(/</g, "&lt;")
       .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+  function setHtml(el, html) {
+    if (el && el._sig !== html) { el._sig = html; el.innerHTML = html; }
+  }
+  function toast(msg, ms) { if (PS.toast) PS.toast(msg, ms); }
+  function whenMs(v) {
+    if (v == null || v === "") return null;
+    var t = (typeof v === "number") ? v : Date.parse(v);
+    return isFinite(t) ? t : null;
+  }
+  function timeText(v) {
+    var t = whenMs(v);
+    if (t == null) return "";
+    var d = new Date(t);
+    var hh = ("0" + d.getHours()).slice(-2);
+    var mm = ("0" + d.getMinutes()).slice(-2);
+    var today = new Date();
+    var sameDay = d.getDate() === today.getDate() &&
+      d.getMonth() === today.getMonth() &&
+      d.getFullYear() === today.getFullYear();
+    return sameDay ? hh + ":" + mm
+      : d.getDate() + "." + (d.getMonth() + 1) + " " + hh + ":" + mm;
+  }
+  function elapsedText(fromV) {
+    var t = whenMs(fromV);
+    if (t == null) return "";
+    var mins = Math.floor((Date.now() - t) / 60000);
+    if (mins < 1) return "פחות מדקה";
+    if (mins === 1) return "דקה";
+    if (mins < 60) return mins + " דקות";
+    var h = Math.floor(mins / 60);
+    return h === 1 ? "שעה" : h + " שעות";
+  }
+  function capabilities() {
+    return (lastHealth && lastHealth.capabilities) || {};
+  }
+  function controlCapable() {
+    var caps = capabilities();
+    return !!(caps.remoteUpdate && caps.devTasks) &&
+      !ctl.statusUnsupported;
+  }
+  function updateState() {
+    return (ctl.status && ctl.status.update &&
+      ctl.status.update.state) || "idle";
+  }
+  function activeJobs() {
+    return ((ctl.status && ctl.status.devJobs) || []).filter(
+      function (j) {
+        return j.state === "queued" || j.state === "running";
+      });
+  }
+  function workActive() {
+    return !!ctl.updateWatch || updateState() === "running" ||
+      activeJobs().length > 0;
+  }
+
+  /* ---- status polling ----
+   * Fast polling only while something is actually running (an
+   * update or a dev job). A companion update restarts the
+   * server, so failed polls during a watch are expected: keep
+   * checking quietly and only give up after a few minutes. */
+  function schedulePoll() {
+    if (ctl.pollTimer || ctl.pollStopped || !workActive()) return;
+    ctl.pollTimer = setTimeout(function () {
+      ctl.pollTimer = null;
+      fetchStatus();
+    }, POLL_MS);
+  }
+  function maybeFetchStatus() {
+    if (!lastHealth || lastHealth.pairingRequired) return;
+    if (!controlCapable()) return;
+    if (ctl.fetching) return;
+    if (ctl.status && Date.now() - ctl.statusAt < 10000 &&
+        !workActive()) return;
+    if (Date.now() - ctl.fetchAttemptAt < 4000) return;
+    fetchStatus();
+  }
+  function fetchStatus() {
+    if (ctl.fetching) return Promise.resolve(null);
+    ctl.fetching = true;
+    ctl.fetchAttemptAt = Date.now();
+    return remoteFetch("/remote/status", { method: "GET" }, 4000)
+      .then(function (res) {
+        return res.json().catch(function () { return null; })
+          .then(function (data) { return { res: res, data: data }; });
+      })
+      .then(function (out) {
+        ctl.fetching = false;
+        if (out.res.status === 404 || out.res.status === 501) {
+          /* Capabilities said yes but the route is not there:
+             an in-between server. Same answer as an old one. */
+          ctl.statusUnsupported = true;
+          renderSettingsBox();
+          return null;
+        }
+        if (out.res.status === 401 || out.res.status === 403) {
+          renderSettingsBox();
+          probe();
+          return null;
+        }
+        if (!out.res.ok || !out.data || out.data.ok === false)
+          throw new Error("remote status " + out.res.status);
+        onStatus(out.data);
+        return out.data;
+      })
+      .catch(function () {
+        ctl.fetching = false;
+        onStatusDown();
+        return null;
+      });
+  }
+  function onStatus(data) {
+    var first = !ctl.status;
+    ctl.status = data;
+    ctl.statusAt = Date.now();
+    ctl.downSince = null;
+    ctl.pollStopped = false;
+    if (!ctl.notice || !ctl.notice.keep) ctl.notice = null;
+    /* Toasts for work that finished while the box was closed. */
+    var jobs = data.devJobs || [];
+    if (!first && ctl.seenJobStates) {
+      jobs.forEach(function (j) {
+        var prev = ctl.seenJobStates[j.id];
+        if ((prev === "queued" || prev === "running") &&
+            j.state !== prev) {
+          if (j.state === "done")
+            toast("משימת הפיתוח הסתיימה. התוצאה בהגדרות, במרכז השליטה.", 5000);
+          else if (j.state === "failed")
+            toast("משימת הפיתוח נכשלה. הפרטים בהגדרות, במרכז השליטה.", 5000);
+        }
+      });
+    }
+    ctl.seenJobStates = {};
+    jobs.forEach(function (j) { ctl.seenJobStates[j.id] = j.state; });
+    var upd = data.update || {};
+    if (ctl.updateWatch) {
+      var watch = ctl.updateWatch;
+      if (upd.state === "done" || upd.state === "failed") {
+        ctl.updateWatch = null;
+        toast(upd.state === "done"
+          ? "המחשב עודכן" + (data.version
+              ? " לגרסה " + data.version : "") + "."
+          : "העדכון נכשל. הפרטים בהגדרות, במרכז השליטה.", 6000);
+      } else if (upd.state === "running" &&
+          Date.now() - watch.startedAt > UPDATE_GIVE_UP_MS) {
+        /* Server answers but the update never lands: stop
+           watching it as a restart; the running state stays
+           on screen and a later finish still toasts. */
+        ctl.updateWatch = null;
+        ctl.notice = {
+          kind: "warn",
+          keep: true,
+          text: "העדכון רץ כבר כמה דקות, יותר מהרגיל. אפשר " +
+            "להשאיר את המסך פתוח, או לבדוק במחשב מה קורה שם."
+        };
+      } else if (watch.sawDown && upd.state !== "running") {
+        /* The server went away and came back: the restart is
+           the update landing, even if the new process reports
+           an idle update state. */
+        ctl.updateWatch = null;
+        toast("המחשב חזר אחרי העדכון" + (data.version
+          ? ", גרסה " + data.version : "") + ".", 6000);
+      }
+    } else if (!first && ctl.prevUpdateState === "running" &&
+        upd.state === "done") {
+      toast("המחשב עודכן" + (data.version
+        ? " לגרסה " + data.version : "") + ".", 6000);
+    }
+    if ((upd.state === "done" || upd.state === "failed") &&
+        ctl.notice && ctl.notice.keep)
+      ctl.notice = null;
+    ctl.prevUpdateState = upd.state || "idle";
+    renderSettingsBox();
+    schedulePoll();
+  }
+  function onStatusDown() {
+    if (!workActive()) {
+      /* Nothing running: the 30s health probe owns the
+         disconnected message, no fast retry loop here. */
+      renderSettingsBox();
+      return;
+    }
+    if (!ctl.downSince) ctl.downSince = Date.now();
+    if (ctl.updateWatch) ctl.updateWatch.sawDown = true;
+    var limit = ctl.updateWatch
+      ? Math.max(0, ctl.updateWatch.startedAt + UPDATE_GIVE_UP_MS -
+          Date.now())
+      : DOWN_GIVE_UP_MS - (Date.now() - ctl.downSince);
+    if (limit <= 0) {
+      var wasUpdate = !!ctl.updateWatch;
+      ctl.updateWatch = null;
+      ctl.downSince = null;
+      ctl.pollStopped = true;
+      ctl.notice = {
+        kind: "error",
+        text: wasUpdate
+          ? "השרת לא חזר כמה דקות אחרי העדכון. בדקו שהמחשב דולק " +
+            "ושהטלפון על רשת הבית או ש־Tailscale פעיל. אם צריך, " +
+            "הפעילו במחשב את start-companion.bat."
+          : "החיבור למחשב נקטע ולא חזר כמה דקות. המשימה אולי " +
+            "עדיין רצה על המחשב. בדקו שהמחשב דולק ושהטלפון על " +
+            "רשת הבית או ש־Tailscale פעיל."
+      };
+      toast("המחשב לא עונה. הפרטים בהגדרות, במרכז השליטה.", 6000);
+      renderSettingsBox();
+      return;
+    }
+    renderSettingsBox();
+    schedulePoll();
+  }
+
+  /* ---- actions ---- */
+  function startUpdate() {
+    ctl.pollStopped = false;
+    ctl.confirmingUpdate = false;
+    ctl.updateError = "";
+    renderSettingsBox();
+    remoteFetch("/remote/update", {
+      method: "POST", body: JSON.stringify({})
+    }, 10000).then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) { return { res: res, data: data }; });
+    }).then(function (out) {
+      if (out.res.ok || out.res.status === 202 ||
+          out.res.status === 409) {
+        /* 409: an update is already running; watch that one. */
+        ctl.updateWatch = {
+          startedAt: Date.now(),
+          fromVersion: (ctl.status && ctl.status.version) ||
+            (lastHealth && lastHealth.version) || null,
+          sawDown: false
+        };
+        if (out.data && out.data.update && ctl.status)
+          ctl.status.update = out.data.update;
+        toast("העדכון התחיל על המחשב. השרת יתאתחל באמצע, " +
+          "החיבור יחזור מעצמו.", 5000);
+        renderSettingsBox();
+        fetchStatus();
+        schedulePoll();
+        return;
+      }
+      ctl.updateError = (out.data && out.data.error) ||
+        "המחשב סירב להתחיל עדכון (שגיאה " + out.res.status + ").";
+      renderSettingsBox();
+    }).catch(function () {
+      /* No answer at all: the request may still have landed
+         and the server may already be restarting. Watch and
+         let polling tell the truth instead of crying failure. */
+      ctl.updateWatch = {
+        startedAt: Date.now(),
+        fromVersion: (ctl.status && ctl.status.version) ||
+          (lastHealth && lastHealth.version) || null,
+        sawDown: true
+      };
+      toast("בקשת העדכון נשלחה. בודק מה מצב המחשב…", 5000);
+      renderSettingsBox();
+      schedulePoll();
+    });
+  }
+  function onUpdateClick() {
+    if (ctl.updateWatch || updateState() === "running") return;
+    if (!ctl.confirmingUpdate) {
+      ctl.confirmingUpdate = true;
+      renderSettingsBox();
+      clearTimeout(ctl.confirmTimer);
+      ctl.confirmTimer = setTimeout(function () {
+        ctl.confirmingUpdate = false;
+        renderSettingsBox();
+      }, 8000);
+      return;
+    }
+    clearTimeout(ctl.confirmTimer);
+    startUpdate();
+  }
+  function saveDraft(text) {
+    try {
+      if (text) localStorage.setItem(DEV_DRAFT_KEY, text);
+      else localStorage.removeItem(DEV_DRAFT_KEY);
+    } catch (e) {}
+  }
+  function loadDraft() {
+    try { return localStorage.getItem(DEV_DRAFT_KEY) || ""; }
+    catch (e) { return ""; }
+  }
+  function sendDev() {
+    ctl.pollStopped = false;
+    if (ctl.sendingDev || !ctl.el) return;
+    var prompt = String(ctl.el.prompt.value || "").trim();
+    if (!prompt) {
+      ctl.devError = "כתבו קודם מה המשימה, ואז שלחו למחשב.";
+      renderSettingsBox();
+      ctl.el.prompt.focus();
+      return;
+    }
+    ctl.sendingDev = true;
+    ctl.devError = "";
+    renderSettingsBox();
+    remoteFetch("/remote/dev", {
+      method: "POST", body: JSON.stringify({ prompt: prompt })
+    }, 10000).then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) { return { res: res, data: data }; });
+    }).then(function (out) {
+      ctl.sendingDev = false;
+      if (out.res.ok || out.res.status === 202) {
+        ctl.el.prompt.value = "";
+        saveDraft("");
+        toast("המשימה נשלחה למחשב. אפשר לסגור את ההגדרות, " +
+          "אודיע כשתסתיים.", 5000);
+        renderSettingsBox();
+        fetchStatus();
+        return;
+      }
+      ctl.devError = (out.data && out.data.error) ||
+        "המחשב סירב לקבל את המשימה (שגיאה " + out.res.status +
+        "). הטיוטה נשמרה.";
+      renderSettingsBox();
+    }).catch(function () {
+      ctl.sendingDev = false;
+      ctl.devError = "המחשב לא ענה, המשימה לא נשלחה. הטיוטה " +
+        "נשמרה, אפשר לנסות שוב כשהחיבור יחזור.";
+      renderSettingsBox();
+    });
+  }
+  function cancelJob(id) {
+    ctl.pollStopped = false;
+    if (!id || ctl.cancelling[id]) return;
+    ctl.cancelling[id] = true;
+    renderSettingsBox();
+    remoteFetch("/remote/dev/" + encodeURIComponent(id) + "/cancel", {
+      method: "POST", body: JSON.stringify({})
+    }, 10000).then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) { return { res: res, data: data }; });
+    }).then(function (out) {
+      delete ctl.cancelling[id];
+      if (!out.res.ok)
+        toast((out.data && out.data.error) ||
+          "לא הצלחתי לבטל את המשימה.", 5000);
+      fetchStatus();
+    }).catch(function () {
+      delete ctl.cancelling[id];
+      toast("המחשב לא ענה, הביטול לא נשלח.", 5000);
+      renderSettingsBox();
+    });
+  }
+  function copyPairingCode() {
+    var code = pairingCode();
+    if (!code) return;
+    function done() { toast("קוד הצימוד הועתק."); }
+    function fallback() {
+      try {
+        var ta = document.createElement("textarea");
+        ta.value = code;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        var ok = document.execCommand("copy");
+        ta.remove();
+        if (ok) { done(); return; }
+      } catch (e) {}
+      toast("לא הצלחתי להעתיק. אפשר לסמן את הקוד ולהעתיק ידנית.", 4000);
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText)
+      navigator.clipboard.writeText(code).then(done, fallback);
+    else fallback();
+  }
+  function pairingCode() {
+    if (ctl.status && ctl.status.pairingCode)
+      return String(ctl.status.pairingCode);
+    if (lastHealth && lastHealth.remote &&
+        lastHealth.remote.pairingCode)
+      return String(lastHealth.remote.pairingCode);
+    return "";
+  }
+  function addressList() {
+    if (ctl.status && ctl.status.addresses &&
+        ctl.status.addresses.length)
+      return ctl.status.addresses;
+    if (lastHealth && lastHealth.remote &&
+        lastHealth.remote.addresses)
+      return lastHealth.remote.addresses;
+    return [];
+  }
+
+  /* ---- rendering ---- */
+  function buildBox(box) {
+    box.innerHTML =
+      "<b>מרכז שליטה במחשב</b>" +
+      '<p class="remote-ctl-lead">מהטלפון אפשר לעדכן את המחשב ' +
+      "ולשלוח לו משימת פיתוח, בלי להיות לידו. המחשב מריץ את " +
+      "Codex, הטלפון שולט.</p>" +
+      '<div class="remote-ctl-note hidden" role="status"></div>' +
+      '<div class="remote-ctl-main hidden">' +
+        '<div class="remote-ctl-block">' +
+          "<h3>כתובת וקוד צימוד</h3>" +
+          '<div class="remote-ctl-addresses"></div>' +
+          '<div class="remote-ctl-pairrow">' +
+            "<span>קוד צימוד</span>" +
+            '<b dir="ltr" class="remote-pairing-code"></b>' +
+            '<button type="button" class="btn btn-ghost ' +
+              'remote-copy-code">העתק קוד</button>' +
+          "</div>" +
+          '<p class="remote-ctl-hint">במכשיר חדש פותחים את ' +
+          "הכתובת ומקלידים את הקוד פעם אחת. בבית משתמשים בכתובת " +
+          "רשת הבית, מחוץ לבית בכתובת Tailscale.</p>" +
+        "</div>" +
+        '<div class="remote-ctl-facts"></div>' +
+        '<div class="remote-ctl-block">' +
+          "<h3>עדכון המחשב</h3>" +
+          '<p class="remote-ctl-update-state" role="status"></p>' +
+          '<div class="remote-ctl-actions">' +
+            '<button type="button" class="btn btn-primary ' +
+              'remote-update-btn">עדכן את המחשב עכשיו</button>' +
+            '<button type="button" class="btn btn-ghost ' +
+              'remote-update-cancel hidden">לא עכשיו</button>' +
+          "</div>" +
+        "</div>" +
+        '<div class="remote-ctl-block">' +
+          "<h3>משימת פיתוח למחשב</h3>" +
+          '<p class="remote-ctl-hint">כתבו מה לפתח, לתקן או ' +
+          "לשפר בסטודיו. המשימה רצה על המחשב עם Codex, אפשר " +
+          "לסגור את המסך ולחזור לתוצאה.</p>" +
+          '<label class="remote-dev-label" for="remoteDevPrompt">' +
+            "מה לעשות?</label>" +
+          '<textarea id="remoteDevPrompt" class="remote-dev-prompt" ' +
+            'rows="4" placeholder="למשל: תקן את החפיפה בשקף ' +
+            'הפתיחה, או הוסף ייצוא ל־PDF"></textarea>' +
+          '<div class="remote-ctl-actions">' +
+            '<button type="button" class="btn btn-primary ' +
+              'remote-dev-send">שלח למחשב</button>' +
+          "</div>" +
+          '<p class="remote-dev-error hidden" role="alert"></p>' +
+          '<div class="remote-dev-jobs"></div>' +
+        "</div>" +
+      "</div>" +
+      '<button type="button" class="btn btn-ghost remote-probe-btn">' +
+        "בדוק חיבור למחשב</button>";
+    ctl.el = {
+      box: box,
+      note: box.querySelector(".remote-ctl-note"),
+      main: box.querySelector(".remote-ctl-main"),
+      addresses: box.querySelector(".remote-ctl-addresses"),
+      pairRow: box.querySelector(".remote-ctl-pairrow"),
+      pairCode: box.querySelector(".remote-pairing-code"),
+      facts: box.querySelector(".remote-ctl-facts"),
+      updateState: box.querySelector(".remote-ctl-update-state"),
+      updateBtn: box.querySelector(".remote-update-btn"),
+      updateCancel: box.querySelector(".remote-update-cancel"),
+      prompt: box.querySelector(".remote-dev-prompt"),
+      sendBtn: box.querySelector(".remote-dev-send"),
+      devError: box.querySelector(".remote-dev-error"),
+      jobs: box.querySelector(".remote-dev-jobs")
+    };
+    ctl.el.prompt.value = loadDraft();
+    ctl.el.prompt.addEventListener("input", function () {
+      saveDraft(ctl.el.prompt.value);
+      if (ctl.devError) { ctl.devError = ""; renderSettingsBox(); }
+    });
+    ctl.el.updateBtn.addEventListener("click", onUpdateClick);
+    ctl.el.updateCancel.addEventListener("click", function () {
+      clearTimeout(ctl.confirmTimer);
+      ctl.confirmingUpdate = false;
+      renderSettingsBox();
+    });
+    ctl.el.sendBtn.addEventListener("click", sendDev);
+    box.querySelector(".remote-copy-code")
+      .addEventListener("click", copyPairingCode);
+    box.querySelector(".remote-probe-btn")
+      .addEventListener("click", function () {
+        probe().then(function () { fetchStatus(); });
+      });
+    ctl.el.jobs.addEventListener("click", function (e) {
+      var btn = e.target.closest
+        ? e.target.closest("[data-cancel-job]") : null;
+      if (btn) cancelJob(btn.getAttribute("data-cancel-job"));
+    });
+  }
+
+  function factRow(state, label, message) {
+    return '<div class="remote-ctl-fact">' +
+      '<span class="remote-ctl-dot" data-state="' + esc(state) +
+        '"></span><div><b>' + esc(label) + "</b>" +
+      (message ? "<p>" + esc(message) + "</p>" : "") +
+      "</div></div>";
+  }
+  function renderFacts() {
+    var st = ctl.status || {};
+    var codex = st.codex ||
+      (lastHealth && lastHealth.codex) || null;
+    var html = "";
+    if (codex) {
+      var ready = !!(codex.ready || codex.planningReady);
+      html += factRow(ready ? "ok" : "warn",
+        ready ? "Codex מוכן על המחשב" : "Codex לא מוכן על המחשב",
+        codex.message || "");
+    }
+    if (st.autostart) {
+      html += factRow(st.autostart.installed ? "ok" : "warn",
+        st.autostart.installed
+          ? "הפעלה אוטומטית מותקנת"
+          : "הפעלה אוטומטית לא מותקנת",
+        st.autostart.message ||
+          (st.autostart.installed
+            ? "השרת עולה לבד כשהמחשב נדלק."
+            : "אחרי כיבוי של המחשב צריך להפעיל את השרת ידנית."));
+    }
+    var version = st.version ||
+      (lastHealth && lastHealth.version);
+    if (version)
+      html += factRow("ok", "גרסת שרת " + version, "");
+    setHtml(ctl.el.facts, html);
+  }
+  function renderAddresses() {
+    var html = addressList().map(function (a) {
+      var url = typeof a === "string" ? a : (a && a.url) || "";
+      if (!url) return "";
+      var label = (a && a.tailscale)
+        ? "Tailscale, גם מחוץ לבית" : "רשת הבית";
+      var link = /^https?:\/\//.test(url)
+        ? '<a class="remote-address" dir="ltr" href="' + esc(url) +
+          '" target="_blank" rel="noopener">' + esc(url) + "</a>"
+        : '<span class="remote-address" dir="ltr">' + esc(url) +
+          "</span>";
+      return '<div class="remote-ctl-address"><span>' + esc(label) +
+        "</span>" + link + "</div>";
+    }).join("");
+    if (!html)
+      html = '<p class="remote-ctl-hint">השרת לא דיווח על ' +
+        "כתובות רשת. בדקו שהמחשב מחובר לרשת הבית או ל־Tailscale.</p>";
+    setHtml(ctl.el.addresses, html);
+    var code = pairingCode();
+    ctl.el.pairCode.textContent = code;
+    ctl.el.pairRow.classList.toggle("hidden", !code);
+  }
+  function renderUpdate() {
+    var upd = (ctl.status && ctl.status.update) || {};
+    var state = upd.state || "idle";
+    var running = state === "running" || !!ctl.updateWatch;
+    var text = "";
+    var kind = "";
+    if (ctl.updateError) {
+      text = ctl.updateError;
+      kind = "error";
+    } else if (running && ctl.downSince) {
+      text = "השרת מתאתחל כחלק מהעדכון והחיבור נקטע לרגע. " +
+        "זה צפוי, ממשיך לבדוק עד שהמחשב חוזר…";
+      kind = "running";
+    } else if (running) {
+      text = "מעדכן את המחשב" +
+        (upd.startedAt
+          ? ", התחיל ב־" + timeText(upd.startedAt) +
+            " (" + elapsedText(upd.startedAt) + ")"
+          : "") +
+        ". השרת יתאתחל באמצע והחיבור יחזור מעצמו." +
+        (upd.message ? " " + upd.message : "");
+      kind = "running";
+    } else if (state === "done") {
+      text = "העדכון האחרון הסתיים" +
+        (upd.fromVersion && upd.toVersion
+          ? ", מגרסה " + upd.fromVersion + " לגרסה " + upd.toVersion
+          : upd.toVersion ? ", גרסה " + upd.toVersion : "") +
+        (upd.finishedAt ? ", ב־" + timeText(upd.finishedAt) : "") +
+        "." + (upd.message ? " " + upd.message : "");
+      kind = "ok";
+    } else if (state === "failed") {
+      text = "העדכון האחרון נכשל" +
+        (upd.finishedAt ? " ב־" + timeText(upd.finishedAt) : "") +
+        ". אפשר לנסות שוב מכאן." +
+        (upd.message ? " " + upd.message : "");
+      kind = "error";
+    } else {
+      text = upd.message ||
+        "עדכון מוריד את הגרסה האחרונה למחשב ומפעיל את השרת מחדש. " +
+        "אפשר לעשות את זה מכאן, בלי לגשת למחשב.";
+    }
+    ctl.el.updateState.textContent = text;
+    ctl.el.updateState.dataset.kind = kind;
+    ctl.el.updateBtn.disabled = running;
+    ctl.el.updateBtn.textContent = running
+      ? "העדכון רץ על המחשב…"
+      : ctl.confirmingUpdate
+        ? "בטוח? לחצו שוב כדי לעדכן"
+        : "עדכן את המחשב עכשיו";
+    ctl.el.updateBtn.classList.toggle("remote-confirming",
+      ctl.confirmingUpdate && !running);
+    ctl.el.updateCancel.classList.toggle("hidden",
+      !ctl.confirmingUpdate || running);
+  }
+  var JOB_STATE_TEXT = {
+    queued: "ממתינה בתור",
+    running: "רצה עכשיו על המחשב",
+    done: "הסתיימה",
+    failed: "נכשלה",
+    cancelled: "בוטלה"
+  };
+  function jobOutput(label, text, kind) {
+    if (!text) return "";
+    text = String(text);
+    if (text.length <= 160)
+      return '<p class="remote-job-output" data-kind="' + kind +
+        '"><b>' + label + ":</b> " + esc(text) + "</p>";
+    return '<details class="remote-job-details" data-kind="' +
+      kind + '"><summary>' + label + "</summary>" +
+      '<pre dir="auto">' + esc(text) + "</pre></details>";
+  }
+  function renderJobs() {
+    var jobs = ((ctl.status && ctl.status.devJobs) || []).slice()
+      .sort(function (a, b) {
+        return (whenMs(b.createdAt) || 0) -
+          (whenMs(a.createdAt) || 0);
+      }).slice(0, 8);
+    if (!jobs.length) {
+      setHtml(ctl.el.jobs,
+        '<p class="remote-ctl-hint remote-jobs-empty">עוד לא ' +
+        "נשלחו משימות פיתוח מהטלפון.</p>");
+      return;
+    }
+    var html = jobs.map(function (j) {
+      var state = j.state || "queued";
+      var meta = JOB_STATE_TEXT[state] || state;
+      if (state === "running" && j.startedAt)
+        meta += ", כבר " + elapsedText(j.startedAt);
+      else if (j.createdAt)
+        meta += ", נשלחה ב־" + timeText(j.createdAt);
+      if ((state === "done" || state === "failed" ||
+          state === "cancelled") && j.finishedAt)
+        meta += ", הסתיימה ב־" + timeText(j.finishedAt);
+      var canCancel = state === "queued" || state === "running";
+      var cancelling = !!ctl.cancelling[j.id];
+      return '<div class="remote-job" data-state="' + esc(state) +
+        '">' +
+        '<div class="remote-job-head">' +
+          '<span class="remote-ctl-dot" data-state="' +
+            (state === "done" ? "ok"
+              : state === "failed" ? "error"
+              : state === "cancelled" ? "off" : "running") +
+            '"></span>' +
+          '<span class="remote-job-meta">' + esc(meta) + "</span>" +
+          (canCancel
+            ? '<button type="button" class="btn btn-ghost ' +
+              'remote-job-cancel" data-cancel-job="' + esc(j.id) +
+              '"' + (cancelling ? " disabled" : "") + ">" +
+              (cancelling ? "מבטל…" : "בטל משימה") + "</button>"
+            : "") +
+        "</div>" +
+        '<p class="remote-job-prompt">' + esc(j.prompt || "") +
+          "</p>" +
+        jobOutput("תוצאה", j.result, "result") +
+        jobOutput("שגיאה", j.error, "error") +
+        "</div>";
+    }).join("");
+    setHtml(ctl.el.jobs, html);
   }
   function renderSettingsBox() {
     if (typeof document === "undefined") return;
@@ -332,48 +1033,69 @@
       box.className = "remote-settings-box";
       body.insertBefore(box, body.firstChild);
     }
+    if (!ctl.el || ctl.el.box !== box) buildBox(box);
     var health = lastHealth;
-    var html = "<b>שלט מהטלפון</b>";
-    if (!health) {
-      html += "<p>השרת המקומי לא ענה. הריצו " +
-        "<span dir=\"ltr\">companion/start-companion.bat</span> " +
-        "והשאירו את החלון פתוח, ואז בדקו שוב.</p>";
-    } else if (!health.capabilities || !health.capabilities.remote) {
-      html += "<p>השרת המקומי הוא גרסה ישנה בלי שלט מהטלפון. " +
-        "הריצו <span dir=\"ltr\">update-companion.bat</span> " +
-        "בתיקיית companion כדי לעדכן לגרסה 11.</p>";
-    } else if (health.remote && health.remote.addresses &&
-        health.remote.addresses.length) {
-      html += "<p>פתחו בטלפון את אחת הכתובות, הקלידו את קוד " +
-        "הצימוד פעם אחת, ואז שיתוף ← הוספה למסך הבית. " +
-        "המחשב מריץ את Codex, הטלפון שולט, והספרייה משותפת. " +
-        "מחוץ לבית: התקינו Tailscale במחשב ובטלפון והשתמשו " +
-        "בכתובת ה־Tailscale.</p>";
-      health.remote.addresses.forEach(function (a) {
-        var url = typeof a === "string" ? a : a.url;
-        var label = typeof a === "string" ? "" :
-          (a.tailscale ? " (Tailscale, גם מחוץ לבית)" : " (רשת הבית)");
-        html += '<p dir="ltr" class="remote-address">' + esc(url) +
-          "</p>" + (label ? "<p>" + esc(label) + "</p>" : "");
-      });
-      if (health.remote.pairingCode)
-        html += "<p>קוד צימוד: <b dir=\"ltr\" " +
-          "class=\"remote-pairing-code\">" +
-          esc(health.remote.pairingCode) + "</b></p>";
-    } else if (PS.remoteNeedsPairing && health.pairingRequired) {
-      html += "<p>הטלפון עוד לא צומד למחשב. הקוד מופיע בחלון " +
-        "השרת על המחשב.</p>";
-    } else {
-      html += "<p>הטלפון מחובר למחשב. הספרייה מסונכרנת, " +
-        "והבנייה רצה על המחשב.</p>";
+    var pairing = !!(health && health.pairingRequired);
+    var capable = controlCapable();
+    /* During an update restart (or a momentary drop while a
+       dev job runs) health goes null: keep the controls and
+       the last known state on screen instead of flipping to
+       "disconnected". */
+    var showMain = !pairing &&
+      ((capable && !!health) ||
+        (!health && !!ctl.status && workActive()));
+    var note = "";
+    var noteKind = "";
+    if (ctl.notice) {
+      note = ctl.notice.text;
+      noteKind = ctl.notice.kind;
+    } else if (pairing) {
+      note = "הטלפון עוד לא צומד למחשב. הקלידו את קוד הצימוד " +
+        "מחלון השרת על המחשב, ואז מרכז השליטה ייפתח כאן.";
+      noteKind = "warn";
+    } else if (!health && ctl.updateWatch) {
+      note = "המחשב מתעדכן ומתאתחל. החיבור יחזור מעצמו, " +
+        "ממשיך לבדוק כל כמה שניות…";
+      noteKind = "running";
+    } else if (!health && workActive()) {
+      note = "החיבור למחשב נקטע לרגע. ממשיך לבדוק כל כמה " +
+        "שניות, המשימה ממשיכה על המחשב.";
+      noteKind = "running";
+    } else if (!health) {
+      note = "המחשב לא עונה. ודאו שהוא דולק, שהשרת פועל " +
+        "(חלון השרת פתוח, או הפעלה אוטומטית מותקנת), ושהטלפון " +
+        "על רשת הבית או ש־Tailscale פעיל בשני המכשירים.";
+      noteKind = "error";
+    } else if (!capable) {
+      note = "השרת על המחשב הוא גרסה ישנה" +
+        (health.version ? " (גרסה " + health.version + ")" : "") +
+        " בלי שליטה מהטלפון. צריך עדכון אחרון ידני במחשב: " +
+        "הריצו update-companion.bat בתיקיית companion כדי לעבור " +
+        "לגרסה 12. אחרי העדכון הזה, עדכונים ומשימות פיתוח " +
+        "ייעשו מכאן, מהטלפון.";
+      noteKind = "warn";
+    } else if (ctl.downSince) {
+      note = "החיבור למחשב נקטע לרגע. ממשיך לבדוק…";
+      noteKind = "running";
     }
-    html += '<button type="button" class="btn btn-ghost" ' +
-      'id="remoteProbeBtn">בדוק חיבור למחשב</button>';
-    if (box.innerHTML !== html) {
-      box.innerHTML = html;
-      var btn = box.querySelector("#remoteProbeBtn");
-      if (btn) btn.addEventListener("click", function () { probe(); });
+    ctl.el.note.textContent = note;
+    ctl.el.note.dataset.kind = noteKind;
+    ctl.el.note.classList.toggle("hidden", !note);
+    ctl.el.main.classList.toggle("hidden", !showMain);
+    if (showMain) {
+      renderAddresses();
+      renderFacts();
+      renderUpdate();
+      renderJobs();
+      ctl.el.sendBtn.disabled = ctl.sendingDev;
+      ctl.el.sendBtn.textContent = ctl.sendingDev
+        ? "שולח למחשב…" : "שלח למחשב";
+      ctl.el.devError.textContent = ctl.devError;
+      ctl.el.devError.classList.toggle("hidden", !ctl.devError);
     }
+    /* First capable sighting (or a stale one): pull the full
+       status. Guarded inside, so render never loops. */
+    maybeFetchStatus();
   }
   PS.renderRemoteSettings = renderSettingsBox;
 
@@ -385,10 +1107,20 @@
     setInterval(function () {
       if (typeof document === "undefined" || !document.hidden) probe();
     }, 30000);
-    if (typeof document !== "undefined" && document.addEventListener)
+    if (typeof document !== "undefined" && document.addEventListener) {
       document.addEventListener("visibilitychange", function () {
         if (!document.hidden) probe();
       });
+      /* Opening settings is when the control center must be
+         fresh, not up to 30s stale. The mobile "more" sheet
+         clicks this same button, so one listener covers both. */
+      var settingsBtn = document.getElementById("settingsBtn");
+      if (settingsBtn)
+        settingsBtn.addEventListener("click", function () {
+          renderSettingsBox();
+          probe();
+        });
+    }
   }
   if (typeof document !== "undefined" &&
       document.readyState === "loading")
