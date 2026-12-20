@@ -192,9 +192,9 @@ for (const needle of [
   "presentation-studio-dev-draft",
   "data-cancel-job",
   "שלח למחשב",
-  /* old server: one last manual update to v12, then phone-only */
+  /* old server: one last manual update to v13, then phone-only */
   "update-companion.bat",
-  "לגרסה 12"
+  "לגרסה 13"
 ]) assert(remote.includes(needle), "remote.js missing: " + needle);
 /* The draft textarea is built once with the skeleton; polling
    repaints only the dynamic regions around it. */

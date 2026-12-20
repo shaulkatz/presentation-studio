@@ -50,9 +50,15 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-remote-test-"));
   fs.mkdirSync(path.join(studio, "css"), { recursive: true });
   fs.mkdirSync(path.join(studio, "js"), { recursive: true });
   fs.mkdirSync(path.join(studio, "companion"), { recursive: true });
-  fs.writeFileSync(path.join(studio, "index.html"), "<html>studio</html>");
+  fs.writeFileSync(path.join(studio, "index.html"),
+    '<html><head><meta name="viewport" content="width=device-width">' +
+    '</head><body>studio' +
+    '<script src="js/mobile.js"></script>' +
+    '<script src="js/remote.js"></script></body></html>');
   fs.writeFileSync(path.join(studio, "css", "app.css"), "body{}");
   fs.writeFileSync(path.join(studio, "js", "app.js"), "void 0;");
+  fs.writeFileSync(path.join(studio, "js", "mobile.js"), "void 0;");
+  fs.writeFileSync(path.join(studio, "js", "remote.js"), "void 0;");
   fs.writeFileSync(path.join(studio, "manifest.webmanifest"), "{}");
   fs.writeFileSync(path.join(studio, "companion", "server.js"), "secret");
   fs.writeFileSync(path.join(studio, "companion", ".remote-tokens.json"), "{}");
@@ -89,6 +95,28 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "studio-remote-test-"));
   for (const p of blocked)
     assert.strictEqual(ok(p), null, "static guard blocks " + p);
   console.log("✓ static path guard: studio code only, no traversal/companion");
+
+  /* v13 stale-studio guard: the exact failure on the phone --
+     companion updated, studio copy next to it old, so no
+     pairing screen and a squeezed desktop layout. */
+  assert.strictEqual(lib.studioFreshness(studio).fresh, true);
+  const stale = path.join(tmp, "stale-studio");
+  fs.mkdirSync(path.join(stale, "js"), { recursive: true });
+  fs.mkdirSync(path.join(stale, "css"), { recursive: true });
+  fs.writeFileSync(path.join(stale, "index.html"),
+    "<html><body>old studio, no phone scripts</body></html>");
+  fs.writeFileSync(path.join(stale, "css", "app.css"), "body{}");
+  const staleInfo = lib.studioFreshness(stale);
+  assert.strictEqual(staleInfo.fresh, false);
+  assert.ok(staleInfo.missing.includes("js/remote.js"));
+  assert.ok(staleInfo.missing.includes("js/mobile.js"));
+  const page = lib.staleStudioPage();
+  for (const needle of ['name="viewport"', 'id="code"',
+      "/remote/pair", "/remote/update",
+      "presentation-studio-remote-token", "צימוד למחשב",
+      "עדכן את המחשב עכשיו"])
+    assert.ok(page.includes(needle), "stale page missing: " + needle);
+  console.log("✓ stale studio detected, pairing+update page ready");
 }
 
 {
@@ -397,7 +425,7 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 12);
+    assert.strictEqual(health.version, 13);
     assert.strictEqual(health.capabilities.remote, true);
     assert.strictEqual(health.capabilities.deckSync, true);
     assert.strictEqual(health.remote.enabled, true);
@@ -479,10 +507,11 @@ const children = [];
     const minimal = await (await fetch("http://127.0.0.1:18772/health",
       { headers: { Origin: selfOrigin } })).json();
     assert.deepStrictEqual(Object.keys(minimal).sort(),
-      ["ok", "pairingRequired", "service", "version"],
+      ["ok", "pairingRequired", "service", "studioFresh", "version"],
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
-    assert.strictEqual(minimal.version, 12);
+    assert.strictEqual(minimal.studioFresh, true);
+    assert.strictEqual(minimal.version, 13);
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
       { headers: { Origin: selfOrigin } });
@@ -605,6 +634,88 @@ const children = [];
       "shared decks survive restart too");
     console.log("✓ restart: pairing and decks persist");
 
+    /* --- v13: stale studio copy -> pairing page, not old UI --- */
+    {
+      const staleRoot = path.join(tmp, "stale-http");
+      fs.mkdirSync(path.join(staleRoot, "js"), { recursive: true });
+      fs.mkdirSync(path.join(staleRoot, "css"), { recursive: true });
+      fs.writeFileSync(path.join(staleRoot, "index.html"),
+        "<html><body>OLD DESKTOP STUDIO</body></html>");
+      fs.writeFileSync(path.join(staleRoot, "css", "app.css"), "body{}");
+      const freshZip = path.join(tmp, "fresh-update.zip");
+      fs.writeFileSync(freshZip, makeZip([
+        ["presentation-studio-main/index.html",
+          '<html><head><meta name="viewport" content="width=device-width">' +
+          "</head><body>FRESH STUDIO" +
+          '<script src="js/mobile.js"></script>' +
+          '<script src="js/remote.js"></script></body></html>'],
+        ["presentation-studio-main/js/mobile.js", "void 0;"],
+        ["presentation-studio-main/js/remote.js", "void 0;"],
+        ["presentation-studio-main/css/app.css", "body{}"],
+        ["presentation-studio-main/companion/server.js",
+          "const COMPANION_VERSION = 13;\n"]
+      ]));
+      const staleSrv = startServer(18774, {
+        PRESENTATION_STUDIO_REMOTE_TEST_FORCE_NONLOOPBACK: "1",
+        PRESENTATION_STUDIO_STUDIO_ROOT: staleRoot,
+        PRESENTATION_STUDIO_UPDATE_URL: freshZip,
+        PRESENTATION_STUDIO_UPDATE_NO_RESTART: "1"
+      });
+      children.push(staleSrv);
+      await waitFor(18774, staleSrv);
+      const staleCode = pairingCodeFromLog(staleSrv);
+      const origin74 = "http://127.0.0.1:18774";
+      const stalePage = await fetch("http://127.0.0.1:18774/");
+      assert.strictEqual(stalePage.status, 200);
+      const staleHtml = await stalePage.text();
+      assert.ok(!staleHtml.includes("OLD DESKTOP STUDIO"),
+        "old studio is never served to the phone");
+      assert.ok(staleHtml.includes("צימוד למחשב") &&
+        staleHtml.includes('id="code"'),
+        "pairing screen is served instead");
+      const staleHealth = await (await fetch(
+        "http://127.0.0.1:18774/health",
+        { headers: { Origin: origin74 } })).json();
+      assert.strictEqual(staleHealth.pairingRequired, true);
+      assert.strictEqual(staleHealth.studioFresh, false);
+      const stalePair = await fetch(
+        "http://127.0.0.1:18774/remote/pair", {
+          method: "POST",
+          headers: { Origin: origin74,
+            "Content-Type": "application/json" },
+          body: JSON.stringify({ code: staleCode })
+        });
+      assert.strictEqual(stalePair.status, 200,
+        "pairing works from the stale-studio page");
+      assert.ok(staleSrv.log.includes("WARNING: the studio files"),
+        "companion window warns about the old studio copy");
+      /* Full recovery exactly as on his phone: pair on the
+         built-in page, tap update, fresh studio takes over. */
+      const staleToken = (await stalePair.json()).token;
+      const auth74 = { Origin: origin74,
+        "x-ps-remote-token": staleToken,
+        "Content-Type": "application/json" };
+      const staleUpdate = await fetch(
+        "http://127.0.0.1:18774/remote/update",
+        { method: "POST", headers: auth74, body: "{}" });
+      assert.strictEqual(staleUpdate.status, 202);
+      let fresh = false;
+      for (let i = 0; i < 50 && !fresh; i++) {
+        const h = await (await fetch("http://127.0.0.1:18774/health",
+          { headers: auth74 })).json();
+        fresh = h.studioFresh === true;
+        if (!fresh) await new Promise((r) => setTimeout(r, 100));
+      }
+      assert.strictEqual(fresh, true,
+        "phone update installs the fresh studio");
+      const freshPage = await (await fetch(
+        "http://127.0.0.1:18774/")).text();
+      assert.ok(freshPage.includes("FRESH STUDIO"),
+        "after update the real studio is served");
+      console.log("✓ stale studio: pairing page, pair, update, fresh studio");
+      staleSrv.kill("SIGTERM");
+    }
+
     /* --- v12: status, dev task, self-update from the phone --- */
     {
       const fakeCodex = path.join(tmp, "fake-codex");
@@ -676,7 +787,7 @@ const children = [];
       const status = await (await fetch(
         "http://127.0.0.1:18773/remote/status",
         { headers: auth73 })).json();
-      assert.strictEqual(status.version, 12);
+      assert.strictEqual(status.version, 13);
       assert.strictEqual(status.pairingCode, taskCode,
         "paired phone sees the pairing code");
       assert.ok(Array.isArray(status.addresses),

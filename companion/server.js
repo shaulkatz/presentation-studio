@@ -11,6 +11,16 @@
  * Workers AI, because api.cloudflare.com does not provide the CORS
  * headers a browser page needs.
  *
+ * v13: stale-studio guard. update-companion.bat used to update
+ * only companion/, so a phone could be served an old studio copy
+ * from the folder above companion/ -- desktop layout squeezed on
+ * the phone and no pairing screen at all, because the old copy
+ * predates js/remote.js and js/mobile.js. The updater now also
+ * updates the studio files next to companion/, and the server
+ * itself detects a stale copy and serves a built-in phone
+ * pairing + update page instead of the old studio, so pairing
+ * and a phone-triggered update always work.
+ *
  * v12: phone task remote. A paired phone can see the addresses
  * and pairing code, trigger a self-update of the computer (download
  * the latest studio+companion from GitHub, back up, apply, restart
@@ -103,7 +113,7 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 12;
+const COMPANION_VERSION = 13;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -448,6 +458,148 @@ function serveStaticFile(req, res, file) {
   return true;
 }
 
+/* ---- stale-studio guard (v13) ----
+   The phone is served the studio copy in the folder above
+   companion/. If that copy predates the phone remote (no
+   js/remote.js / js/mobile.js), the phone got a squeezed
+   desktop layout and no pairing screen, while /health still
+   said pairingRequired -- a dead end. Detect that copy and
+   serve a built-in pairing + update page instead: pair with
+   the code from this window, tap update, the self-update
+   installs the current studio, and the page reloads into it. */
+function studioFreshness(root) {
+  const base = path.resolve(root || STUDIO_ROOT);
+  const missing = [];
+  let index = "";
+  try {
+    index = fs.readFileSync(path.join(base, "index.html"), "utf8");
+  } catch (_) {
+    missing.push("index.html");
+  }
+  if (index) {
+    if (!index.includes("js/remote.js")) missing.push("js/remote.js");
+    if (!index.includes("js/mobile.js")) missing.push("js/mobile.js");
+    if (!/name="viewport"/.test(index)) missing.push("viewport");
+  }
+  for (const rel of ["js/remote.js", "js/mobile.js", "css/app.css"]) {
+    if (!existingFile(path.join(base, ...rel.split("/"))))
+      missing.push(rel);
+  }
+  return { fresh: missing.length === 0, missing };
+}
+
+function staleStudioPage() {
+  return "<!doctype html><html lang=\"he\" dir=\"rtl\"><head>" +
+    "<meta charset=\"utf-8\">" +
+    "<meta name=\"viewport\" content=\"width=device-width, " +
+    "initial-scale=1, viewport-fit=cover\">" +
+    "<title>צימוד למחשב — סטודיו מצגות</title><style>" +
+    "*{box-sizing:border-box}body{margin:0;min-height:100dvh;" +
+    "display:grid;place-items:center;padding:20px;" +
+    "background:#101218;color:#e8eaf2;" +
+    "font-family:system-ui,-apple-system,'Segoe UI',sans-serif}" +
+    ".card{width:min(440px,100%);background:#1a1d29;" +
+    "border:1px solid #343952;border-radius:20px;" +
+    "padding:28px 24px;text-align:center}" +
+    "h1{font-size:24px;margin:0 0 12px}" +
+    "p{color:#a7abc0;font-size:16px;line-height:1.7;margin:0 0 16px}" +
+    "input{width:100%;min-height:72px;text-align:center;direction:ltr;" +
+    "font-size:36px;font-weight:800;letter-spacing:.35em;" +
+    "text-indent:.35em;border-radius:14px;background:#101218;" +
+    "border:1.5px solid #343952;color:#f0d48a;margin-bottom:14px}" +
+    "button{width:100%;min-height:58px;font-size:18px;font-weight:800;" +
+    "border:none;border-radius:14px;background:#d4a94e;color:#191204}" +
+    "button:disabled{opacity:.55}" +
+    ".err{color:#ffb4b4;background:rgba(195,59,46,.14);" +
+    "border:1px solid rgba(255,138,138,.45);border-radius:10px;" +
+    "padding:10px 14px;font-size:15px}" +
+    ".hidden{display:none}</style></head><body><main class=\"card\">" +
+    "<h1>צימוד למחשב</h1>" +
+    "<p id=\"lead\">קבצי הסטודיו על המחשב ישנים, לכן אין כאן עדיין " +
+    "מסך צימוד וממשק טלפון. הקלידו את קוד הצימוד בן 6 הספרות " +
+    "מחלון השרת על המחשב, ואז עדכנו את המחשב מכאן. אחרי העדכון " +
+    "הסטודיו ייפתח כאן בממשק טלפון מלא.</p>" +
+    "<input id=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" " +
+    "maxlength=\"6\" placeholder=\"000000\" aria-label=\"קוד צימוד\">" +
+    "<p id=\"error\" class=\"err hidden\"></p>" +
+    "<button id=\"go\" type=\"button\">צמד למחשב</button>" +
+    "<button id=\"update\" type=\"button\" class=\"hidden\">" +
+    "עדכן את המחשב עכשיו</button>" +
+    "<p id=\"status\"></p></main><script>" +
+    "var KEY='presentation-studio-remote-token';" +
+    "var code=document.getElementById('code')," +
+    "go=document.getElementById('go')," +
+    "upd=document.getElementById('update')," +
+    "err=document.getElementById('error')," +
+    "status=document.getElementById('status')," +
+    "lead=document.getElementById('lead');" +
+    "function token(){try{return localStorage.getItem(KEY)||''}" +
+    "catch(e){return ''}}" +
+    "function fail(t){err.textContent=t;err.classList.remove('hidden')}" +
+    "function health(){var h={};var t=token();" +
+    "if(t)h['x-ps-remote-token']=t;" +
+    "return fetch('/health',{headers:h}).then(function(r){return r.json()})}" +
+    "function readyToUpdate(){" +
+    "code.classList.add('hidden');go.classList.add('hidden');" +
+    "err.classList.add('hidden');upd.classList.remove('hidden');" +
+    "lead.textContent='הטלפון מצומד למחשב. עכשיו עדכנו את המחשב " +
+    "מכאן, והסטודיו החדש ייפתח כאן מעצמו.'}" +
+    "health().then(function(h){" +
+    "if(h.studioFresh){location.reload();return}" +
+    "if(!h.pairingRequired)readyToUpdate();" +
+    "}).catch(function(){});" +
+    "go.addEventListener('click',function(){" +
+    "var c=code.value.replace(/\\D/g,'');" +
+    "if(c.length!==6){fail('הקוד הוא 6 ספרות, כמו בחלון השרת על המחשב.');return}" +
+    "go.disabled=true;go.textContent='מצמד…';" +
+    "fetch('/remote/pair',{method:'POST'," +
+    "headers:{'Content-Type':'application/json'}," +
+    "body:JSON.stringify({code:c})})" +
+    ".then(function(r){return r.json().then(function(d){" +
+    "return{ok:r.ok,data:d}})})" +
+    ".then(function(out){" +
+    "if(out.ok&&out.data.token){" +
+    "try{localStorage.setItem(KEY,out.data.token)}catch(e){}" +
+    "readyToUpdate();return}" +
+    "go.disabled=false;go.textContent='צמד למחשב';" +
+    "fail((out.data&&out.data.error)||'הצימוד נכשל. בדקו את הקוד ונסו שוב.');" +
+    "}).catch(function(){go.disabled=false;" +
+    "go.textContent='צמד למחשב';" +
+    "fail('המחשב לא ענה. ודאו שחלון השרת פתוח ושהטלפון על אותה רשת.');});" +
+    "});" +
+    "code.addEventListener('keydown',function(e){" +
+    "if(e.key==='Enter')go.click()});" +
+    "upd.addEventListener('click',function(){" +
+    "upd.disabled=true;upd.textContent='מעדכן את המחשב…';" +
+    "status.textContent='השרת יתאתחל באמצע העדכון, זה צפוי. '+" +
+    "'המסך יתעדכן מעצמו כשהסטודיו החדש מוכן.';" +
+    "var h={'Content-Type':'application/json'};var t=token();" +
+    "if(t)h['x-ps-remote-token']=t;" +
+    "fetch('/remote/update',{method:'POST',headers:h,body:'{}'})" +
+    ".catch(function(){});" +
+    "var tries=0;var timer=setInterval(function(){tries++;" +
+    "health().then(function(hh){" +
+    "if(hh.studioFresh){clearInterval(timer);location.reload()}" +
+    "}).catch(function(){});" +
+    "if(tries>80){clearInterval(timer);upd.disabled=false;" +
+    "upd.textContent='עדכן את המחשב עכשיו';" +
+    "fail('העדכון לוקח יותר מהרגיל. בדקו שהמחשב דולק וחלון השרת פתוח, ורעננו את הדף.');}" +
+    "},3000);});" +
+    "</script></body></html>";
+}
+
+function serveStaleStudioPage(req, res) {
+  const html = staleStudioPage();
+  res.writeHead(200, Object.assign({
+    "Content-Type": "text/html; charset=utf-8",
+    "Content-Length": Buffer.byteLength(html),
+    "Cache-Control": "no-store"
+  }, corsHeaders(req)));
+  if (req.method === "HEAD") { res.end(); return true; }
+  res.end(html);
+  return true;
+}
+
 /* ---- shared deck library ----
    One JSON record per deck under companion/decks/<id>.json:
    {id,title,updatedAt,slideCount,kind,deck}. Computer and phone
@@ -553,7 +705,8 @@ function healthForRequest(health, access) {
       ok: true,
       service: "presentation-studio-companion",
       version: COMPANION_VERSION,
-      pairingRequired: true
+      pairingRequired: true,
+      studioFresh: studioFreshness().fresh
     };
   }
   const remote = {
@@ -567,7 +720,9 @@ function healthForRequest(health, access) {
      another device. An unpaired remote device never sees it;
      its health stays minimal. */
   if (access.authorized) remote.pairingCode = PAIRING_CODE;
-  return Object.assign({}, health, { remote });
+  remote.studioFresh = studioFreshness().fresh;
+  return Object.assign({}, health, { remote,
+    studioFresh: remote.studioFresh });
 }
 
 function existingFile(file) {
@@ -2284,6 +2439,14 @@ const server = http.createServer(async (req, res) => {
        Public code, no token; resolveStaticPath keeps companion/,
        token hashes and decks unreachable. */
     if (req.method === "GET" || req.method === "HEAD") {
+      /* Stale studio copy next to companion/: never serve the
+         squeezed desktop layout with no pairing screen. The
+         built-in page pairs and updates the computer instead. */
+      if ((url.pathname === "/" || url.pathname === "/index.html") &&
+          !studioFreshness().fresh) {
+        serveStaleStudioPage(req, res);
+        return;
+      }
       const staticFile = resolveStaticPath(url.pathname);
       if (staticFile && serveStaticFile(req, res, staticFile)) return;
       if (staticFile && url.pathname !== "/") {
@@ -2591,6 +2754,16 @@ if (require.main === module) {
     } else {
       console.log("מצב מקומי בלבד (PRESENTATION_STUDIO_REMOTE=0): הטלפון לא יוכל להתחבר.");
     }
+    const freshness = studioFreshness();
+    if (!freshness.fresh) {
+      console.log("");
+      console.log("WARNING: the studio files next to companion/ are OLD");
+      console.log("(missing: " + freshness.missing.join(", ") + ").");
+      console.log("The phone will get a pairing + update page instead");
+      console.log("of the old studio. Pair, tap update on the phone, or");
+      console.log("run update-companion.bat again to refresh everything.");
+      console.log("");
+    }
     const health = await refreshHealth();
     console.log(health.codex.message);
     if (health.codex.path) console.log("Codex:", health.codex.path);
@@ -2640,6 +2813,8 @@ module.exports = {
   deckMetadata,
   createDeckStore,
   healthForRequest,
+  studioFreshness,
+  staleStudioPage,
   /* v12 phone task remote, exported for tests */
   ensureAutostart,
   autostartLauncherContent,

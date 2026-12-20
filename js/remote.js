@@ -93,6 +93,7 @@
         } else {
           setStatus("המחשב מחובר, Codex לא מוכן", "warn");
         }
+        if (!health.pairingRequired) hidePairing();
         renderSettingsBox();
         maybeFetchStatus();
         return health;
@@ -108,6 +109,12 @@
 
   /* ---- pairing overlay (phone, first time) ---- */
   var pairingShown = false;
+  function hidePairing() {
+    if (!pairingShown || typeof document === "undefined") return;
+    var overlay = document.querySelector(".remote-pair-overlay");
+    if (overlay) overlay.remove();
+    pairingShown = false;
+  }
   function showPairing() {
     if (pairingShown || typeof document === "undefined") return;
     pairingShown = true;
@@ -1071,7 +1078,7 @@
         (health.version ? " (גרסה " + health.version + ")" : "") +
         " בלי שליטה מהטלפון. צריך עדכון אחרון ידני במחשב: " +
         "הריצו update-companion.bat בתיקיית companion כדי לעבור " +
-        "לגרסה 12. אחרי העדכון הזה, עדכונים ומשימות פיתוח " +
+        "לגרסה 13. אחרי העדכון הזה, עדכונים ומשימות פיתוח " +
         "ייעשו מכאן, מהטלפון.";
       noteKind = "warn";
     } else if (ctl.downSince) {
@@ -1100,6 +1107,11 @@
   PS.renderRemoteSettings = renderSettingsBox;
 
   function start() {
+    /* Served by the companion to a phone with no token: the
+       pairing screen is the first thing seen, immediately,
+       not only after a health probe round-trip. The probe
+       below removes it if pairing turns out not to be needed. */
+    if (PS.remoteNeedsPairing && !PS.remoteToken()) showPairing();
     renderSettingsBox();
     probe().then(function (health) {
       if (health && !health.pairingRequired) syncLibraryFromRemote();
