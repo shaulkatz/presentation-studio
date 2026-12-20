@@ -307,7 +307,7 @@
   PS.COMPANION_STAGED_UPDATE_HINT =
     "השרת המקומי שפועל הוא גרסה ישנה בלי בנייה בשלבים ובלי בחירת " +
     "מודל Codex. הריצו update-companion.bat בתיקיית companion כדי " +
-    "לעדכן לגרסה 13, והשאירו את החלון פתוח. בינתיים הבנייה " +
+    "לעדכן לגרסה 14, והשאירו את החלון פתוח. בינתיים הבנייה " +
     "בשלבים עוברת למודל ה־API.";
   /* Why Codex cannot build/edit from scratch right now, in words
      the user can act on, or null when it can. The old generic

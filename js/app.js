@@ -815,7 +815,7 @@
         ? PS.recentDesignFingerprints(4) : Promise.resolve([]))
       .catch(function () { return []; })
       .then(function (previousDesigns) {
-        return PS.aiBuildDeck({
+        var buildOpts = {
         previousDesigns: previousDesigns,
         buildMode: buildMode,
         planner: planner,
@@ -853,7 +853,26 @@
             progress.classList.remove("hidden");
           }
         }
-        });
+        };
+        /* Served by the paired computer: the build runs ON the
+           computer to completion, detached from this phone, and
+           the deck lands in the shared library. A disconnect,
+           screen lock or app switch no longer kills it. An old
+           companion without the route falls back to building
+           here, with the update note in the status line. */
+        if (PS.remoteServedByCompanion && PS.buildDeckOnComputer)
+          return PS.buildDeckOnComputer(buildOpts, buildOpts.onStatus)
+            .catch(function (err) {
+              if (err && err.code === "SERVER_BUILD_UNSUPPORTED") {
+                buildOpts.onStatus("השרת על המחשב ישן, בונה כאן " +
+                  "בינתיים. עדכנו אותו מהטלפון: הגדרות ← שלט " +
+                  "מהטלפון ← עדכן את המחשב עכשיו, כדי שהבנייה " +
+                  "תרוץ על המחשב גם אם הטלפון מתנתק.");
+                return PS.aiBuildDeck(buildOpts);
+              }
+              throw err;
+            });
+        return PS.aiBuildDeck(buildOpts);
       }).then(function (deck) {
         PS.pushHistory();
         PS.state.deck = deck;

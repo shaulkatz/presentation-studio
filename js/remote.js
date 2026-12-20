@@ -68,6 +68,7 @@
 
   /* ---- connection status (pill in the phone top bar) ---- */
   var lastHealth = null;
+  var lastLibrarySyncAt = 0;
   function setStatus(text, state) {
     if (PS.setRemoteStatus) PS.setRemoteStatus(text, state);
   }
@@ -96,6 +97,15 @@
         if (!health.pairingRequired) hidePairing();
         renderSettingsBox();
         maybeFetchStatus();
+        /* Shared library, both ways: a deck built or edited on
+           the computer appears here, and the other way round,
+           without reopening the studio. Throttled; the library
+           list itself also merges remote metadata on open. */
+        if (!health.pairingRequired &&
+            Date.now() - lastLibrarySyncAt > 60000) {
+          lastLibrarySyncAt = Date.now();
+          syncLibraryFromRemote();
+        }
         return health;
       })
       .catch(function () {
@@ -323,6 +333,154 @@
       return origDelete(id);
     };
   }
+
+  /* ---- server-side build (companion v14) ----
+     The phone submits the brief once; the computer runs the
+     whole staged build detached and saves the deck into the
+     shared library. This side only polls short status
+     requests. A disconnect, screen lock or app switch is a
+     reconnect, never a failed build: polling keeps going, and
+     if the app was closed entirely, start() reattaches to the
+     stored job and reports the finished deck. */
+  var BUILD_JOB_KEY = "presentation-studio-build-job";
+  function storeBuildJob(id) {
+    try {
+      if (id) localStorage.setItem(BUILD_JOB_KEY, id);
+      else localStorage.removeItem(BUILD_JOB_KEY);
+    } catch (e) {}
+  }
+  function storedBuildJob() {
+    try { return localStorage.getItem(BUILD_JOB_KEY) || ""; }
+    catch (e) { return ""; }
+  }
+  function pollBuildJob(id, onStatus) {
+    var reconnecting = false;
+    function poll() {
+      return remoteFetch("/remote/build/" + encodeURIComponent(id),
+        { method: "GET" }, 8000)
+        .then(function (res) {
+          return res.json().catch(function () { return null; })
+            .then(function (data) { return { res: res, data: data }; });
+        })
+        .then(function (out) {
+          if (out.res.status === 404) {
+            storeBuildJob("");
+            var gone = new Error((out.data && out.data.error) ||
+              "משימת הבנייה לא נמצאה על המחשב.");
+            gone.code = "BUILD_JOB_NOT_FOUND";
+            gone.terminal = true;
+            throw gone;
+          }
+          if (!out.res.ok || !out.data || !out.data.job)
+            throw new Error("build status " + out.res.status);
+          reconnecting = false;
+          var job = out.data.job;
+          if (job.state === "done") {
+            storeBuildJob("");
+            if (onStatus) onStatus("המצגת נבנתה על המחשב, טוען אותה מהספרייה המשותפת…");
+            return syncLibraryFromRemote().then(function () {
+              return PS.loadDeckById(job.deckId);
+            }).then(function (deck) {
+              if (!deck) {
+                var loadErr = new Error("המצגת נבנתה על המחשב ונשמרה " +
+                  "בספרייה המשותפת, אבל לא הצלחתי לטעון אותה כאן. " +
+                  "פתחו אותה מהספרייה (מצגות אחרונות).");
+                loadErr.terminal = true;
+                throw loadErr;
+              }
+              if (job.planner && !deck.planner) deck.planner = job.planner;
+              if (job.needsCompletion) {
+                deck.needsCompletion = true;
+                deck.requestedSlideCount = job.requestedSlideCount;
+              }
+              return deck;
+            });
+          }
+          if (job.state === "failed") {
+            storeBuildJob("");
+            var failed = new Error(job.error ||
+              "הבנייה על המחשב נכשלה.");
+            failed.terminal = true;
+            failed.needsCompletion = !!job.needsCompletion;
+            failed.requestedSlideCount = job.requestedSlideCount;
+            throw failed;
+          }
+          if (onStatus && job.statusText) onStatus(job.statusText);
+          return new Promise(function (resolve) {
+            setTimeout(resolve, 2500);
+          }).then(poll);
+        })
+        .catch(function (err) {
+          /* Terminal outcomes (done-but-unloadable, failed,
+             job gone) end the poll; only transport failures
+             reconnect. */
+          if (err && err.terminal) throw err;
+          /* Network drop / server restarting / phone locked:
+             the build keeps running on the computer. Keep
+             polling and say so, instead of dying with
+             "local server unavailable". */
+          if (!reconnecting) {
+            reconnecting = true;
+            if (onStatus) onStatus("החיבור למחשב נקטע לרגע. הבנייה " +
+              "ממשיכה על המחשב עד הסוף, מתחבר מחדש…");
+          }
+          return new Promise(function (resolve) {
+            setTimeout(resolve, 4000);
+          }).then(poll);
+        });
+    }
+    return poll();
+  }
+  PS.buildDeckOnComputer = function (opts, onStatus) {
+    var serializable = {};
+    Object.keys(opts || {}).forEach(function (key) {
+      if (typeof opts[key] !== "function") serializable[key] = opts[key];
+    });
+    if (onStatus) onStatus("שולח את הבנייה למחשב. היא תרוץ שם עד " +
+      "הסוף גם אם הטלפון יתנתק…");
+    return remoteFetch("/remote/build", {
+      method: "POST", body: JSON.stringify({ opts: serializable })
+    }, 30000).then(function (res) {
+      return res.json().catch(function () { return null; })
+        .then(function (data) { return { res: res, data: data }; });
+    }).then(function (out) {
+      if (out.res.status === 404) {
+        var old = new Error("השרת על המחשב הוא גרסה ישנה בלי בנייה " +
+          "על המחשב. עדכנו אותו מהטלפון: הגדרות ← שלט מהטלפון ← " +
+          "עדכן את המחשב עכשיו.");
+        old.code = "SERVER_BUILD_UNSUPPORTED";
+        throw old;
+      }
+      if (!out.res.ok || !out.data || !out.data.job)
+        throw new Error((out.data && out.data.error) ||
+          "המחשב סירב לקבל את הבנייה (שגיאה " + out.res.status + ").");
+      storeBuildJob(out.data.job.id);
+      return pollBuildJob(out.data.job.id, onStatus);
+    }).catch(function (err) {
+      if (err && err.code === "SERVER_BUILD_UNSUPPORTED") throw err;
+      if (err instanceof TypeError)
+        throw new Error("המחשב לא ענה לשליחת הבנייה. ודאו שהוא דולק, " +
+          "לא במצב שינה, ושהטלפון על רשת הבית או ש־Tailscale פעיל " +
+          "בשני המכשירים, ונסו שוב. הבקשה נשמרה במסך.");
+      throw err;
+    });
+  };
+  /* Reattach after the app was closed mid-build: the deck is
+     built on the computer either way and saved to the shared
+     library; here we only report it and pull it in. */
+  function resumeBuildJob() {
+    var id = storedBuildJob();
+    if (!id) return;
+    pollBuildJob(id, null).then(function (deck) {
+      if (PS.toast) PS.toast("המצגת שנבנתה על המחשב מוכנה בספרייה: " +
+        (deck.title || "מצגת") + " (" +
+        (deck.slides ? deck.slides.length : 0) + " שקופיות).", 7000);
+    }).catch(function (err) {
+      if (err && err.code !== "BUILD_JOB_NOT_FOUND" && PS.toast)
+        PS.toast(err.message || "הבנייה על המחשב נכשלה.", 7000);
+    });
+  }
+
   /* ---- settings: phone control center for the PC ----
    * Inside the existing settings box: the addresses and pairing
    * code (visible on a paired phone too, so another device can
@@ -1078,7 +1236,8 @@
         (health.version ? " (גרסה " + health.version + ")" : "") +
         " בלי שליטה מהטלפון. צריך עדכון אחרון ידני במחשב: " +
         "הריצו update-companion.bat בתיקיית companion כדי לעבור " +
-        "לגרסה 13. אחרי העדכון הזה, עדכונים ומשימות פיתוח " +
+        "לגרסה 14. אחרי העדכון הזה, עדכונים, משימות פיתוח ובנייה " +
+        "על המחשב " +
         "ייעשו מכאן, מהטלפון.";
       noteKind = "warn";
     } else if (ctl.downSince) {
@@ -1114,7 +1273,10 @@
     if (PS.remoteNeedsPairing && !PS.remoteToken()) showPairing();
     renderSettingsBox();
     probe().then(function (health) {
-      if (health && !health.pairingRequired) syncLibraryFromRemote();
+      if (health && !health.pairingRequired) {
+        syncLibraryFromRemote();
+        resumeBuildJob();
+      }
     });
     setInterval(function () {
       if (typeof document === "undefined" || !document.hidden) probe();

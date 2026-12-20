@@ -11,6 +11,19 @@
  * Workers AI, because api.cloudflare.com does not provide the CORS
  * headers a browser page needs.
  *
+ * v14: server-side deck builds. A paired phone submits the build
+ * brief once (POST /remote/build) and this computer runs the whole
+ * staged build to completion -- learning, narrative, design
+ * thinking, HTML design, quality controls, illustrations -- even
+ * if the phone disconnects, locks, or closes the app mid-build.
+ * The finished deck is saved into the shared library
+ * (companion/decks/), so it appears on the computer and on the
+ * phone; the phone only polls short status requests and can
+ * reattach to the job when it comes back. Before this, the phone
+ * browser orchestrated the build over minutes-long fetches, so a
+ * disconnect aborted the Codex run and the build died with
+ * "local server unavailable" while this server was serving it.
+ *
  * v13: stale-studio guard. update-companion.bat used to update
  * only companion/, so a phone could be served an old studio copy
  * from the folder above companion/ -- desktop layout squeezed on
@@ -54,6 +67,7 @@ const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
 const { spawn } = require("child_process");
+const vm = require("vm");
 
 const REMOTE_ENABLED = process.env.PRESENTATION_STUDIO_REMOTE !== "0";
 const HOST = REMOTE_ENABLED ? "0.0.0.0" : "127.0.0.1";
@@ -113,7 +127,7 @@ const PLAN_TIMEOUT_MS = Number(process.env.PRESENTATION_STUDIO_PLAN_TIMEOUT_MS |
    plasticine, not the previous realistic anatomical render),
    and image harvesting only accepts this run's own output,
    never a previous job's image from a global scan. */
-const COMPANION_VERSION = 13;
+const COMPANION_VERSION = 14;
 const DEFAULT_CODEX_MODEL = "gpt-6.3-astra";
 const CODEX_EFFORTS = new Set([
   "minimal", "low", "medium", "high", "xhigh", "max"
@@ -907,7 +921,7 @@ function quickHealth() {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true, remoteUpdate: true, devTasks: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true, remoteUpdate: true, devTasks: true, serverBuild: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -978,7 +992,7 @@ async function codexHealth(force) {
     ok: true,
     service: "presentation-studio-companion",
     version: COMPANION_VERSION,
-    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true, remoteUpdate: true, devTasks: true },
+    capabilities: { illustrate: true, fastIllustrate: true, plan: true, buildHtml: true, fragmentEdit: true, stagedBuild: true, codexModel: true, cloudflareProxy: true, remote: true, deckSync: true, remoteUpdate: true, devTasks: true, serverBuild: true },
     codex: {
       found: !!codexPath,
       path: codexPath || null,
@@ -1951,13 +1965,31 @@ let updateJob = { state: "idle", message: "לא הופעל עדכון מהטלפ
   fromVersion: COMPANION_VERSION, toVersion: null };
 let devJobs = [];
 const devAborters = new Map();
+let buildJobs = [];
+function publicBuildJob(job) {
+  return {
+    id: job.id, state: job.state,
+    request: String(job.request || "").slice(0, 300),
+    statusText: job.statusText || "",
+    createdAt: job.createdAt, startedAt: job.startedAt || null,
+    finishedAt: job.finishedAt || null,
+    deckId: job.deckId || null, title: job.title || "",
+    slideCount: job.slideCount || 0,
+    planner: job.planner || "",
+    needsCompletion: !!job.needsCompletion,
+    requestedSlideCount: job.requestedSlideCount || null,
+    error: job.error || ""
+  };
+}
 function saveJobs() {
   if (require.main !== module) return; /* unit tests import, not serve */
   try {
     fs.mkdirSync(path.dirname(JOBS_FILE), { recursive: true });
     const tmp = JOBS_FILE + ".tmp-" + process.pid;
     fs.writeFileSync(tmp, JSON.stringify(
-      { updateJob, devJobs: devJobs.slice(0, 20) }, null, 2));
+      { updateJob, devJobs: devJobs.slice(0, 20),
+        buildJobs: buildJobs.slice(0, 20).map(publicBuildJob) },
+      null, 2));
     fs.renameSync(tmp, JOBS_FILE);
   } catch (_) { /* job state is a convenience, never fatal */ }
 }
@@ -1967,6 +1999,7 @@ function loadJobs() {
     if (data.updateJob && typeof data.updateJob === "object")
       updateJob = Object.assign({}, updateJob, data.updateJob);
     if (Array.isArray(data.devJobs)) devJobs = data.devJobs;
+    if (Array.isArray(data.buildJobs)) buildJobs = data.buildJobs;
   } catch (_) { /* first run */ }
   /* A job that was running when the server stopped (self-update
      restart included) did not finish; say so instead of leaving
@@ -1983,6 +2016,15 @@ function loadJobs() {
     if (job.state === "running" || job.state === "queued") {
       job.state = "failed";
       job.error = "השרת הופעל מחדש באמצע המשימה, היא לא הושלמה.";
+      job.finishedAt = job.finishedAt || Date.now();
+      changed = true;
+    }
+  }
+  for (const job of buildJobs) {
+    if (job.state === "running" || job.state === "queued") {
+      job.state = "failed";
+      job.error = "השרת הופעל מחדש באמצע הבנייה, היא לא הושלמה. " +
+        "אפשר לבנות שוב; הבקשה נשמרה במסך הבנייה.";
       job.finishedAt = job.finishedAt || Date.now();
       changed = true;
     }
@@ -2012,6 +2054,7 @@ function remoteStatus() {
     },
     update: updateJob,
     devJobs: devJobs.slice(0, 20).map(publicDevJob),
+    buildJobs: buildJobs.slice(0, 20).map(publicBuildJob),
     autostart: autostartStatus
   };
 }
@@ -2146,6 +2189,183 @@ function cancelDevTask(id) {
       saveJobs();
     }
   }
+  return job;
+}
+
+
+/* ---- server-side deck builds (v14) ----
+   The phone used to orchestrate the whole build in its browser:
+   four thinking stages, HTML design, quality controls and
+   illustrations, each a minutes-long fetch to this server. A
+   phone disconnect (screen lock, app switch, network blip,
+   Safari killing a long fetch) aborted the fetch, this server
+   killed the Codex child on socket close, and the build died
+   with "local server unavailable" while the server was visibly
+   serving the studio. Now the phone submits the brief once and
+   this computer runs the studio's own build engine (the same
+   js/ modules, in a vm context) to completion, detached from
+   the phone connection. The finished deck lands in the shared
+   library, so it appears on the computer and on the phone.
+   The phone polls short status requests; a failed poll is a
+   reconnect, never a failed build. */
+const BUILD_ENGINE_FILES = [
+  "js/themes.js", "js/model.js", "js/generator.js",
+  "js/style-guide.js", "js/visual-story.js", "js/free-style.js",
+  "js/self-review.js", "js/free-illustrations.js", "js/scratch.js",
+  "js/sources.js", "js/style-library.js", "js/ai.js", "js/media.js"
+];
+/* Only these build options cross from the phone. Functions
+   (onStatus/onProgress) and anything else stay behind; API keys
+   are used in memory for the fallback path and never stored. */
+const BUILD_OPTION_FIELDS = [
+  "previousDesigns", "buildMode", "planner", "provider", "apiKey",
+  "request", "slideCount", "model", "codexModel", "codexEffort",
+  "themeKey", "styleMode", "audience", "sources", "sourceScope",
+  "styleGuidance", "libraryStyleId", "selfReview", "visualMode",
+  "imageModel", "imageApiKey", "freeIllustration", "seed"
+];
+function loadStudioEngine(opts) {
+  const storage = new Map();
+  const free = (opts && opts.freeIllustration) || {};
+  const seedStorage = {
+    "presentation-studio-cloudflare-account-id": free.cloudflareAccountId,
+    "presentation-studio-cloudflare-token": free.cloudflareToken,
+    "presentation-studio-cloudflare-model": free.cloudflareModel,
+    "presentation-studio-cloudflare-worker-url": free.cloudflareWorkerUrl
+  };
+  for (const key of Object.keys(seedStorage))
+    if (seedStorage[key]) storage.set(key, String(seedStorage[key]));
+  const context = {
+    console, setTimeout, clearTimeout, setInterval, clearInterval,
+    Promise, AbortController, fetch, URL, TextEncoder, TextDecoder,
+    btoa, atob,
+    localStorage: {
+      getItem: (k) => storage.has(k) ? storage.get(k) : null,
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: (k) => storage.delete(k)
+    },
+    /* No DOM on the computer build: illustration background
+       blending and other canvas paths check for document/Image
+       and degrade to the unblended image, exactly as in tests. */
+    document: { getElementById: () => null, querySelectorAll: () => [] }
+  };
+  context.window = context;
+  context.globalThis = context;
+  vm.createContext(context);
+  for (const rel of BUILD_ENGINE_FILES) {
+    const file = path.join(STUDIO_ROOT, ...rel.split("/"));
+    if (!existingFile(file))
+      throw new Error("קבצי הסטודיו על המחשב חסרים (" + rel +
+        "). עדכנו את המחשב מהטלפון (הגדרות ← שלט מהטלפון) ונסו שוב.");
+    vm.runInContext(fs.readFileSync(file, "utf8"), context,
+      { filename: rel });
+  }
+  if (!context.PS || typeof context.PS.aiBuildDeck !== "function")
+    throw new Error("מנוע הבנייה של הסטודיו לא נטען על המחשב. " +
+      "עדכנו את המחשב מהטלפון ונסו שוב.");
+  return context.PS;
+}
+async function runBuildJob(job, rawOpts) {
+  const opts = {};
+  for (const field of BUILD_OPTION_FIELDS)
+    if (rawOpts && rawOpts[field] !== undefined)
+      opts[field] = rawOpts[field];
+  if (!String(opts.request || "").trim()) {
+    const err = new Error("כתבו מה לבנות — למשל: מצגת שמסבירה את בסיס החשמל.");
+    err.status = 400; err.code = "NO_BUILD_REQUEST";
+    throw err;
+  }
+  /* Right after a restart/update the Codex login probe may not
+     have landed yet, and quick health reads "not logged in"
+     from disk. Wait for the real probe (bounded) instead of
+     failing the build with a false login error. */
+  if (!healthCache || Date.now() - healthCacheAt > 300000) {
+    job.statusText = "בודק את Codex על המחשב…";
+    await Promise.race([
+      refreshHealth(),
+      new Promise((resolve) => setTimeout(resolve, 20000))
+    ]).catch(() => null);
+  }
+  const PS = loadStudioEngine(opts);
+  opts.companionUrl = "http://127.0.0.1:" + PORT;
+  opts.onStatus = (text) => {
+    job.statusText = String(text || "").slice(0, 500);
+  };
+  opts.onProgress = (done, total) => {
+    job.statusText = "יוצר שכבת איור " + done + " מתוך " + total + "…";
+  };
+  const deck = await PS.aiBuildDeck(opts);
+  if (!deck || typeof deck !== "object")
+    throw new Error("הבנייה על המחשב לא החזירה מצגת.");
+  deck.id = sanitizeDeckId(deck.id) ||
+    ("deck-" + Date.now().toString(36) + "-" +
+      crypto.randomBytes(3).toString("hex"));
+  deck.updatedAt = Date.now();
+  const record = deckStore.put(deck.id, {
+    title: deck.title || "מצגת",
+    updatedAt: deck.updatedAt,
+    slideCount: Array.isArray(deck.slides) ? deck.slides.length : 0,
+    kind: deck.kind || "template",
+    deck
+  });
+  if (!record)
+    throw new Error("המצגת נבנתה אבל לא נשמרה לספרייה המשותפת על המחשב.");
+  return { deck, record };
+}
+function startBuildJob(body) {
+  const rawOpts = (body && body.opts && typeof body.opts === "object")
+    ? body.opts : (body || {});
+  if (!String(rawOpts.request || "").trim()) {
+    const err = new Error("כתבו מה לבנות — למשל: מצגת שמסבירה את בסיס החשמל.");
+    err.status = 400; err.code = "NO_BUILD_REQUEST";
+    throw err;
+  }
+  if (updateJob.state === "running") {
+    const err = new Error("עדכון מחשב רץ עכשיו. חכו שיסתיים ואז בנו את המצגת.");
+    err.status = 409; err.code = "UPDATE_RUNNING";
+    throw err;
+  }
+  const job = {
+    id: "build-" + Date.now().toString(36) + "-" +
+      crypto.randomBytes(3).toString("hex"),
+    request: String(rawOpts.request).slice(0, 300),
+    state: "queued", statusText: "הבנייה נשלחה למחשב…",
+    createdAt: Date.now(), startedAt: null, finishedAt: null,
+    deckId: null, title: "", slideCount: 0, planner: "",
+    needsCompletion: false, requestedSlideCount: null, error: ""
+  };
+  buildJobs.unshift(job);
+  buildJobs = buildJobs.slice(0, 20);
+  saveJobs();
+  /* Detached on purpose: nothing here is tied to the phone
+     socket that submitted it. The build runs to completion on
+     this computer even if the phone disconnects. */
+  Promise.resolve().then(async () => {
+    job.state = "running";
+    job.startedAt = Date.now();
+    job.statusText = "המחשב בונה את המצגת…";
+    saveJobs();
+    console.log("remote build started:", job.request.slice(0, 120));
+    const out = await runBuildJob(job, rawOpts);
+    job.state = "done";
+    job.deckId = out.record.id;
+    job.title = out.record.title;
+    job.slideCount = out.record.slideCount;
+    job.planner = String(out.deck.planner || "");
+    job.needsCompletion = !!out.deck.needsCompletion;
+    job.requestedSlideCount = out.deck.requestedSlideCount || null;
+    job.statusText = "המצגת נבנתה ונשמרה בספרייה המשותפת.";
+    job.finishedAt = Date.now();
+    console.log("remote build done:", job.id, job.deckId);
+  }).catch((err) => {
+    job.state = "failed";
+    job.error = (err && err.message) || "הבנייה על המחשב נכשלה.";
+    job.needsCompletion = !!(err && err.needsCompletion);
+    job.requestedSlideCount =
+      (err && err.requestedSlideCount) || null;
+    job.finishedAt = Date.now();
+    console.log("remote build failed:", job.id, job.error);
+  }).finally(() => { saveJobs(); });
   return job;
 }
 
@@ -2387,6 +2607,7 @@ function scheduleServerRestart() {
 function startSelfUpdate() {
   if (updateJob.state === "running") return updateJob;
   if (devJobs.some((j) => j.state === "running" || j.state === "queued") ||
+      buildJobs.some((j) => j.state === "running" || j.state === "queued") ||
       codexQueueDepth.text > 0 || codexQueueDepth.illustration > 0) {
     const err = new Error("עבודה רצה עכשיו במחשב (בנייה או משימת פיתוח). חכו שתסתיים ואז עדכנו.");
     err.status = 409; err.code = "DEV_TASK_RUNNING";
@@ -2579,6 +2800,38 @@ const server = http.createServer(async (req, res) => {
         sendJson(req, res, 200, { ok: true, job: publicDevJob(job) });
         return;
       }
+    }
+
+
+    /* Server-side build (v14): submit once, the computer builds
+       to completion detached from the phone connection, the deck
+       lands in the shared library below. */
+    if (url.pathname === "/remote/build") {
+      if (req.method === "GET") {
+        sendJson(req, res, 200, { ok: true,
+          buildJobs: buildJobs.slice(0, 20).map(publicBuildJob) });
+        return;
+      }
+      if (req.method === "POST") {
+        const body = await readJsonBody(req, MAX_DECK_BODY_BYTES);
+        const job = startBuildJob(body);
+        sendJson(req, res, 202, { ok: true, job: publicBuildJob(job) });
+        return;
+      }
+    }
+    const buildMatch = url.pathname.match(/^\/remote\/build\/([^/]+)$/);
+    if (buildMatch && req.method === "GET") {
+      let id = buildMatch[1];
+      try { id = decodeURIComponent(id); } catch (_) {}
+      const job = buildJobs.find((j) => j.id === id);
+      if (!job) {
+        sendError(req, res, 404, "BUILD_JOB_NOT_FOUND",
+          "משימת הבנייה לא נמצאה על המחשב. ייתכן שהשרת הופעל מחדש; " +
+          "בדקו בספרייה אם המצגת כבר שם, או בנו שוב.");
+        return;
+      }
+      sendJson(req, res, 200, { ok: true, job: publicBuildJob(job) });
+      return;
     }
 
     /* Shared deck library (computer + paired phone). */
@@ -2826,6 +3079,9 @@ module.exports = {
   startDevTask,
   cancelDevTask,
   publicDevJob,
+  startBuildJob,
+  publicBuildJob,
+  loadStudioEngine,
   remoteStatus,
   PAIRING_CODE,
   REMOTE_ENABLED,

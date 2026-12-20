@@ -192,10 +192,27 @@ for (const needle of [
   "presentation-studio-dev-draft",
   "data-cancel-job",
   "שלח למחשב",
-  /* old server: one last manual update to v13, then phone-only */
+  /* old server: one last manual update to v14, then phone-only */
   "update-companion.bat",
-  "לגרסה 13"
+  "לגרסה 14",
+  /* v14 server-side build: submit once, poll short, reattach */
+  '"/remote/build"',
+  "buildDeckOnComputer",
+  "presentation-studio-build-job",
+  "resumeBuildJob",
+  "SERVER_BUILD_UNSUPPORTED",
+  "ממשיכה על המחשב עד הסוף",
+  "syncLibraryFromRemote"
 ]) assert(remote.includes(needle), "remote.js missing: " + needle);
+/* The build button routes to the computer when the companion
+   serves the studio, and only falls back on an old server. */
+{
+  const app = fs.readFileSync(path.join(root, "js/app.js"), "utf8");
+  assert(app.includes("PS.remoteServedByCompanion && PS.buildDeckOnComputer"),
+    "app.js routes phone builds to the computer");
+  assert(app.includes('err.code === "SERVER_BUILD_UNSUPPORTED"'),
+    "app.js falls back only when the server is too old");
+}
 /* The draft textarea is built once with the skeleton; polling
    repaints only the dynamic regions around it. */
 assert(remote.includes("if (!ctl.el || ctl.el.box !== box) buildBox(box);"),

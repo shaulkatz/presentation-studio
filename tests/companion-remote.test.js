@@ -425,8 +425,9 @@ const children = [];
     children.push(local);
     await waitFor(18771, local);
     const health = await (await fetch("http://127.0.0.1:18771/health")).json();
-    assert.strictEqual(health.version, 13);
+    assert.strictEqual(health.version, 14);
     assert.strictEqual(health.capabilities.remote, true);
+    assert.strictEqual(health.capabilities.serverBuild, true);
     assert.strictEqual(health.capabilities.deckSync, true);
     assert.strictEqual(health.remote.enabled, true);
     assert.ok(Array.isArray(health.remote.addresses));
@@ -511,7 +512,7 @@ const children = [];
       "unauthenticated remote health is minimal");
     assert.strictEqual(minimal.pairingRequired, true);
     assert.strictEqual(minimal.studioFresh, true);
-    assert.strictEqual(minimal.version, 13);
+    assert.strictEqual(minimal.version, 14);
 
     const noToken = await fetch("http://127.0.0.1:18772/remote/decks",
       { headers: { Origin: selfOrigin } });
@@ -787,7 +788,7 @@ const children = [];
       const status = await (await fetch(
         "http://127.0.0.1:18773/remote/status",
         { headers: auth73 })).json();
-      assert.strictEqual(status.version, 13);
+      assert.strictEqual(status.version, 14);
       assert.strictEqual(status.pairingCode, taskCode,
         "paired phone sees the pairing code");
       assert.ok(Array.isArray(status.addresses),
@@ -840,6 +841,117 @@ const children = [];
         "studio files updated on the computer");
       console.log("✓ v12 phone tasks: status/code, dev task, self-update, gate");
       tasks.kill("SIGTERM");
+    }
+
+
+    /* --- v14 server-side build: submit once, disconnect, the
+       computer finishes and the deck lands in the shared
+       library. Real studio engine files + fake Codex. --- */
+    {
+      const fakeCodex = path.join(tmp, "fake-codex-build");
+      fs.writeFileSync(fakeCodex, `#!/usr/bin/env node
+const fs = require("fs");
+const args = process.argv.slice(2);
+if (args[0] === "--version") { console.log("codex-cli 9.9.9-test"); process.exit(0); }
+if (args[0] === "login") { console.log("Logged in using ChatGPT"); process.exit(0); }
+if (args[0] === "features") {
+  console.log("image_generation stable true"); process.exit(0);
+}
+let prompt = "";
+process.stdin.on("data", (d) => { prompt += d; });
+process.stdin.on("end", () => {
+  const oi = args.indexOf("-o");
+  const out = (text) => {
+    if (oi >= 0) fs.writeFileSync(args[oi + 1], text);
+    console.log(text);
+  };
+  /* slow enough that the "phone" can disconnect mid-build */
+  setTimeout(() => {
+    if (prompt.includes("__PS_GOTO__")) {
+      const slides = [0,1,2,3].map((i) =>
+        '<section class="slide" data-slide style="background:#f4ead8;color:#1c2a24">' +
+        "<h1>שקופית " + (i + 1) + " על מזגן</h1>" +
+        '<p style="font-size:22px">הסבר קונקרטי עם דוגמה מהחיים, שלב ' + (i + 1) + ".</p>" +
+        '<div class="step" data-step="1">שכבה ראשונה</div>' +
+        '<div class="step" data-step="2">שכבה שנייה עם תווית</div>' +
+        '<svg viewBox="0 0 400 200"><rect width="400" height="200" fill="#7ec8f7"/></svg>' +
+        '<aside class="notes">הערות דובר לשקופית ' + (i + 1) + ", שני משפטים.</aside>" +
+        "</section>").join("");
+      out('<!DOCTYPE html><html lang="he" dir="rtl"><head><meta charset="UTF-8">' +
+        "<title>איך מזגן עובד</title><style>.slide{width:1280px;height:720px}" +
+        "@keyframes flow{0%{transform:translateX(0)}100%{transform:translateX(240px)}}" +
+        ".step.visible{animation:flow 2.4s ease both;transition:transform 1.6s ease}" +
+        "</style></head><body>" + slides +
+        "<script>window.__PS_GOTO__=function(){};<\\/script></body></html>");
+      return;
+    }
+    out("תיק עבודה מפורט על החומר, העלילה והעיצוב, עם מנגנון, ראיות, " +
+      "רצף שקפים, עולם חזותי מקורי והנפשות שמסבירות את הנושא לעומק. " +
+      "שקופית 1: שער. שקופית 2: מנגנון. שקופית 3: דוגמה. שקופית 4: סיום.");
+  }, 300);
+});
+`, { mode: 0o755 });
+      const buildServer = startServer(18774, {
+        PRESENTATION_STUDIO_STUDIO_ROOT: root,
+        CODEX_PATH: fakeCodex,
+        PATH: process.env.PATH
+      });
+      children.push(buildServer);
+      await waitFor(18774, buildServer);
+
+      const empty = await fetch("http://127.0.0.1:18774/remote/build", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ opts: { request: "  " } })
+      });
+      assert.strictEqual(empty.status, 400, "empty build request rejected");
+
+      const submit = await fetch("http://127.0.0.1:18774/remote/build", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ opts: {
+          request: "מצגת שמסבירה איך מזגן עובד, 4 שקופיות",
+          slideCount: 4, planner: "codex", buildMode: "scratch",
+          visualMode: "none", selfReview: true, sources: []
+        } })
+      });
+      assert.strictEqual(submit.status, 202, "build accepted by computer");
+      const buildJobId = (await submit.json()).job.id;
+      assert.ok(buildJobId, "build job id returned");
+
+      /* The phone disconnects here: no polling at all while the
+         computer keeps building. */
+      await new Promise((r) => setTimeout(r, 1500));
+
+      let buildJob = null;
+      for (let i = 0; i < 100; i++) {
+        buildJob = (await (await fetch(
+          "http://127.0.0.1:18774/remote/build/" + buildJobId)).json()).job;
+        if (buildJob.state === "done" || buildJob.state === "failed") break;
+        await new Promise((r) => setTimeout(r, 200));
+      }
+      assert.strictEqual(buildJob.state, "done",
+        "build finished on the computer after disconnect: " +
+        JSON.stringify(buildJob) + "\n" + buildServer.log);
+      assert.ok(buildJob.deckId, "finished job names its deck");
+      assert.strictEqual(buildJob.slideCount, 4);
+
+      /* Shared library: the deck is there for computer and phone. */
+      const library = await (await fetch(
+        "http://127.0.0.1:18774/remote/decks")).json();
+      assert.ok(library.decks.some((d) => d.id === buildJob.deckId),
+        "built deck appears in the shared library");
+      const record = await (await fetch(
+        "http://127.0.0.1:18774/remote/decks/" + buildJob.deckId)).json();
+      assert.strictEqual(record.deck.slides.length, 4,
+        "shared deck carries all 4 slides");
+      const jobs = await (await fetch(
+        "http://127.0.0.1:18774/remote/build")).json();
+      assert.ok(jobs.buildJobs.some((j) => j.id === buildJobId &&
+        j.state === "done"), "build job listed for reattach");
+      const missing = await fetch(
+        "http://127.0.0.1:18774/remote/build/no-such-job");
+      assert.strictEqual(missing.status, 404);
+      console.log("✓ v14 server build: disconnect-proof, shared library");
+      buildServer.kill("SIGTERM");
     }
 
     console.log("All companion remote tests passed.");
